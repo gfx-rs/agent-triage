@@ -1670,7 +1670,11 @@ def test_usage_limits_show_why_runs_are_held(client, github, db):
     assert held + ' it resets <time datetime="2026-12-20T11:20:00Z">' in body
     assert "Fable only is at" not in body
     header = '<a class="usage held" href="/queues#subscription" title="Claude subscription">'
-    assert header + "Session 5% · Weekly 12.5% · runs held until Sun 11:20 UTC</a>" in body
+    until = '<time datetime="2026-12-20T11:20:00Z">2026-12-20 11:20 UTC</time>'
+    assert header + f"Session 5% · Weekly 12.5% · runs held until {until}</a>" in body
+    # A window with no label has a fixed name.
+    db.execute("UPDATE usage SET data = json_set(data, '$.windows[1].label', json('null'))")
+    assert "Session 5% · Unnamed window 12.5%" in client.get("/queues").text
     # A past reset time does not hold the runs.
     db.execute(
         "UPDATE usage SET data = json_set(data, '$.windows[0].resets_at', ?)",
