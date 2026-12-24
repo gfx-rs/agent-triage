@@ -223,7 +223,9 @@ of the reviewer, and when the reviewer presses "One more" or "Fill", a dispatch 
 pool. A reviewer with no write access gets a co-reviewer with write access on each pick. Each dispatch stores its seed and pool, so it can
 be replayed. On `/queue` and on a PR page, a maintainer can return a PR to the pool, return it and
 block its reviewer from it (until a maintainer clears the block on the PR page), reassign it, or
-assign a PR. See `DESIGN.md`, "Priority", "Pool" and "Assignment".
+assign a PR. If another maintainer reviews the PR first, its reviewer transfers it to them or keeps
+it. `/queue/<login>` is the queue of another maintainer. See `DESIGN.md`, "Priority", "Pool" and
+"Assignment".
 
 ## Checks
 

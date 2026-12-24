@@ -140,6 +140,11 @@ def user(login) -> str:
     return f'<span class="login"><img src="{src}" alt="">{login}</span>'
 
 
+def reviewer(login) -> str:
+    """The HTML of a reviewer with the link to its queue."""
+    return f'<a class="reviewer" href="/queue/{login}">{user(login)}</a>'
+
+
 def add_pr(db, number, **over):
     row = {
         "repo": REPO,
@@ -1576,7 +1581,7 @@ def test_pr_page_names_the_partner(client, github, db):
     log_in(client, github)
     page = client.get(f"/pr/{REPO}/1").text
     assert "<h2>Reviewers</h2>" in page and user("alice") in page and user("Bob") in page
-    assert f"· with {user('Bob')}</span>" in client.get("/queue").text
+    assert f"· with {reviewer('Bob')}</span>" in client.get("/queue").text
 
 
 def test_queue_slots(client, github, db):
@@ -1592,13 +1597,13 @@ def test_queue_slots(client, github, db):
     log_in(client, github)
     page = client.get("/queues").text
     alice, bob, dan = re.split(r'<div class="board[ "]', page)[1:]
-    # The limit is 3: three slots, then the limit mark and two over it.
+    # The limit is 3: the two newest are over it.
     slots = re.findall(r'class="slot( over)?" href="/pr/o/r/(\d)"', alice)
     assert slots == [("", "1"), ("", "2"), ("", "3"), (" over", "4"), (" over", "5")]
-    assert 'class="limit"' in alice and 'class="slot free"' not in alice
+    assert 'class="slot free"' not in alice and '<span class="count over"><b>5</b>/3' in alice
     assert f'aria-label="{REPO}#5 PR 5, over the limit"' in alice
     assert "Waiting for author:" in alice and "#6" in alice
-    assert bob.count('class="slot free"') == 3 and "#7" in bob and 'class="limit"' not in bob
+    assert bob.count('class="slot free"') == 3 and "#7" in bob and "count over" not in bob
     assert "no write access" in dan and "no write access" not in alice
     # The system state: 6 PRs wait for a first run, 1 run is running, the pool is empty.
     stats = re.findall(r"<b>(\d+)</b><span>([^<]+)</span>", client.get("/status").text)
@@ -1611,12 +1616,139 @@ def test_queue_slots(client, github, db):
     ]
     page = client.get("/queue").text
     groups = re.findall(r'<h2>([^<]+) <span class="count">(\d+)</span></h2>', page)
-    assert groups == [("Review requested", "5"), ("Waiting for author", "1")]
+    assert groups == [("First review", "5"), ("Waiting for author", "1")]
     # A draft uses no slot.
     db.execute("UPDATE pr SET draft = 1 WHERE number = 1")
     alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
     assert alice.count('href="/pr/o/r/') == 6 and "Draft:" in alice
     assert '<h2>Draft <span class="count">1</span></h2>' in client.get("/queue").text
+
+
+def test_first_review_and_re_review(client, github, db):
+    before, after = "2026-12-15T00:00:00Z", "2026-12-17T00:00:00Z"
+    reviews = [("Alice", before), ("dan", before), ("dan", after), ("Bob", before)]
+    for n, (by, at) in enumerate(reviews, 1):
+        review = {"by": by, "at": at, "state": "COMMENTED", "head": "h"}
+        add_pr(db, n, reviews=[review])
+        main = add_assignment(db, n, "dan", state="reviewed" if at == after else "active")
+        co = add_assignment(db, n, "alice", "co")
+        db.execute("UPDATE assignment SET partner_id = ? WHERE id = ?", (co, main))
+        db.execute("UPDATE assignment SET partner_id = ? WHERE id = ?", (main, co))
+    log_in(client, github)
+    # A review of an earlier round, of alice or of her partner, makes a re-review.
+    want = {"First review": ["3", "4"], "Re-review": ["1", "2"]}
+    page = client.get("/queue").text
+    for name, items in want.items():
+        part = page.split(f"<h2>{name} ")[1].split("</ul>")[0]
+        assert re.findall(r'class="pr-ref" href="/pr/o/r/(\d)"', part) == items, name
+    alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
+    # The two newest are over the limit of 3, in whichever group they are.
+    slots = re.findall(r'class="slot( over)?" href="/pr/o/r/(\d)"|"muted">([RF][^<]+)</', alice)
+    assert ["".join(x) for x in slots] == ["First review", "3", " over4", "Re-review", "1", "2"]
+
+
+def test_the_queue_of_another_maintainer(client, github, db, cfg):
+    add_pr(db, 1)
+    a = add_assignment(db, 1, "Bob")
+    log_in(client, github)
+    assert reviewer("Bob") in client.get("/queues").text
+    page = client.get("/queue/bob").text
+    assert "<title>Bob&#39;s queue " in page and "<h1>Bob&#39;s queue " in page
+    assert f'data-act="/assignment/{a}/give-back"' in page
+    assert 'data-dispatch="/queues/Bob/fill"' in page and "one-more" not in page
+    assigner.set_reviewer(db, cfg, "Bob", paused=True, actor="test")
+    page = client.get("/queue/Bob").text
+    assert "data-dispatch" not in page and "paused</span>" in page
+    # One's own page has both buttons, also when paused and with the login in the path.
+    assigner.set_reviewer(db, cfg, "alice", paused=True, actor="test")
+    for path in ("/queue", "/queue/alice"):
+        page = client.get(path).text
+        assert "<h1>My queue " in page
+        assert 'data-dispatch="/queue/fill"' in page and "/queue/one-more" in page
+    for login in ("eve", "fill", "one-more"):
+        assert client.get(f"/queue/{login}").status_code == 404, login
+    post(client, "/logout")
+    for path in ("/", f"/pr/{REPO}/1"):
+        assert "/queue" not in client.get(path).text
+
+
+def add_other_review(db, state="APPROVED") -> int:
+    """PR 1 of alice, with a review of Bob that waits for "Transfer" or "Keep"."""
+    review = {"by": "Bob", "at": "2026-12-17T00:00:00Z", "state": state, "head": "old"}
+    add_pr(db, 1, reviews=[review])
+    add_run(db, 1)
+    a = add_assignment(db, 1, "alice")
+    db.execute("UPDATE assignment SET other_reviewer = 'Bob' WHERE id = ?", (a,))
+    return a
+
+
+@pytest.mark.parametrize(
+    ("state", "word", "phase"),
+    [
+        ("APPROVED", '<span class="badge ok">Approved</span>', "Approved"),
+        (
+            "CHANGES_REQUESTED",
+            '<span class="badge bad">Changes requested</span>',
+            "Waiting for author",
+        ),
+        ("COMMENTED", '<span class="badge">Commented</span>', "Waiting for author"),
+    ],
+)
+def test_a_review_of_someone_else_on_the_pages(client, github, db, state, word, phase):
+    a = add_other_review(db, state)
+    word += ' <span class="badge info">New commits</span>'
+    page = client.get(f"/pr/{REPO}/1").text
+    # The public page shows the login and the status only.
+    assert f"<li><b>{user('Bob')}</b> {word}</li>" in page and "Reviewers" in page
+    assert "Transfer" not in page and "Review requested" not in page
+    assert f'data-state="{phase}"' in client.get("/").text
+    log_in(client, github)
+    assert f"<div>{reviewer('Bob')} {word}</div>" in client.get("/").text
+    page = client.get(f"/pr/{REPO}/1").text
+    assert f"<li><b>{reviewer('Bob')}</b> {word}</li>" in page and "<h2>Reviewers</h2>" in page
+    queue = client.get("/queue").text
+    assert '<h2>Reviewed by someone else <span class="count">1</span></h2>' in queue
+    assert f"{reviewer('Bob')} {word}" in queue
+    for html in (page, queue):
+        assert f'data-act="/assignment/{a}/move" data-reviewer="Bob">Transfer to Bob<' in html
+        assert f'data-act="/assignment/{a}/keep">Keep<' in html
+    alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
+    assert alice.count('class="slot free"') == 3 and "Reviewed by someone else:" in alice
+
+
+def test_a_review_of_someone_else_decides_for_a_pair(db, cfg):
+    reviews = [
+        {"by": "dan", "at": "2026-12-16T12:00:00Z", "state": "COMMENTED", "head": "h"},
+        {"by": "Bob", "at": "2026-12-17T00:00:00Z", "state": "APPROVED", "head": "h"},
+    ]
+    add_pr(db, 1, reviews=reviews)
+    main, co = add_assignment(db, 1, "dan"), add_assignment(db, 1, "alice", "co")
+    db.execute("UPDATE assignment SET partner_id = ? WHERE id = ?", (co, main))
+    db.execute("UPDATE assignment SET partner_id = ? WHERE id = ?", (main, co))
+    assigner.sync(db, cfg, store.now())
+    got = views.review(db, cfg, views.find_pr(db, REPO, 1))
+    assert [(r["login"], r["status"]) for r in got["reviewers"]] == [
+        ("dan", "Commented"),
+        ("alice", None),
+        ("Bob", "Approved"),
+    ]
+    assert got["phase"] == "Approved"
+
+
+def test_keep_and_transfer(client, github, db):
+    a = add_other_review(db)
+    log_in(client, github, "dan")
+    token = csrf(client)
+    row = "SELECT reviewer, state, other_reviewer FROM assignment"
+    assert post(client, f"/assignment/{a}/keep", {}, token).json() == {"ok": True}
+    assert tuple(db.execute(row).fetchone()) == ("alice", "active", None)
+    r = post(client, f"/assignment/{a}/keep", {}, token)
+    assert r.status_code == 422 and "no review of someone else" in r.json()["errors"]["assignment"]
+    db.execute("UPDATE assignment SET other_reviewer = 'Bob', active_since = created_at")
+    r = post(client, f"/assignment/{a}/move", {"reviewer": "Bob"}, token)
+    assert r.json() == {"ok": True}
+    assert tuple(db.execute(row).fetchone()) == ("Bob", "reviewed", None)
+    assert "<h2>Approved " in client.get("/queue/Bob").text
 
 
 def test_review_status(db):
@@ -1625,7 +1757,7 @@ def test_review_status(db):
         rows = [{"by": "Alice", "at": "2026-12-16T00:00:00Z"} | r for r in reviews]
         add_pr(db, 1, reviews=rows, **over)
         pr = views.find_pr(db, REPO, 1)
-        a = {"reviewer": "alice", "state": state, "source": "dispatch"}
+        a = {"reviewer": "alice", "state": state, "source": "dispatch", "other_reviewer": None}
         got = views.review_status(pr, a)
         return got["status"], got["new_commits"]
 
@@ -1679,7 +1811,7 @@ def test_board_with_limit_0(db, cfg, now):
     add_assignment(db, 1, "alice")
     alice = assigner.reviewer(db, cfg, "alice") | {"queue_limit": 0}
     b = views.board(db, alice, now, 3)
-    assert (len(b["filled"]), b["empty"], len(b["over"])) == (0, 0, 1)
+    assert (b["empty"], [a["over"] for a in b["slots"]["First review"]]) == (0, [True])
 
 
 def test_priority_tiles(client, db, cfg):
@@ -1781,8 +1913,9 @@ def test_live_regions_are_on_maintainer_pages_only(client, github, db):
     live = {
         "/status": ["system", "daemon", "subscription", "storage"],
         "/queues": ["boards"],
-        "/queue": ["read", "count", "free", "next", "assignments"],
+        "/queue": ["read", "count", "fill", "next", "assignments"],
     }
+    live["/queue/Bob"] = live["/queue"]
     live[f"/pr/{REPO}/1"] = ["read", "run-state", "runs"]
     for path, names in live.items():
         assert re.findall(r'data-live="([^"]+)"', client.get(path).text) == ["state", *names], path
@@ -1906,7 +2039,7 @@ def test_index_shows_the_phase_and_the_reviewers_to_maintainers(client, github, 
     cell = re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
     assert cell == (
         '<div><span class="badge">Waiting for author</span></div>'
-        f'<div>{user("Bob")} <span class="badge">Commented</span></div>'
+        f'<div>{reviewer("Bob")} <span class="badge">Commented</span></div>'
     )
     assert '<tr role="row" data-state="Waiting for author">' in client.get("/").text
 
@@ -1954,13 +2087,13 @@ def test_the_co_reviewer_approves_for_the_pair(client, github, db):
     assert 'data-state="Approved"' in page
     cell = re.search(r'data-label="Review">(.*?)</td>', page)[1]
     assert cell == (
-        f"<div>{user('alice')} </div>"
-        f'<div>{user("Bob")} <span class="badge ok">Approved</span></div>'
+        f"<div>{reviewer('alice')} </div>"
+        f'<div>{reviewer("Bob")} <span class="badge ok">Approved</span></div>'
     )
 
 
 def test_queue_groups_put_new_commits_first():
-    item = {"draft": False, "phase": "Waiting for author"}
+    item = {"draft": False, "other_reviewer": None, "phase": "Waiting for author"}
     items = [item | {"id": n, "new_commits": n == 2} for n in (1, 2, 3)]
     assert [a["id"] for a in views.queue_groups(items)["Waiting for author"]] == [2, 1, 3]
 

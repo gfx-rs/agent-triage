@@ -441,10 +441,10 @@ function dispatchButtons() {
 }
 
 /**
- * Makes each `[data-act]` button POST to its URL, with the reviewer of the `select` of its `.act`
- * box if it has one. A button with `data-confirm` first shows that text, and sends on a second
- * click within 3 s. The page then loads again, or the box shows the error. The listener is on the
- * document, so it also works for the buttons of a new live region.
+ * Makes each `[data-act]` button POST to its URL, with the reviewer of its `data-reviewer` or of the
+ * `select` of its `.act` box, if it has one. A button with `data-confirm` first shows that text, and
+ * sends on a second click within 3 s. The page then loads again, or the box shows the error. The
+ * listener is on the document, so it also works for the buttons of a new live region.
  */
 function changeButtons() {
   document.addEventListener("click", async (event) => {
@@ -464,11 +464,11 @@ function changeButtons() {
     }
     const box = button.closest(".act");
     const error = box.querySelector(".act-error");
-    const select = box.querySelector("select");
+    const reviewer = button.dataset.reviewer ?? box.querySelector("select")?.value;
     button.disabled = true;
     error.textContent = "";
     try {
-      const answer = await post(button.dataset.act, select ? { reviewer: select.value } : {});
+      const answer = await post(button.dataset.act, reviewer ? { reviewer } : {});
       if (answer.ok) return location.reload();
       error.textContent =
         answer.status === 422 ? await errorText(answer) : "Not changed. Load the page again.";

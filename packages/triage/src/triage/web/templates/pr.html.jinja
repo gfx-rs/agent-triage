@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import KIND, dismiss_injection, dismissal, lines, error_text, kind_link, assignment_actions, phase_badge, review_badges, audit_heads, finding_list, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, user with context %}
+{% from "macros.html.jinja" import KIND, dismiss_injection, dismissal, lines, error_text, kind_link, assignment_actions, phase_badge, review_badges, audit_heads, finding_list, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, user with context %}
 {% block title %}{{ pr.repo }}#{{ pr.number }}{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh([fresh]) }}{% else %}{{ freshness(fresh) }}{% endif %}</p>{% endblock %}
 {% block main %}
@@ -18,13 +18,16 @@
 {% set current = private.assignments | rejectattr("state", "equalto", "ended") | list %}
 {% set ended = private.assignments | selectattr("state", "equalto", "ended") | list %}
 {% if current or private.can_assign or private.blocked %}
-<h2>{{ "Reviewer" if current | length < 2 else "Reviewers" }}</h2>
+<h2>{{ "Reviewer" if (current + private.other_reviews) | length < 2 else "Reviewers" }}</h2>
 {% endif %}
 {% if current %}
 <ul class="reviewers">
 {% for a in current %}
-<li><b>{{ user(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}{% if a.waits %} · no co-reviewer yet{% endif %}</span>
+<li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}{% if a.waits %} · no co-reviewer yet{% endif %}</span>
 <div class="acts">{{ assignment_actions(a, logins) }}</div></li>
+{% endfor %}
+{% for r in private.other_reviews %}
+<li><b>{{ reviewer(r.login) }}</b> {{ review_badges(r) }}</li>
 {% endfor %}
 </ul>
 {% elif private.can_assign %}

@@ -72,7 +72,8 @@ nav a,
 .brand,
 .slot,
 .btn,
-.pr-ref {
+.pr-ref,
+.reviewer {
   text-decoration: none;
 }
 
@@ -86,6 +87,10 @@ a[href^="https://github.com/"]::after {
   padding-left: 1.15em;
   background: currentColor;
   mask: url("github.svg") right center / 0.85em no-repeat;
+}
+
+.reviewer {
+  color: inherit;
 }
 
 .login {
@@ -1201,6 +1206,16 @@ form.settings fieldset > .muted {
   min-width: 0;
 }
 
+/* The slots of one group, after its name. */
+.slots .slots {
+  margin-right: 0.6rem;
+}
+
+.slots .muted {
+  margin-right: 0.2rem;
+  font-size: 0.85rem;
+}
+
 .slot {
   display: inline-flex;
   align-items: center;
@@ -1239,14 +1254,6 @@ form.settings fieldset > .muted {
   box-shadow:
     0 0 0 1px var(--surface),
     0 0 0 3px var(--warn);
-}
-
-.limit {
-  align-self: stretch;
-  width: 3px;
-  margin: 0 0.2rem;
-  border-radius: 2px;
-  background: var(--bad);
 }
 
 /* Forced colors drop shadows and backgrounds: an outline keeps the two marks. */

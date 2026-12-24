@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import pr_link, run_link, error_text, run_request, empty, chips, phase_badge, review_badges, rounded, share, line_cells, freshness, user with context %}
+{% from "macros.html.jinja" import pr_link, run_link, error_text, run_request, empty, chips, phase_badge, review_badges, rounded, share, line_cells, freshness, reviewer, user with context %}
 {% block fresh %}<p class="fresh">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</p>{% endblock %}
 {% block main %}
 <h1>Open PRs</h1>
@@ -26,7 +26,7 @@
 <td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}{% if p.text and p.text.authorship %}<div class="muted">{{ p.text.authorship }}</div>{% endif %}</td>
 {{ line_cells(p) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
-<td role="cell" data-label="Review">{% set shown = p.reviewers if maintainer else [] %}{% set phase = phase_badge(p.phase, shown) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in shown %}<div>{{ user(a.login) }} {{ review_badges(a) }}</div>{% endfor %}</td>
+<td role="cell" data-label="Review">{% set shown = p.reviewers if maintainer else [] %}{% set phase = phase_badge(p.phase, shown) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in shown %}<div>{{ reviewer(a.login) }} {{ review_badges(a) }}</div>{% endfor %}</td>
 <td role="cell" data-label="Weight" class="num" data-sort="{{ p.weight }}">{{ rounded(p.weight) }}</td>
 </tr>
 {% endfor %}

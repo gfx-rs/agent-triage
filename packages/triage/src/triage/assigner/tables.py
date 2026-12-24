@@ -61,7 +61,9 @@ CREATE TABLE IF NOT EXISTS assignment (
   end_reason TEXT CHECK (end_reason IN
     ('closed', 'merged', 'draft', 'expired', 'returned', 'unassigned', 'removed', 'partner',
      'given_back')),
-  weight REAL                      -- the weight at the dispatch; NULL for human and manual
+  weight REAL,                     -- the weight at the dispatch; NULL for human and manual
+  other_reviewer TEXT              -- a write reviewer with no open assignment of the PR, whose
+                                   -- review waits for "Transfer" or "Keep"; active only
 );
 CREATE UNIQUE INDEX IF NOT EXISTS assignment_open ON assignment (repo, number, reviewer)
   WHERE state != 'ended';
@@ -161,6 +163,9 @@ def init(db: sqlite3.Connection, cfg) -> None:
                 db.execute(
                     f"ALTER TABLE reviewer ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'"
                 )
+        columns = {c["name"] for c in db.execute("PRAGMA table_info(assignment)")}
+        if "other_reviewer" not in columns:
+            db.execute("ALTER TABLE assignment ADD COLUMN other_reviewer TEXT")
         for key, value in cfg.defaults.items():
             try:
                 value = check_setting(key, value)
@@ -244,9 +249,10 @@ def find_reviewer_row(db: sqlite3.Connection, login: str) -> sqlite3.Row | None:
     return db.execute("SELECT * FROM reviewer WHERE login = ?", (login,)).fetchone()
 
 
-# The assignments that use a slot. A draft keeps its reviewer and uses none.
+# The assignments that use a slot. A draft, or a PR that someone else reviewed, keeps its reviewer
+# and uses none.
 IN_A_SLOT = """SELECT assignment.* FROM assignment LEFT JOIN pr USING (repo, number)
-  WHERE assignment.state = 'active' AND pr.draft IS NOT 1"""
+  WHERE assignment.state = 'active' AND other_reviewer IS NULL AND pr.draft IS NOT 1"""
 
 
 def reviewers(db: sqlite3.Connection, cfg) -> list[dict]:

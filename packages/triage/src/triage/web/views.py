@@ -257,37 +257,56 @@ REVIEW_STATES = {
 PHASES = ("Review requested", "Waiting for author", "Approved")
 
 
-def review_status(pr, a, partner=None) -> dict:
-    """The review of the reviewer of an open assignment. `partner` is its partner assignment.
+def newest_review(pr, login: str) -> dict:
+    """The review of a reviewer: `status`, `new_commits` and `phase`.
 
-    `status` is the state of the review, in the words of GitHub, or None if the review of the
-    co-reviewer cleared the assignment and the reviewer has none. As on GitHub, a comment does not
-    replace an approval or a request for changes. `new_commits`: the PR has commits after the
-    review. `phase` is one of `PHASES`; a review of the co-reviewer decides it.
+    `status` is the state of the review, in the words of GitHub, or None if there is none. As on
+    GitHub, a comment does not replace an approval or a request for changes. `new_commits`: the PR
+    has commits after the review. `phase` is the phase that the review gives the PR.
     """
-    if a["state"] == "active":
-        return {"status": PHASES[0], "new_commits": False, "phase": PHASES[0]}
-
-    def newest(login: str) -> tuple[str | None, str | None]:
-        own = [x for x in json.loads(pr["reviews"]) if x["by"].lower() == login.lower()]
-        states = [x["state"] for x in own if x["state"] != "COMMENTED"]
-        word = REVIEW_STATES.get(states[-1] if states else "COMMENTED", "Commented")
-        return (word, own[-1].get("head")) if own else (None, None)
-
-    status, head = newest(a["reviewer"])
-    decision = status
-    if a["source"] != "co" and partner and partner["state"] == "reviewed":
-        decision, co_head = newest(partner["reviewer"])
-        head = head if status else co_head
+    own = [x for x in json.loads(pr["reviews"]) if x["by"].lower() == login.lower()]
+    states = [x["state"] for x in own if x["state"] != "COMMENTED"]
+    status = REVIEW_STATES.get(states[-1] if states else "COMMENTED", "Commented") if own else None
+    head = own[-1].get("head") if own else None
     return {
         "status": status,
         "new_commits": head is not None and head != pr["head_sha"],
-        "phase": "Approved" if decision == "Approved" else "Waiting for author",
+        "phase": "Approved" if status == "Approved" else "Waiting for author",
     }
 
 
+def review_status(pr, a, partner=None) -> dict:
+    """The `newest_review` of the reviewer of an open assignment. `partner` is its partner.
+
+    An `active` assignment with no `other_reviewer` is "Review requested". The review of an
+    `other_reviewer`, else of the co-reviewer, decides the `phase`. If only that review counts,
+    `status` is None and `new_commits` is of that review.
+    """
+    if a["state"] == "active":
+        by = a["other_reviewer"]
+        if not by:
+            return {"status": PHASES[0], "new_commits": False, "phase": PHASES[0]}
+    else:
+        by = a["reviewer"]
+        if a["source"] != "co" and partner:
+            co = partner["reviewer"] if partner["state"] == "reviewed" else None
+            by = partner["other_reviewer"] or co or by
+    own, decides = newest_review(pr, a["reviewer"]), newest_review(pr, by)
+    if a["state"] == "active" or not own["status"]:
+        own = decides | {"status": None}
+    return own | {"phase": decides["phase"]}
+
+
+def other_reviews(pr, assignments) -> list[dict]:
+    """The login and the `newest_review` of each `other_reviewer` of `assignments`."""
+    logins = sorted({a["other_reviewer"] for a in assignments if a["other_reviewer"]})
+    return [{"login": x} | newest_review(pr, x) for x in logins]
+
+
 def reviewers(db, pr) -> list[dict]:
-    """The reviewers of the open assignments of a PR, each with its `review_status`."""
+    """The reviewers of the open assignments of a PR, each with its `review_status`, then the
+    `other_reviews`.
+    """
     rows = db.execute(
         "SELECT * FROM assignment WHERE repo = ? AND number = ? AND state != 'ended' ORDER BY id",
         (pr["repo"], pr["number"]),
@@ -295,7 +314,7 @@ def reviewers(db, pr) -> list[dict]:
     by_id = {a["id"]: a for a in rows}
     return [
         {"login": a["reviewer"]} | review_status(pr, a, by_id.get(a["partner_id"])) for a in rows
-    ]
+    ] + other_reviews(pr, rows)
 
 
 def public_review(pr: sqlite3.Row, run: sqlite3.Row, findings: list[dict]) -> dict | None:
@@ -641,6 +660,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
             | (review_status(pr, a, by_id.get(a["partner_id"])) if a["state"] != "ended" else {})
             for a in assignments
         ],
+        "other_reviews": other_reviews(pr, assignments),
         "blocked": blocked(assignments),
         "dismissed": dismissals(db, pr=(repo, number)),
         "can_assign": pr["state"] == "open" and not pr["draft"] and not held,
@@ -658,6 +678,7 @@ def waits(a, write: bool) -> bool:
         and a["state"] != "ended"
         and a["source"] in ("dispatch", "manual")
         and not a["partner_id"]
+        and not a["other_reviewer"]
     )
 
 
@@ -1058,8 +1079,9 @@ def _result(entry: dict | None) -> dict | None:
 
 def queue(db, login: str) -> list[dict]:
     """The assignments of a reviewer that are not ended, with the title, the author and its class,
-    the size and the draft flag of each PR, its `review_status`, the reviewer of its partner, and
-    the summary, the flags and the number of findings of its newest `ok` run, and `outdated`: the PR
+    the size and the draft flag of each PR, its `review_status`, the `other_reviews`, the reviewer
+    of its partner, `again`: the reviewer or its partner has a review of an earlier round, and the
+    summary, the flags and the number of findings of its newest `ok` run, and `outdated`: the PR
     has another head than that run.
     """
     partners = {r["id"]: r for r in db.execute("SELECT * FROM assignment WHERE state != 'ended'")}
@@ -1080,6 +1102,8 @@ def queue(db, login: str) -> list[dict]:
                 "size_generated": pr["size_generated"] if pr else None,
                 "draft": bool(pr["draft"]) if pr else False,
                 "partner": partner and partner["reviewer"],
+                "other_reviews": other_reviews(pr, [a]) if pr else [],
+                "again": bool(pr) and reviewed_before(pr, a, partner),
                 "summary": output.get("summary", ""),
                 "flags": flags(output),
                 "findings": len(output.get("findings", [])),
@@ -1090,12 +1114,36 @@ def queue(db, login: str) -> list[dict]:
     return items
 
 
+def reviewed_before(pr, a, partner) -> bool:
+    """Whether the reviewer of an assignment, or its partner, has a review that is not after the
+    `active_since` of the assignment.
+    """
+    logins = {x["reviewer"].lower() for x in (a, partner) if x}
+    return any(
+        x["by"].lower() in logins and x["at"] <= a["active_since"]
+        for x in json.loads(pr["reviews"])
+    )
+
+
+# The groups of a queue whose assignments use a slot, then the others.
+IN_SLOTS = ("First review", "Re-review")
+GROUPS = (*IN_SLOTS, "Reviewed by someone else", *PHASES[1:], "Draft")
+
+
 def queue_groups(items: list[dict]) -> dict[str, list[dict]]:
-    """The items of a `queue` by phase, and the drafts. In "Waiting for author", the PRs with new
-    commits go first."""
-    groups = {name: [] for name in (*PHASES, "Draft")}
+    """The items of a `queue` by each of `GROUPS`. In "Waiting for author", the PRs with new commits
+    go first."""
+    groups = {name: [] for name in GROUPS}
     for a in items:
-        groups["Draft" if a["draft"] else a["phase"]].append(a)
+        if a["draft"]:
+            name = "Draft"
+        elif a["other_reviewer"]:
+            name = "Reviewed by someone else"
+        elif a["phase"] == PHASES[0]:
+            name = IN_SLOTS[a["again"]]
+        else:
+            name = a["phase"]
+        groups[name].append(a)
     groups["Waiting for author"].sort(key=lambda a: not a["new_commits"])
     return groups
 
@@ -1127,26 +1175,28 @@ def next_dispatch(db, reviewer: dict, hour: int, now: datetime) -> dict | None:
 
 
 def board(db, reviewer: dict, now: datetime, hour: int) -> dict:
-    """A reviewer with its `queue_groups`, and the first group as slots: the assignments up to the
-    limit, the free slots and the assignments over the limit. The other groups use no slot. Also
-    its last dispatch and its next scheduled dispatch. `waits` marks an assignment that waits for a
-    co-reviewer.
+    """A reviewer with its `queue_groups`: `slots` has the groups that use a slot, and `groups` has
+    all. `over` marks the newest assignments in slots, over the limit, and `empty` is the count of
+    the free slots. Also its last dispatch and its next scheduled dispatch. `waits` marks an
+    assignment that waits for a co-reviewer.
     """
     items = queue(db, reviewer["login"])
     for a in items:
         a["waits"] = waits(a, reviewer["write"])
     groups = queue_groups(items)
-    active = groups[PHASES[0]]
+    slots = {name: groups[name] for name in IN_SLOTS}
+    active = sorted((a for group in slots.values() for a in group), key=lambda a: a["id"])
     limit = reviewer["queue_limit"]
+    for i, a in enumerate(active):
+        a["over"] = i >= limit
     last = db.execute(
         "SELECT id, at, kind, picks FROM dispatch WHERE reviewer = ? ORDER BY id DESC LIMIT 1",
         (reviewer["login"],),
     ).fetchone()
     return reviewer | {
         "groups": groups,
-        "filled": active[:limit],
+        "slots": slots,
         "empty": max(0, limit - len(active)),
-        "over": active[limit:],
         "last_dispatch": last and dict(last) | {"picks": len(json.loads(last["picks"]))},
         "next_dispatch": next_dispatch(db, reviewer, hour, now),
         "local": now.astimezone(ZoneInfo(reviewer["timezone"])),

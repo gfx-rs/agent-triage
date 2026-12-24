@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import board, user, zone_options with context %}
+{% from "macros.html.jinja" import board, reviewer, zone_options with context %}
 {% block title %}Queues{% endblock %}
 {% block main %}
 <h1>Queues</h1>
@@ -20,7 +20,7 @@
 <tbody>
 {% for r in reviewers %}
 <tr>
-<th scope="row">{{ user(r.login) }}</th>
+<th scope="row">{{ reviewer(r.login) }}</th>
 <td class="field"><span class="control"><input name="{{ r.login }}.queue_limit" type="number" value="{{ r.queue_limit }}" min="{{ limit.low }}" max="{{ limit.high }}" step="1" required aria-label="Queue limit of {{ r.login }}"></span></td>
 <td class="field"><span class="control"><select name="{{ r.login }}.timezone" aria-label="Time zone of {{ r.login }}">{{ zone_options(timezones, r.timezone) }}</select></span></td>
 <td class="field"><span class="control"><select name="{{ r.login }}.schedule" aria-label="Refill of {{ r.login }}">

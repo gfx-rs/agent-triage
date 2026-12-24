@@ -860,10 +860,10 @@ limits are in memory.
 - The classification of a PR is its newest `ok` run, on any head.
 - Each table is made with `CREATE TABLE IF NOT EXISTS`, so a changed table does not change in an old
   database. `store.init` adds the later columns `size_test` and `size_generated` of `pr`, and
-  `triage.assigner.init` the later columns `theme`, `schedule` and `resumed_at` of `reviewer`. There
-  is no other migration: after another change of a table, delete `var/triage.sqlite`. The PR facts
-  come back at the next poll, but the run history, the settings, the assignments, the dispatches and
-  the audit log are lost.
+  `triage.assigner.init` the later columns `theme`, `schedule` and `resumed_at` of `reviewer` and
+  `other_reviewer` of `assignment`. There is no other migration: after another change of a table,
+  delete `var/triage.sqlite`. The PR facts come back at the next poll, but the run history, the
+  settings, the assignments, the dispatches and the audit log are lost.
 
 `triage.assigner.init` inserts each missing setting and each missing reviewer from the config, with
 an `audit` row (actor `config`). It never overwrites a database value. A new reviewer row gets the
@@ -948,7 +948,11 @@ each dismissed verdict, with its quote, the maintainer and the time.
 ### Rules
 
 - A reviewer's queue is the reviewer's assignments that are not `ended`.
-- `active`: waits for a review of the reviewer. It uses one slot, unless the PR is a draft.
+- `active`: waits for a review of the reviewer. It uses one slot, unless the PR is a draft or the
+  assignment has an `other_reviewer`.
+- `other_reviewer`: another write reviewer who reviewed the PR while the assignment was `active`.
+  The assignment stays open, and a maintainer chooses "Transfer to <login>" (`move`) or "Keep"
+  (`keep`). The end or the move of the assignment clears it. A `human` assignment has none.
 - `reviewed`: the reviewer, or its co-reviewer, submitted a review after `active_since`. It uses no
   slot. The PR stays out of the pool.
 - `ended`: see `end_reason`. When a `co` assignment ends as `returned`, `removed` or `given_back`,
@@ -973,9 +977,10 @@ for the reviewer `login` of the config:
 1. `wanted`: `fill` and `scheduled`: `max(0, free)`; `one_more`: 1, also at or over the limit. For a
    write reviewer, the co-reviews of waiting assignments come first, oldest first, up to `wanted`: a
    `dispatch` or `manual` assignment that is not `ended`, of a `write = false` reviewer, with no
-   partner. The reviewer does not take a PR that it wrote, is blocked from or holds. Each one it
-   takes is a pick with `co_of` (the waiting assignment) and lowers `wanted` for step 6 by 1. Only
-   an open PR that is not a draft and does not wait on its author (see "Pool") counts.
+   partner and no `other_reviewer`. The reviewer does not take a PR that it wrote, is blocked from
+   or holds. Each one it takes is a pick with `co_of` (the waiting assignment) and lowers `wanted`
+   for step 6 by 1. Only an open PR that is not a draft and does not wait on its author (see "Pool")
+   counts.
 2. The pool for the reviewer: the pool less the PRs that the reviewer wrote or is blocked from,
    sorted by `(repo, number)`. Each other open non-draft PR goes to `excluded` with the first pool
    rule that it fails, else `own PR`, else `blocked`. The entry of a PR with blocked reviewers has
@@ -1036,6 +1041,10 @@ GitHub.
   with `block`, "Return and block" ends it as `given_back`, which blocks the reviewer. For a
   `co` assignment, its partner waits for a new co-reviewer. Else its partner ends as `partner`, and
   the PR goes back to the pool.
+- `keep(db, id, actor, now)`: "Keep" sets the `active_since` of an assignment with an
+  `other_reviewer` to the time of the change and clears `other_reviewer`, also of its partner if it
+  has one. The review no longer counts, and the assignment uses a slot again. A later review of
+  someone else sets `other_reviewer` again.
 - `unblock(db, repo, number, login, actor, now)`: the `given_back` assignments of `login` on the PR
   become `returned`, with the audit reason `block cleared by <actor>`.
 - `dismiss_injection(db, run_id, actor, now)` ("Not an injection"): add a `dismissal` row for the
@@ -1049,7 +1058,10 @@ GitHub.
   the GitHub assignees. The PRs go back to the pool, with no block for a reviewer.
 - `move(db, cfg, id, login, actor, now)` ("Reassign"): give the assignment to the reviewer `login`,
   also over its limit. The row keeps its id, source and dispatch, and becomes `active`; its
-  `active_since`, and that of its partner if active, becomes the time of the move. A `co` assignment moves only to a write
+  `active_since`, and that of its partner if active, becomes the time of the move. A move to its
+  `other_reviewer` keeps them, and rules 1 to 5 of the sync apply at once to it and its partner: the
+  review that the `other_reviewer` made counts, so the assignment becomes `reviewed`, or stays
+  `active` if a later review request asks for that reviewer. A `co` assignment moves only to a write
   reviewer. For another assignment, a move to a write reviewer ends its co-reviewer as `partner` and
   clears its `partner_id` (the audit row keeps the link), and a move to a reviewer with no write
   access adds one or waits for one. A move does not keep the PR from the old reviewer in later
@@ -1081,28 +1093,31 @@ before it:
    `active`, and `active_since` is the time of the request. If the co-reviewer has a review after
    `active_since`, a request for one of the two brings both back. This never ends another
    assignment of the reviewer. A reviewer over the limit gets no more PRs until under it.
-4. `active`, not `human`, not a draft, `expire_days` above 0, and `active_since` and `ready_at` more
-   than `expire_days` days ago: end it (`expired`).
+4. `active` and not `human`: `other_reviewer` becomes the reviewer with the newest review after
+   `active_since`, of any state, among those with `write = true` that did not write the PR and have
+   no open assignment on it. It becomes null if there is none. Rule 2 also clears it.
+5. `active`, not `human`, no `other_reviewer`, not a draft, `expire_days` above 0, and
+   `active_since` and `ready_at` more than `expire_days` days ago: end it (`expired`).
 
 If `simulate_no_assignments` is false, also:
 
-5. Each human assignee of an open non-draft PR who is in `[[reviewer]]`, is not the author and has
+6. Each human assignee of an open non-draft PR who is in `[[reviewer]]`, is not the author and has
    no open assignment on it gets one (`source = 'human'`, `active`). `active_since` is the time of
-   the assign event, else the time of the sync. The rules above apply to the new row first. If it
-   is still `active` and that reviewer's `free` is below 0, end their active `dispatch`, then `co`,
-   assignments as `returned`, until `free` is 0 or none are left. The category with the lowest share
-   goes first and PRs of maintainers go last, then the lowest current weight, ties by newest
-   assignment.
-6. A `human` assignment whose reviewer is no longer an assignee of the PR ends (`unassigned`).
+   the assign event, else the time of the sync. The rules above apply to the new row first, and
+   again to the other open assignments of the PR. If it is still `active` and that reviewer's `free`
+   is below 0, end their active `dispatch`, then `co`, assignments as `returned`, until `free` is 0
+   or none are left. The category with the lowest share goes first and PRs of maintainers go last,
+   then the lowest current weight, ties by newest assignment.
+7. A `human` assignment whose reviewer is no longer an assignee of the PR ends (`unassigned`).
 
 The bot does not change a `human` assignment in any other way, and does not add a co-reviewer to
-it. A `manual` assignment follows rules 1 to 4 as a `dispatch` assignment does; rule 5 does not end
+it. A `manual` assignment follows rules 1 to 5 as a `dispatch` assignment does; rule 6 does not end
 it.
 
 Sync changes only assignments that are not `ended`, so it does not bring back an ended assignment. A
 GitHub review request for the reviewer of an ended assignment does not bring the assignment back:
-rule 3 applies only to a `reviewed` assignment, and rule 5 reads only the assignees. If that
-reviewer is also a GitHub assignee of the PR, rule 5 gives them a `human` assignment at the next
+rule 3 applies only to a `reviewed` assignment, and rule 6 reads only the assignees. If that
+reviewer is also a GitHub assignee of the PR, rule 6 gives them a `human` assignment at the next
 sync, as for any assignee.
 
 Each change writes an `audit` row with actor `daemon` (or the login, for a button) and a `reason`
@@ -1223,15 +1238,23 @@ words of GitHub. An `active` assignment is "Review requested". A `reviewed` one 
 newest review of the reviewer that is not `COMMENTED`, else "Commented": as on GitHub, a comment
 does not replace an approval or a request for changes. "New commits" shows if the head of the newest
 review is not the head of the PR. A reviewer with no review, whose assignment the review of the
-co-reviewer cleared, has no status, and "New commits" goes by the review of the co-reviewer.
+co-reviewer cleared, has no status, and "New commits" goes by the review of the co-reviewer. The same
+holds for an `active` assignment with an `other_reviewer`. The list of the reviewers of a PR, also
+in the public view, then has the `other_reviewer` too, with the status of its review.
 
-Each open assignment also has a phase: "Review requested" while it is `active`, "Approved" after an
-approval, else "Waiting for author". A review of the co-reviewer decides the phase of both. `/queue`
-and `/queues` group the PRs of a reviewer by phase, with the drafts apart. `/` gives the phase of each
-classified PR and a filter by it (`triage.web.views.review`): the first of "Review requested",
-"Waiting for author" and "Approved" that a reviewer of the PR is in. An approval with no write access
-alone counts as "Review requested". A PR with no open assignment is "Waiting for author" if the pool
-rule says so, else "No reviewer".
+Each open assignment also has a phase: "Review requested" while it is `active` with no
+`other_reviewer`, "Approved" after an approval, else "Waiting for author". A review of the
+co-reviewer decides the phase of both, and a review of the `other_reviewer` of one of them comes
+first. `/` gives the phase of each classified PR and a filter by it (`triage.web.views.review`): the
+first of "Review requested", "Waiting for author" and "Approved" that a reviewer of the PR is in. An
+approval with no write access alone counts as "Review requested". A PR with no open assignment is
+"Waiting for author" if the pool rule says so, else "No reviewer".
+
+The queue pages and `/queues` group the PRs of a reviewer (`triage.web.views.GROUPS`): "First review"
+and "Re-review", which use the slots, then "Reviewed by someone else", "Waiting for author",
+"Approved" and "Draft". An assignment that waits for a review is a "Re-review" if the reviewer or its
+partner has a review that is not after `active_since`. On `/queues`, the first two groups are in the
+slots.
 
 ### Live regions
 
@@ -1264,14 +1287,16 @@ of both, and the "Refresh" button.
 | `GET /run/{id}`                                    | maintainer | One run: the exact system prompt, input and schema, the output, the transcript, the trace.                                                                           |
 | `POST /run/{id}/dismiss-injection`                 | maintainer | `triage.assigner.dismiss_injection` of the run.                                                                                                                      |
 | `GET /queue`                                       | maintainer | Own queue, own next dispatch, and the dispatch and assignment buttons.                                                                                               |
+| `GET /queue/{login}`                               | maintainer | The same page for any reviewer. "One more" is only on one's own queue. "Fill" is absent on that of another reviewer who is paused.                                   |
 | `POST /queue/one-more`                             | maintainer | A `one_more` dispatch for oneself.                                                                                                                                   |
 | `POST /queue/fill`                                 | maintainer | A `fill` dispatch for oneself.                                                                                                                                       |
 | `POST /assignment/{id}/give-back`                  | maintainer | `triage.assigner.give_back` of the assignment.                                                                                                                       |
 | `POST /assignment/{id}/give-to-someone-else`       | maintainer | `triage.assigner.give_back` of the assignment, with `block`.                                                                                                         |
+| `POST /assignment/{id}/keep`                       | maintainer | `triage.assigner.keep` of the assignment.                                                                                                                            |
 | `POST /assignment/{id}/move`                       | maintainer | `triage.assigner.move` of the assignment to the `reviewer` of the body.                                                                                              |
 | `POST /refresh`                                    | maintainer | `facts.refresh`, then the assigner sync. The button is on `/queue` and each PR page.                                                                                 |
 | `GET /status`                                      | maintainer | The system state, the daemon and its jobs, the Claude subscription use, the usage limits and the storage.                                                            |
-| `GET /queues`                                      | maintainer | The queue of each reviewer, and their limit, time zone, refill days and pause.                                                                                       |
+| `GET /queues`                                      | maintainer | The queue of each reviewer, with a link to it, and their limit, time zone, refill days and pause.                                                                    |
 | `POST /queues/fill-all`                            | maintainer | The assigner sync, then a `fill` dispatch for each reviewer that is not paused, in the `dispatch_order`, by the logged-in maintainer.                                |
 | `POST /queues/clear-all`                           | maintainer | `clear`: end all assignments except the `human` ones. The button asks for a second click.                                                                            |
 | `POST /queues/reviewers`                           | maintainer | The fields of any reviewer: the body maps `login.field` to a value, with the fields of `/me` but not `theme`.                                                        |

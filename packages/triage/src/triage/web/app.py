@@ -437,7 +437,12 @@ def run(page: Page) -> Response:
 
 
 def queue(page: Page) -> Response:
-    me = assigner.reviewer(page.db, page.cfg, page.maintainer)
+    """The queue of the reviewer of the path, or of the logged-in maintainer."""
+    login = page.request.path_params.get("login", page.maintainer)
+    try:
+        me = assigner.reviewer(page.db, page.cfg, login)
+    except ValueError:
+        return page.error(404, "Not found.")
     hour = int(assigner.settings(page.db)["dispatch_hour"])
     board = views.board(page.db, me, store.now(), hour)
     fresh = views.freshness(page.db, page.cfg, store.now())
@@ -462,6 +467,15 @@ def give_back(block: bool):
         return answer({})
 
     return handler
+
+
+def keep(page: Page) -> Response:
+    """Keep the assignment of the path, whose PR someone else reviewed."""
+    try:
+        assigner.keep(page.db, page.request.path_params["id"], page.maintainer, store.now())
+    except ValueError as e:
+        return answer({"assignment": str(e)})
+    return answer({})
 
 
 def unblock(page: Page) -> Response:
@@ -813,8 +827,10 @@ ROUTES = [
     ("GET", "/queue", queue, MAINTAINER),
     ("POST", "/queue/one-more", dispatch_button("one_more"), MAINTAINER),
     ("POST", "/queue/fill", dispatch_button("fill"), MAINTAINER),
+    ("GET", "/queue/{login}", queue, MAINTAINER),
     ("POST", "/assignment/{id:int}/give-back", give_back(block=False), MAINTAINER),
     ("POST", "/assignment/{id:int}/give-to-someone-else", give_back(block=True), MAINTAINER),
+    ("POST", "/assignment/{id:int}/keep", keep, MAINTAINER),
     ("POST", "/assignment/{id:int}/move", move, MAINTAINER),
     ("POST", "/pr/{owner}/{name}/{number:int}/assign", assign, MAINTAINER),
     ("POST", "/pr/{owner}/{name}/{number:int}/triage", request_run, MAINTAINER),

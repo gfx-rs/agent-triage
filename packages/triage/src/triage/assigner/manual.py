@@ -1,4 +1,4 @@
-"""The changes that a maintainer makes: give back, move, assign, unblock and clear, the run
+"""The changes that a maintainer makes: give back, keep, move, assign, unblock and clear, the run
 requests, and the dismissal of an injection verdict.
 
 Each function runs in one `BEGIN IMMEDIATE` transaction and writes an `audit` row with the login of
@@ -14,7 +14,7 @@ from .. import store
 from ..config import label_key
 from .dispatch import co_reviewer
 from .pool import given_back
-from .sync import change, end
+from .sync import apply_rules, change, end, no_other
 from .tables import (
     assignment,
     audit,
@@ -22,6 +22,7 @@ from .tables import (
     insert_assignment,
     open_assignments,
     reviewers,
+    settings,
 )
 
 
@@ -41,6 +42,22 @@ def give_back(
             end(db, a, "given_back", f"given to someone else by {actor}", at, actor)
         else:
             end(db, a, "returned", f"given back by {actor}", at, actor)
+
+
+def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
+    """Keep an assignment that has an `other_reviewer`, and its partner if it has one too.
+
+    `active_since` becomes `now`, so the review does not count and the assignment uses a slot again.
+    """
+    at = store.ts(now)
+    with store.write(db):
+        a = _open(db, assignment_id)
+        if not a["other_reviewer"]:
+            raise ValueError(f"assignment {assignment_id} has no review of someone else")
+        reason = f"kept by {actor} after the review of {a['other_reviewer']}"
+        for x in (a, a["partner_id"] and assignment(db, a["partner_id"])):
+            if x and x["other_reviewer"]:
+                change(db, x, {"active_since": at, "other_reviewer": None}, reason, at, actor)
 
 
 def unblock(db: sqlite3.Connection, repo: str, number: int, login: str, actor: str, now) -> None:
@@ -78,7 +95,7 @@ def clear(db: sqlite3.Connection, actor: str, now: datetime) -> int:
             "SELECT * FROM assignment WHERE state != 'ended' AND source != 'human' ORDER BY id"
         ).fetchall()
         for a in rows:
-            new = {"state": "ended", "ended_at": at, "end_reason": "returned"}
+            new = {"state": "ended", "ended_at": at, "end_reason": "returned"} | no_other(a)
             change(db, dict(a), new, f"cleared by {actor}", at, actor)
     return len(rows)
 
@@ -89,10 +106,11 @@ def move(
     """Give an assignment to the reviewer `login`, also over its limit.
 
     The assignment becomes `active`. Its `active_since`, and that of its partner if active, becomes
-    `now`. A `co` assignment moves only to a write reviewer. For another assignment, a move to a
-    write reviewer ends the co-reviewer and clears `partner_id`, and a move to a reviewer with no
-    write access adds one or waits for one. A block of `login` from the PR ends. An assignment of a
-    repository that is not in the config does not move.
+    `now`. A move to its `other_reviewer` keeps them and applies the sync rules, so that the review
+    of `login` counts. A `co` assignment moves only to a write reviewer. For another assignment, a
+    move to a write reviewer ends the co-reviewer and clears `partner_id`, and a move to a reviewer
+    with no write access adds one or waits for one. A block of `login` from the PR ends. An
+    assignment of a repository that is not in the config does not move.
     """
     at = store.ts(now)
     with store.write(db):
@@ -109,21 +127,27 @@ def move(
         if partner and partner["state"] == "ended":
             partner = None
         drop = partner is not None and to.write and a["source"] != "co"
-        new = {"reviewer": to.login, "state": "active", "active_since": at} | (
-            {"partner_id": None} if drop else {}
-        )
+        transfer = to.login == a["other_reviewer"]
+        new = {"reviewer": to.login, "state": "active"} | no_other(a)
+        if not transfer:
+            new["active_since"] = at
+        if drop:
+            new["partner_id"] = None
         change(db, a, new, f"moved by {actor} from {old} to {to.login}", at, actor)
         if drop:
             why = f"partner of assignment {a['id']}, which moved to {to.login}, a write reviewer"
             end(db, partner, "partner", why, at, actor)
-        elif partner and partner["state"] == "active":
+        elif partner and partner["state"] == "active" and not transfer:
             why = f"partner of assignment {a['id']}, which moved to {to.login}"
-            change(db, partner, {"active_since": at}, why, at, actor)
+            change(db, partner, {"active_since": at} | no_other(partner), why, at, actor)
         elif not partner and not to.write:
             co, why = _add_co(db, cfg, a, pr, at, skip={old.lower()})
             if co is not None:
                 audit(db, at, actor, "assignment", co, None, assignment(db, co), why)
                 change(db, a, {"partner_id": co}, f"co-reviewer {co} added", at, actor)
+        if transfer:
+            for x in filter(None, (a["id"], a["partner_id"])):
+                apply_rules(db, cfg, x, settings(db), now, at)
 
 
 def assign(

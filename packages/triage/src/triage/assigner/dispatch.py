@@ -43,15 +43,15 @@ def waiting(db: sqlite3.Connection, cfg, login: str) -> list[sqlite3.Row]:
     """The assignments that wait for a co-reviewer and that the write reviewer `login` may take,
     oldest first.
 
-    One waits if it is not ended, is `dispatch` or `manual`, its reviewer has no write access and
-    it has no partner. Only an open PR that is not a draft and does not wait on its author counts.
-    `login` may not take a PR that it wrote, is blocked from or holds.
+    One waits if it is not ended, is `dispatch` or `manual`, its reviewer has no write access, and
+    it has no partner and no `other_reviewer`. Only an open PR that is not a draft and does not
+    wait on its author counts. `login` may not take a PR that it wrote, is blocked from or holds.
     """
     no_write = {r.login.lower() for r in cfg.reviewers if not r.write}
     out = []
     for a in db.execute(
         "SELECT * FROM assignment WHERE state != 'ended' AND source IN ('dispatch', 'manual')"
-        " AND partner_id IS NULL ORDER BY id"
+        " AND partner_id IS NULL AND other_reviewer IS NULL ORDER BY id"
     ):
         if a["reviewer"].lower() not in no_write:
             continue

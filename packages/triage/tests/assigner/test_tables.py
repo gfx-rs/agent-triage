@@ -250,6 +250,18 @@ def test_init_adds_the_later_columns_to_an_old_reviewer_table(db, cfg):
         assert rows == [(*r, "system", "daily", "") for r in before]
 
 
+def test_init_adds_the_later_column_to_an_old_assignment_table(db, cfg):
+    db.execute(
+        "INSERT INTO assignment (repo, number, reviewer, source, state, created_at, active_since)"
+        " VALUES ('o/r', 1, 'alice', 'dispatch', 'active', 'x', 'x')"
+    )
+    db.execute("ALTER TABLE assignment DROP COLUMN other_reviewer")
+    for _ in range(2):
+        assigner.init(db, cfg)
+        [row] = db.execute("SELECT * FROM assignment")
+        assert (row["reviewer"], row["other_reviewer"]) == ("alice", None)
+
+
 def test_theme(db, cfg):
     assigner.set_reviewer(db, cfg, "alice", theme="dark", actor="alice")
     assert [r["theme"] for r in assigner.reviewers(db, cfg)] == ["dark", "system", "system"]

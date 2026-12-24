@@ -11,6 +11,11 @@ actors `daemon` and `config` of the audit log are not users. #}
 {% if author_class == "bot" or login in ("daemon", "config") %}{{ login }}{% elif login %}<span class="login"><img src="https://avatars.githubusercontent.com/{{ login | urlencode }}?s=64" alt="">{{ login }}</span>{% endif %}
 {%- endmacro %}
 
+{# A reviewer of the config, with a link to its queue. For maintainer pages only. #}
+{% macro reviewer(login) -%}
+<a class="reviewer" href="/queue/{{ login }}">{{ user(login) }}</a>
+{%- endmacro %}
+
 {% macro run_link(id) -%}
 <a class="nowrap" href="/run/{{ id }}">run {{ id }}</a>
 {%- endmacro %}
@@ -197,17 +202,27 @@ keeps its size at each width. A point shows on hover. #}
 {# The name of each source of an assignment. #}
 {% set KIND = {"dispatch": "dispatch", "co": "co-review", "manual": "manual", "human": "GitHub"} %}
 
-{% macro slot(a, over=False) -%}
-{% set name %}{{ a.repo }}#{{ a.number }} {{ a.title }}{{ ", over the limit" if over }}{{ ", no co-reviewer yet" if a.waits }}{% endset -%}
-<a class="slot{{ " over" if over }}{{ " waits" if a.waits }}" href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ name }}" aria-label="{{ name }}">{{ a.number }}</a>
+{% macro slot(a) -%}
+{% set name %}{{ a.repo }}#{{ a.number }} {{ a.title }}{{ ", over the limit" if a.over }}{{ ", no co-reviewer yet" if a.waits }}{% endset -%}
+<a class="slot{{ " over" if a.over }}{{ " waits" if a.waits }}" href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ name }}" aria-label="{{ name }}">{{ a.number }}</a>
 {%- endmacro %}
 
-{# The buttons that return an assignment to the pool or give it to a reviewer. `logins` are
-the reviewers. #}
+{# The buttons that return an assignment to the pool or give it to a reviewer. An assignment with an
+`other_reviewer` can also go to it, or stay. `logins` are the reviewers. #}
 {% macro assignment_actions(a, logins) -%}
 {% if a.source == "human" -%}
 <span class="muted">Assigned on GitHub</span>
 {%- else -%}
+{% if a.other_reviewer -%}
+<div class="act">
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/move" data-reviewer="{{ a.other_reviewer }}">Transfer to {{ a.other_reviewer }}</button>
+<span class="act-error" role="alert"></span>
+</div>
+<div class="act">
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/keep">Keep</button>
+<span class="act-error" role="alert"></span>
+</div>
+{% endif -%}
 <div class="act">
 <button type="button" class="btn small" data-act="/assignment/{{ a.id }}/give-back" data-confirm="Confirm">Return</button>
 <span class="act-error" role="alert"></span>
@@ -263,22 +278,21 @@ are in the time zone of the reviewer. With `fill`, a button fills the reviewer's
 {% macro board(r, fill=False) %}
 <div class="board{% if r.paused %} paused{% endif %}">
 <div class="who">
-<b>{{ user(r.login) }}</b>
+<b>{{ reviewer(r.login) }}</b>
 {% if r.paused %}<span class="badge warn">paused</span>{% endif %}
 {% if not r.write %}<span class="badge">no write access</span>{% endif %}
 <span class="clock muted" title="{{ r.timezone }}">{{ r.local | when(r.timezone, short=True) }}</span>
 </div>
 <div class="row">
 <div class="slots" title="{{ r.active }} active of {{ r.queue_limit }}">
-{% for a in r.filled %}{{ slot(a) }}{% endfor %}
+{% for name, items in r.slots.items() if items %}<span class="slots"><span class="muted">{{ name }}</span>{% for a in items %}{{ slot(a) }}{% endfor %}</span>{% endfor %}
 {% for _ in range(r.empty) %}<span class="slot free" title="free slot"></span>{% endfor %}
-{% if r.over %}<span class="limit" title="limit {{ r.queue_limit }}"></span>{% for a in r.over %}{{ slot(a, over=True) }}{% endfor %}{% endif %}
-{% if not r.queue_limit and not r.over %}<span class="muted">limit 0</span>{% endif %}
+{% if not r.queue_limit and not r.active %}<span class="muted">limit 0</span>{% endif %}
 </div>
-<span class="count{{ ' over' if r.over }}"><b>{{ r.active }}</b>/{{ r.queue_limit }}</span>
+<span class="count{{ ' over' if r.active > r.queue_limit }}"><b>{{ r.active }}</b>/{{ r.queue_limit }}</span>
 {% if fill and not r.paused %}<button type="button" class="btn small" data-dispatch="/queues/{{ r.login }}/fill">Fill{% if r.empty %} ({{ r.empty }}){% endif %}</button>{% endif %}
 </div>
-{% for name, items in r.groups.items() if items and name != "Review requested" %}
+{% for name, items in r.groups.items() if items and name not in r.slots %}
 <p class="reviewed"><span class="muted">{{ name }}:</span> {% for a in items %}<a href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ a.repo }}#{{ a.number }} {{ a.title }}">#{{ a.number }}</a> {% endfor %}</p>
 {% endfor %}
 <p class="dispatches muted">

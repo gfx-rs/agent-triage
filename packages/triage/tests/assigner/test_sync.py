@@ -152,7 +152,7 @@ def test_a_review_after_the_new_request_clears_the_pair_by_the_same_rule(db, cfg
     assert (get(db, main)["state"], get(db, co)["state"]) == ("reviewed", "reviewed")
 
 
-def test_rule_4_expiry_ends_the_partner(db, cfg, add_pr, now):
+def test_rule_5_expiry_ends_the_partner(db, cfg, add_pr, now):
     add_pr(1)
     add_pr(2)
     main, co = pair(db)
@@ -162,11 +162,11 @@ def test_rule_4_expiry_ends_the_partner(db, cfg, add_pr, now):
     assigner.set_settings(db, {"expire_days": 5}, "alice")
     assigner.sync(db, cfg, now)
     assert [get(db, i)["end_reason"] for i in (main, co, done)] == ["expired", "partner", None]
-    assert reason(db, main) == [f"rule 4: active and ready since {SINCE}, over 5 days"]
+    assert reason(db, main) == [f"rule 5: active and ready since {SINCE}, over 5 days"]
     assert reason(db, co) == [f"partner of assignment {main}, which ended as expired"]
 
 
-def test_rule_4_at_the_highest_expire_days(db, cfg, add_pr, now):
+def test_rule_5_at_the_highest_expire_days(db, cfg, add_pr, now):
     add_pr(1)
     a = assign(db, 1)
     assigner.set_settings(db, {"expire_days": assigner.limit("expire_days").high}, "a")
@@ -188,7 +188,7 @@ def test_rules_2_then_3_in_one_sync(db, cfg, add_pr, now):
     ]
 
 
-def test_rule_4_keeps_human_assignments(db, cfg, add_pr, now):
+def test_rule_5_keeps_human_assignments(db, cfg, add_pr, now):
     cfg.simulate_no_assignments = False
     add_pr(1, assignees=[human("alice")])
     a = assign(db, 1, source="human")
@@ -233,7 +233,7 @@ def test_simulate_no_assignments_ignores_assignees(db, cfg, add_pr, now):
     assert len(assigner.queue(db, "alice")) == 1
 
 
-def test_rule_5_human_assignee(db, cfg, add_pr, now):
+def test_rule_6_human_assignee(db, cfg, add_pr, now):
     cfg.simulate_no_assignments = False
     bot = {"login": "bob", "by": "triage-bot", "at": SINCE, "human": False}
     add_pr(1, assignees=[human("ALICE"), human("zed"), bot])
@@ -247,12 +247,12 @@ def test_rule_5_human_assignee(db, cfg, add_pr, now):
         "active",
         None,
     )
-    assert reason(db, a["id"]) == ["rule 5: GitHub assignee, set by carol at 2026-12-15T00:00:00Z"]
+    assert reason(db, a["id"]) == ["rule 6: GitHub assignee, set by carol at 2026-12-15T00:00:00Z"]
     assigner.sync(db, cfg, now)
     assert db.execute("SELECT count(*) FROM assignment").fetchone()[0] == 1
 
 
-def test_rule_5_skips_the_author_and_a_held_pr(db, cfg, add_pr, now):
+def test_rule_6_skips_the_author_and_a_held_pr(db, cfg, add_pr, now):
     cfg.simulate_no_assignments = False
     add_pr(1, author="Alice", author_class="maintainer", assignees=[human("alice")])
     add_pr(2, assignees=[human("ALICE")])
@@ -263,16 +263,16 @@ def test_rule_5_skips_the_author_and_a_held_pr(db, cfg, add_pr, now):
     ]
 
 
-def test_rule_5_unknown_assign_event(db, cfg, add_pr, now):
+def test_rule_6_unknown_assign_event(db, cfg, add_pr, now):
     cfg.simulate_no_assignments = False
     add_pr(1, assignees=[human("alice") | {"by": None, "at": None}])
     assigner.sync(db, cfg, now)
     (a,) = db.execute("SELECT * FROM assignment").fetchall()
     assert a["active_since"] == "2026-12-17T12:00:00Z"
-    assert reason(db, a["id"]) == ["rule 5: GitHub assignee, the assign event is unknown"]
+    assert reason(db, a["id"]) == ["rule 6: GitHub assignee, the assign event is unknown"]
 
 
-def test_rule_5_returns_dispatch_then_co_lowest_weight_first(db, cfg, add_pr, add_run, now):
+def test_rule_6_returns_dispatch_then_co_lowest_weight_first(db, cfg, add_pr, add_run, now):
     cfg.simulate_no_assignments = False
     assigner.set_reviewer(db, cfg, "alice", queue_limit=3, timezone="UTC", paused=False, actor="a")
     add_pr(1, assignees=[human("alice")])
@@ -290,18 +290,18 @@ def test_rule_5_returns_dispatch_then_co_lowest_weight_first(db, cfg, add_pr, ad
     assert states == {high: ("active", None), dans: ("active", None), co: ("active", None)}
     human_id = db.execute("SELECT id FROM assignment WHERE source = 'human'").fetchone()[0]
     assert reason(db, low_new) == [
-        f"rule 5: alice is over the limit 3 after human assignment {human_id};"
+        f"rule 6: alice is over the limit 3 after human assignment {human_id};"
         " dispatch before co, then lowest category share, then lowest current weight;"
         " dispatch, weight 0.5625"
     ]
     returned = db.execute(
-        "SELECT subject FROM audit WHERE reason LIKE 'rule 5: alice is over%' ORDER BY id"
+        "SELECT subject FROM audit WHERE reason LIKE 'rule 6: alice is over%' ORDER BY id"
     ).fetchall()
     assert [int(r[0]) for r in returned] == [low_new, low_old]
     assert assigner.reviewers(db, cfg)[0]["free"] == 0
 
 
-def test_rule_5_returns_the_lowest_share_first_and_maintainer_prs_last(
+def test_rule_6_returns_the_lowest_share_first_and_maintainer_prs_last(
     db, cfg, add_pr, add_run, now
 ):
     cfg.simulate_no_assignments = False
@@ -323,7 +323,7 @@ def test_rule_5_returns_the_lowest_share_first_and_maintainer_prs_last(
     assert get(db, maintainer)["state"] == "active"
 
 
-def test_rule_5_returns_nothing_for_a_reviewed_human_assignment(db, cfg, add_pr, add_run, now):
+def test_rule_6_returns_nothing_for_a_reviewed_human_assignment(db, cfg, add_pr, add_run, now):
     cfg.simulate_no_assignments = False
     assigner.set_reviewer(db, cfg, "alice", queue_limit=0, timezone="UTC", paused=False, actor="a")
     review = {"by": "alice", "at": "2026-12-15T06:00:00Z", "state": "APPROVED"}
@@ -337,14 +337,14 @@ def test_rule_5_returns_nothing_for_a_reviewed_human_assignment(db, cfg, add_pr,
     assert get(db, kept)["state"] == "active"
 
 
-def test_rule_6_unassigned(db, cfg, add_pr, now):
+def test_rule_7_unassigned(db, cfg, add_pr, now):
     cfg.simulate_no_assignments = False
     add_pr(1, assignees=[human("bob")])
     gone = assign(db, 1, source="human")
     kept = assign(db, 1, "Bob", source="human")
     assigner.sync(db, cfg, now)
     assert (get(db, gone)["end_reason"], get(db, kept)["state"]) == ("unassigned", "active")
-    assert reason(db, gone) == ["rule 6: alice is not an assignee of the PR"]
+    assert reason(db, gone) == ["rule 7: alice is not an assignee of the PR"]
     # A bot assignee entry keeps the human assignment.
     add_pr(1, assignees=[human("bob") | {"by": "triage-bot", "human": False}])
     assigner.sync(db, cfg, now)
