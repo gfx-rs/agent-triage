@@ -1315,7 +1315,7 @@ The queue pages and `/queues` group the PRs of a reviewer (`triage.web.views.GRO
 review" and "Re-review", which use the slots, then "Reviewed by someone else", "Waiting for author",
 "Approved" and "Draft". An assignment that waits for a review is a "Re-review" if the reviewer or
 its partner has a review that is not after `active_since`. On `/queues`, the first two groups are in
-the slots. The others are below them, with "Approved" in green and "Waiting for author" in orange.
+the slots. To the right of them are "Approved" in green, "Waiting for author" in orange, then the others.
 An approval with no write access also puts the PR in "Approved": the group is of the review of that
 reviewer.
 

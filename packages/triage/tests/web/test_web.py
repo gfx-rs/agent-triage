@@ -1653,7 +1653,7 @@ def test_queue_slots(client, github, db):
     assert slots == [("", "1"), ("", "2"), ("", "3"), (" over", "4"), (" over", "5")]
     assert 'class="slot free"' not in alice and '<span class="count over"><b>5</b>/3' in alice
     assert f'aria-label="{REPO}#5 PR 5, over the limit"' in alice
-    assert re.findall(r'>([^<>]+)</span><a class="slot out([^"]*)" href="/pr/o/r/(\d)"', alice) == [
+    assert re.findall(r'>([^<>]+)</span><a class="slot( ok| warn)" href="/pr/o/r/(\d)"', alice) == [
         ("Waiting for author", " warn", "6")
     ]
     assert bob.count('class="slot free"') == 3 and ">7</a>" in bob and "count over" not in bob
@@ -1741,7 +1741,7 @@ def test_public_queues(client, github, db):
     assert "co-reviewer" not in page and "waits" not in page
     alice = re.split(r'<div class="board[ "]', page)[1]
     assert re.findall(r'class="slot([^"]*)" href="/pr/o/r/(\d)"', alice) == [
-        *[("", "1"), (" out warn", "2"), (" out ok", "3"), (" out", "6")]
+        *[("", "1"), (" ok", "3"), (" warn", "2"), ("", "6")]
     ]
     assert alice.count('class="slot free"') == 2 and "<b>1</b>/3" in alice
     # A visitor gets no action, no field, no dispatch and no time zone.

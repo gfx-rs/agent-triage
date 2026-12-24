@@ -286,8 +286,8 @@ keeps its size at each width. A point shows on hover. #}
 {% if r.status %}{{ review_badge(r.status) }}{% endif %}{% if r.new_commits %} <span class="badge info">New commits</span>{% endif %}
 {%- endmacro %}
 
-{# The class of the slots of each group that uses no slot of the limit. #}
-{% set OUTSIDE = {"Approved": " out ok", "Waiting for author": " out warn"} %}
+{# The groups that use no slot of the limit, with the class of their slots. #}
+{% set OUTSIDE = {"Approved": " ok", "Waiting for author": " warn", "Reviewed by someone else": "", "Draft": ""} %}
 
 {# A reviewer's slots against the limit, its other PRs and its state marks. A maintainer also gets the
 clock and the next dispatch in the time zone of the reviewer, the last dispatch and the fill button.
@@ -308,12 +308,10 @@ Import it `with context`: `when` reads the zone of the page. #}
 </div>
 <span class="count{{ ' over' if r.active > r.queue_limit }}"><b>{{ r.active }}</b>/{{ r.queue_limit }}</span>
 {% if maintainer and not r.paused %}<button type="button" class="btn small" data-dispatch="/queues/{{ r.login }}/fill">Fill{% if r.empty %} ({{ r.empty }}){% endif %}</button>{% endif %}
-</div>
-{% for name, items in r.groups.items() if items and name not in r.slots %}
-{% if loop.first %}<div class="slots others">{% endif %}
-<span class="slots"><span class="muted">{{ name }}</span>{% for a in items %}{{ slot(a, OUTSIDE.get(name, " out")) }}{% endfor %}</span>
-{% if loop.last %}</div>{% endif %}
+{% for name, tone in OUTSIDE.items() if r.groups[name] %}
+<span class="slots"><span class="muted">{{ name }}</span>{% for a in r.groups[name] %}{{ slot(a, tone) }}{% endfor %}</span>
 {% endfor %}
+</div>
 {% if maintainer %}
 <p class="dispatches muted">
 Last dispatch: {% if r.last_dispatch %}<a href="/dispatches/{{ r.last_dispatch.id }}">{{ r.last_dispatch.at | when }}</a>, {{ r.last_dispatch.kind }}, {{ r.last_dispatch.picks }} {{ "pick" if r.last_dispatch.picks == 1 else "picks" }}{% else %}none{% endif %}.

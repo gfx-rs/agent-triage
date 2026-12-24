@@ -1196,8 +1196,9 @@ form.settings fieldset > .muted {
 
 .board .row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.3rem 0.75rem;
   min-width: 0;
 }
 
@@ -1216,14 +1217,13 @@ form.settings fieldset > .muted {
   color: var(--bad);
 }
 
-.board .others,
 .board .dispatches {
   grid-column: 2;
   margin: 0;
   font-size: 0.85rem;
 }
 
-.board.paused .row > .slots {
+.board.paused .row > .slots:first-child {
   opacity: 0.75;
 }
 
@@ -1263,11 +1263,6 @@ form.settings fieldset > .muted {
 .slot:hover {
   text-decoration: none;
   filter: brightness(0.95);
-}
-
-/* A PR that uses no slot of the limit. */
-.slot.out {
-  border-radius: 1rem;
 }
 
 .slot.ok {
@@ -1324,7 +1319,6 @@ form.settings fieldset > .muted {
     flex-basis: auto;
   }
 
-  .board .others,
   .board .dispatches {
     grid-column: 1;
   }
