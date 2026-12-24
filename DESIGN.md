@@ -30,6 +30,7 @@ The folder `agent-triage/` of the wgpu repository is a uv workspace.
 | `packages/triage`         | `triage`: all other code. Its parts are the overseer, the assigner and the web UI.                            |
 | `triage/config.py`        | The config. No network, token or model.                                                                       |
 | `triage/store.py`         | The store. No network, token or model.                                                                        |
+| `triage/activity.py`      | What each loop does now, and the newest log lines, in memory.                                                 |
 | `triage/assigner/`        | `triage.assigner`: priority, pool, dispatches and assignments. Database only: no network, token or model.     |
 | `triage/web/`             | `triage.web`: the web UI. Reads the PR facts through the overseer. Starts no model run, holds no `Writer`.    |
 | The rest of `triage/`     | The overseer: all GitHub and model access, the CLI, the daemon loop and the service. Holds the GitHub writes. |
@@ -170,7 +171,7 @@ of `triage` is in parentheses.
 - With `simulate_no_assignments` false, an assignee that the bot added keeps the PR out of the pool.
   If the switch of the reviewer goes off before the assignment ends, the assignee stays until a
   person removes it or the switch goes on again.
-- An error of a push is only in the log. No page shows it.
+- An error of a push is only in the log, so only `/log` shows it.
 - The secrets leave the environment that child processes inherit. The system can still show the
   environment at the start of the service (`/proc/<pid>/environ`) to other processes of the same
   user.
@@ -337,10 +338,10 @@ The daemon checks in at the start of each step, at each run that it hands out, a
 it stops (`daemon.checker`): it writes the step, the time, the time when the next check-in is due
 (`daemon.STEP_MINUTES`, or the end of the sleep), and the steps whose last try raised to the
 `daemon` row. A check-in that fails is logged and does not stop the loop. `/status` shows the row
-with the last and the next time of each job. The daemon is overdue 2 minutes after a check-in was due
-(`views.DAEMON_GRACE`), such as after a crash that wrote no stop. The header of each maintainer page
-has a warning while the daemon is overdue, stopped or not started. After the computer slept, the
-daemon can be overdue until its next check-in.
+with the last and the next time of each job. The daemon is overdue 2 minutes after a check-in was
+due (`views.DAEMON_GRACE`), such as after a crash that wrote no stop. The header of each maintainer
+page warns of it ("Activity"). After the computer slept, the daemon can be overdue until its next
+check-in.
 
 The usage read: `codexbar usage --provider claude --format json` of the CodexBar CLI on `PATH`, with
 a 60 s timeout (`triage.usage`). A poll reads it at its start and at its end (`poll` also
@@ -379,15 +380,16 @@ else `GH_TOKEN`, `GITHUB_TOKEN` or the output of `gh auth token`.
 ### Log
 
 `serve`, `poll` and `run` log to stderr: the time, the level if it is not `INFO`, and the message.
-uvicorn logs in its own format, with a line for each request. httpx logs at `WARNING` and up only.
-Each line about a run starts with its tag, `owner/name#n run id:`, with `attempt n` after the id for
-a line of one attempt.
+uvicorn logs in its own format, with a line for each request but `GET /activity`. httpx logs at
+`WARNING` and up only. Each line about a run starts with its tag, `owner/name#n run id:`, with
+`attempt n` after the id for a line of one attempt.
 
-A poll logs the reads of each repository's facts refresh; a header with the open PRs, the due runs
-by trigger, a run limit that stops some, and the state of the usage limits; a start and an end line
-for each run (a failed run ends at `WARNING`); at most each `daemon.PROGRESS_SECONDS` (60), the
-runs in progress; each change of the usage limits' state; a stop of the run budget; and, if it made
-runs, the count of each end state. The daemon logs each sleep.
+A poll logs the count of the changed PRs before the facts refresh of a repository reads them, and
+the reads after it; a header with the open PRs, the due runs by trigger, a run limit that stops
+some, and the state of the usage limits; a start and an end line for each run (a failed run ends at
+`WARNING`); at most each `daemon.PROGRESS_SECONDS` (60), the runs in progress; each change of the
+usage limits' state; a stop of the run budget; and, if it made runs, the count of each end state.
+The daemon logs each scheduled dispatch, with its picks, and each sleep.
 
 ### Errors
 
@@ -1289,8 +1291,8 @@ schema of the run has no `blocking`, as in older runs.
 A label chip has the color of the label on GitHub, from the `label` table. The script sets it with
 `style.setProperty`, which the CSP allows.
 
-The usage values on `/status` and in the maintainer header are text and numbers of a local tool:
-they are escaped, and none is a link.
+The usage values on `/status` and in the activity panel are text and numbers of a local tool: they
+are escaped, and none is a link.
 
 ### Review status
 
@@ -1326,16 +1328,38 @@ while the tab is visible, the script fetches the page's URL again, parses it wit
 runs no script), and puts each region of the new page in place of the region of the same name. One
 fetch runs at a time. It does not replace a region that has the focus, an open `<details>` or
 selected text. An answer that is not 2xx, no answer, or a page that lacks a region stops the
-updates, and the page says "not live". The fetch goes through the same route and access as the
-page, so it gets only what the page shows to that user. Public pages have no live region, so only
-maintainer pages poll, and maintainers have no rate limit. The state in the header (the daemon and
-the Claude use) is live on a page whose `<main>` has a live region. A live region holds no filtered list: a
+updates, and the page says "not live". The fetch goes through the same route and access as the page,
+so it gets only what the page shows to that user. Public pages have no live region, so only
+maintainer pages poll, and maintainers have no rate limit. A live region holds no filtered list: a
 swap would drop the filter box.
 
 The top right of each page, opposite the title, has a time: on `/` and a PR page the last read of
 the repository from GitHub; on each other page, the load or the last update of the live regions.
-`/me` and the error pages have none. `/queue` and the PR page of a maintainer have the times of
-both, and the "Refresh" button.
+`/me`, `/log` and the error pages have none. `/queue` and the PR page of a maintainer have the times
+of both, and the "Refresh" button.
+
+### Activity
+
+`triage.activity` keeps what each loop does now, and the newest `activity.LINES` (1,000) log lines,
+in the memory of the service. A restart starts with none. The loops are "Poll" (the daemon loop),
+"Push", "Refresh" (the button) and one "Run" for each model run in flight. A loop has the part of
+its work that it does now, with the time since its start and, where one is known, the count of what
+is done: the PRs of a facts refresh, the due runs of a poll, the tool calls of a model run. The code
+gives them with `activity.step` and `activity.advance`, which find the loop in a context variable,
+so `triage poll` and `triage run` keep nothing.
+
+The lines are those of the loggers `triage` and `agent_docs` at `INFO` and up, each with the loop
+that logged it, if one did: no request line of uvicorn. `/log` shows them all, newest first, with a
+box to filter them.
+
+The header of each maintainer page has a button with the step and the count of the first loop that
+works, else "Idle", and warns of a daemon that is overdue, stopped or not started, of a step whose
+last try raised, and of runs that a usage limit holds. Its panel has each loop, the model runs, the
+Claude limits and the newest 8 lines. While the tab is visible, the script fetches `GET
+/activity?after=<id of the newest line it has>`: each second while a loop works, the panel is open
+or the page is `/log`, else each 5 s. If a fetch fails, the button says "Not connected", and the
+script tries again each 5 s. After a 4xx answer, such as when the session ended, it stops: more
+fetches would use up the rate limit of a visitor.
 
 ### Routes
 
@@ -1359,6 +1383,8 @@ both, and the "Refresh" button.
 | `POST /assignment/{id}/move`                       | maintainer | `triage.assigner.move` of the assignment to the `reviewer` of the body.                                                                                              |
 | `POST /refresh`                                    | maintainer | `facts.refresh`, then the assigner sync. The button is on `/queue` and each PR page.                                                                                 |
 | `GET /status`                                      | maintainer | The system state, the daemon and its jobs, the Claude subscription use, the usage limits and the storage.                                                            |
+| `GET /activity`                                    | maintainer | The activity as an HTML fragment for the script, with the log lines after the id `after`.                                                                            |
+| `GET /log`                                         | maintainer | The newest 1,000 log lines of the loops.                                                                                                                             |
 | `GET /queues`                                      | all        | The queue of each reviewer. A maintainer also sees the PRs that the public view leaves out, the dispatches, and the fields of each reviewer.                         |
 | `POST /queues/fill-all`                            | maintainer | The assigner sync, then a `fill` dispatch for each reviewer that is not paused, in the `dispatch_order`, by the logged-in maintainer.                                |
 | `POST /queues/clear-all`                           | maintainer | `clear`: end all assignments except the `human` ones. The button asks for a second click.                                                                            |

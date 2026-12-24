@@ -187,6 +187,10 @@ login: each request that reaches the port is a maintainer. The pages show the PR
 when the PR list was last read. "Triage now" on a PR asks for a run of it in any state, and
 wakes the daemon loop, which makes the run.
 
+The button in the header shows what the service does now, such as "Read the changed PRs of
+gfx-rs/wgpu 120 of 214". It opens the state of each loop, the model runs and the Claude limits.
+`/log` is the live log.
+
 To open it from a phone on the same network, add `--host 0.0.0.0` and open
 `http://<address of the computer>:8000/`.
 

@@ -13,6 +13,7 @@ import sys
 import threading
 
 from . import (
+    activity,
     assigner,
     classify,
     config,
@@ -97,6 +98,7 @@ def _labels(cfg, client) -> None:
 
 def _serve(cfg, client, read_token, writer, env, args) -> None:
     """Serve the web UI and, without `--web-only`, run the daemon loop and the push loop."""
+    logging.getLogger().addHandler(activity.Handler())
     wake, wake_push = threading.Event(), threading.Event()
     app = create_app(
         cfg,

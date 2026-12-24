@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import NOW, SLUG, add_pr, add_run, add_usage, set_writes
-from triage import assigner, classify, claude, daemon, docs, facts, github, store, usage
+from triage import activity, assigner, classify, claude, daemon, docs, facts, github, store, usage
 from triage.config import Repo, Tag
 from triage_mcp.github import GraphQLError, RateLimited
 
@@ -139,7 +139,10 @@ def test_poll_runs_each_due_pr(cfg, db, fakes, caplog):
         add_pr(db, n)
     fakes.fail = {1}
     caplog.set_level(logging.INFO)
-    daemon.poll(db, cfg, None, "t", WRITER)
+    with activity.loop("Poll"):
+        daemon.poll(db, cfg, None, "t", WRITER)
+        [poll] = activity.loops()
+    assert (poll.step, poll.done, poll.total) == ("Model runs", 3, 3)
     assert fakes.runs == [(1, "first"), (2, "first"), (3, "first")]
     # The fake runs end as failed, and `classify.run` logs each run.
     assert caplog.messages[-1] == "poll: 3 runs in 0 s: 3 failed"
@@ -731,7 +734,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
     fake = SimpleNamespace(
         init=lambda db, cfg: calls.append("init"),
         sync=lambda db, cfg, now: calls.append("sync"),
-        scheduled_dispatches=lambda db, cfg, now: calls.append("dispatches"),
+        scheduled_dispatches=lambda db, cfg, now: calls.append("dispatches") or [],
     )
     monkeypatch.setattr(daemon, "assigner", fake)
     usage_errors = []
@@ -816,7 +819,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
 def test_the_dispatches_wait_for_the_first_runs(cfg, db, fakes, monkeypatch):
     calls, noop = [], lambda *args: None
     fake = SimpleNamespace(
-        init=noop, sync=noop, scheduled_dispatches=lambda *args: calls.append("dispatches")
+        init=noop, sync=noop, scheduled_dispatches=lambda *args: calls.append("dispatches") or []
     )
     monkeypatch.setattr(daemon, "assigner", fake)
     monkeypatch.setattr(usage, "update", noop)
@@ -841,7 +844,7 @@ def test_the_dispatches_wait_for_the_first_runs(cfg, db, fakes, monkeypatch):
 def test_daemon_sleeps_when_the_budget_blocks_the_next_run(cfg, db, fakes, monkeypatch):
     noop = lambda *args: None  # noqa: E731
     fake = SimpleNamespace(
-        init=noop, sync=noop, scheduled_dispatches=noop, settings=assigner.settings
+        init=noop, sync=noop, scheduled_dispatches=lambda *args: [], settings=assigner.settings
     )
     monkeypatch.setattr(daemon, "assigner", fake)
     monkeypatch.setattr(usage, "update", noop)

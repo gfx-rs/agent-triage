@@ -1,0 +1,6 @@
+{% from "macros.html.jinja" import activity_chip, activity_panel, log_lines with context %}
+<!doctype html>
+<title>Activity</title>
+{{ activity_chip() }}
+{{ activity_panel() }}
+<ol data-log>{{ log_lines(lines) }}</ol>

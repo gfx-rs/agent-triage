@@ -15,7 +15,7 @@ import unicodedata
 import zoneinfo
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -31,7 +31,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from .. import assigner, config, facts, github, github_app, store
+from .. import activity, assigner, config, facts, github, github_app, store
 from ..config import Config
 from . import auth, views
 from .limits import Window
@@ -85,6 +85,7 @@ class Page:
             now = store.now()
             data["subscription"] = views.subscription(self.db, now)
             data["daemon"] = views.daemon_status(self.db, now)
+            data |= {"loops": activity.loops(), "lines_kept": activity.lines()}
             data["look"] = len(assigner.needs_look(self.db, self.cfg, now))
         else:
             zone = "UTC"
@@ -264,6 +265,15 @@ def when(context, value, zone: str | None = None, short: bool = False):
     return Markup('<time datetime="{}">{}</time>').format(store.ts(value), text)
 
 
+@jinja2.pass_context
+def clock(context, at: float) -> Markup:
+    """A `<time>` element with the time of day of a `time.time`, in the time zone of the page.
+    `app.js` shows it in the time zone of the browser."""
+    value = datetime.fromtimestamp(at, UTC)
+    text = value.astimezone(zoneinfo.ZoneInfo(context["zone"])).strftime("%H:%M:%S")
+    return Markup('<time class="clock" datetime="{}">{}</time>').format(store.ts(value), text)
+
+
 def templates() -> jinja2.Environment:
     """The template environment. Autoescape is on for every template."""
     env = jinja2.Environment(
@@ -277,10 +287,12 @@ def templates() -> jinja2.Environment:
     env.filters["num"] = number
     env.filters["short"] = short
     env.filters["when"] = when
+    env.filters["clock"] = clock
     env.globals["github_url"] = views.github_url
     env.globals["tiles"] = views.tiles
     env.globals["audit_columns"] = views.audit_columns
     env.filters["duration"] = duration
+    env.filters["span"] = store.span
     env.filters["days"] = days
     env.filters["age"] = age
     env.filters["until"] = until
@@ -643,11 +655,12 @@ def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str
 
 def refresh(page: Page) -> Response:
     """Read the PR facts from GitHub, then sync the assignments with them."""
-    try:
-        facts.refresh(page.db, page.cfg, page.request.app.state.github, store.now())
-    except (facts.Outage, github.GraphQLError, github_app.AppError, httpx.HTTPError) as e:
-        log.warning("the refresh failed: %r", e)
-        return answer({"refresh": "GitHub could not be read"})
+    with activity.loop("Refresh"):
+        try:
+            facts.refresh(page.db, page.cfg, page.request.app.state.github, store.now())
+        except (facts.Outage, github.GraphQLError, github_app.AppError, httpx.HTTPError) as e:
+            log.warning("the refresh failed: %r", e)
+            return answer({"refresh": "GitHub could not be read"})
     assigner.sync(page.db, page.cfg, store.now())
     return answer({})
 
@@ -689,6 +702,17 @@ def status(page: Page) -> Response:
         jobs=views.daemon_jobs(page.db, page.cfg, daemon, system, boards, now),
         storage=views.storage(page.cfg),
     )
+
+
+def activity_state(page: Page) -> Response:
+    """The parts of a page that show the activity, with the log lines after the id `after`."""
+    after = page.request.query_params.get("after", "")
+    lines = activity.lines(int(after) if after.isdecimal() and len(after) < 20 else 0)
+    return page.render("activity.html.jinja", lines=lines)
+
+
+def log_page(page: Page) -> Response:
+    return page.render("log.html.jinja", keep=activity.LINES)
 
 
 def me(page: Page) -> Response:
@@ -848,6 +872,8 @@ ROUTES = [
     ("POST", "/run/{id:int}/dismiss-injection", dismiss_injection, MAINTAINER),
     ("POST", "/refresh", refresh, MAINTAINER),
     ("GET", "/status", status, MAINTAINER),
+    ("GET", "/activity", activity_state, MAINTAINER),
+    ("GET", "/log", log_page, MAINTAINER),
     ("GET", "/queues", queues, ALL),
     ("POST", "/queues/fill-all", fill_all, MAINTAINER),
     ("POST", "/queues/clear-all", clear_all, MAINTAINER),

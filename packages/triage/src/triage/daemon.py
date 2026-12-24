@@ -11,7 +11,7 @@ from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 
-from . import assigner, classify, claude, docs, facts, github, store, usage
+from . import activity, assigner, classify, claude, docs, facts, github, store, usage
 from .config import MAX_CONCURRENT_RUNS, Config
 
 log = logging.getLogger(__name__)
@@ -165,6 +165,7 @@ def describe_labels(
     if not writer.on(db, "write_label_descriptions"):
         return
     for repo in cfg.repos:
+        activity.step(f"Check the label descriptions of {repo.slug}")
         try:
             for tag, label in classify.description_changes(client, repo):
                 if label:
@@ -195,6 +196,7 @@ def apply_stored(
             found = json.loads(run["labels"])
             if found["applied"]:
                 continue
+            activity.step(f"Write the labels of {pr['repo']}#{pr['number']}")
             missing = classify.send_labels(
                 db, cfg, client, writer, pr["repo"], pr["node_id"], found["new"]
             )
@@ -266,7 +268,9 @@ def make_runs(
     made, budgeted, errors, running = 0, [], [], set()
     # The hand-out index of each run, so that errors come in hand-out order.
     order = {}
-    _log_header(db, cfg, due(db, cfg, store.now()), max_runs)
+    todo = due(db, cfg, store.now())
+    _log_header(db, cfg, todo, max_runs)
+    activity.step("Model runs", len(todo))
     start = time.monotonic()
     # The PR and the start time of each run handed out, for `progress`.
     handed = {}
@@ -384,6 +388,7 @@ def _collect(running: set, keep: int, order: dict, progress) -> tuple[list, set]
         progress()
         finished, running = wait(running, TICK if len(running) > keep else 0, FIRST_COMPLETED)
         done |= finished
+        activity.advance(len(finished))
         if len(running) <= keep:
             errors = [f.exception() for f in sorted(done, key=order.get)]
             return [e for e in errors if e is not None], running
@@ -398,7 +403,10 @@ def _run_one(cfg, client, read_token, writer, slug, number, trigger) -> None:
     """
     if claude.STOP.is_set():
         raise claude.Stopped
-    with contextlib.closing(store.connect(store.path(cfg))) as db:
+    with (
+        activity.loop("Run", (slug, number)),
+        contextlib.closing(store.connect(store.path(cfg))) as db,
+    ):
         try:
             classify.run(db, cfg, client, read_token, writer, slug, number, trigger)
         except classify.Failed:
@@ -407,6 +415,14 @@ def _run_one(cfg, client, read_token, writer, slug, number, trigger) -> None:
             if trigger == "manual":
                 with store.write(db):
                     db.execute("DELETE FROM request WHERE repo = ? AND number = ?", (slug, number))
+
+
+def _log_dispatch(db: sqlite3.Connection, dispatch_id: int) -> None:
+    """Log the reviewer and the picks of a dispatch."""
+    query = "SELECT reviewer, picks FROM dispatch WHERE id = ?"
+    reviewer, picks = db.execute(query, (dispatch_id,)).fetchone()
+    prs = ", ".join(f"{p['repo']}#{p['number']}" for p in json.loads(picks))
+    log.info("dispatch %d for %s: %s", dispatch_id, reviewer, prs or "no PR")
 
 
 def checker(db: sqlite3.Connection, cfg: Config) -> Callable[..., None]:
@@ -478,10 +494,12 @@ def daemon(
         while not claude.STOP.is_set():
             if docs.stale(cfg, store.now()):
                 log.info("daemon: refresh the docs")
+                activity.step("Refresh the docs")
                 with step("docs", "the refresh of the docs stopped"):
                     if bad := docs.build(cfg):
                         raise RuntimeError(f"no fetch of {', '.join(bad)}")
             with step("PRs", "the PR facts refresh stopped"):
+                activity.step("Read the Claude usage")
                 read_usage(False)
                 # No run is in flight here. A run can stay `running` if the write of its end failed.
                 interrupt(db)
@@ -492,16 +510,20 @@ def daemon(
                 # The error can hold the output of the CLI: a repr, and no traceback.
                 with step("runs", "the runs stopped", trace=False):
                     make_runs(db, cfg, client, read_token, writer, None, before_run)
+                activity.step("Read the Claude usage")
                 read_usage(True)
                 with step("dispatches", "the assigner steps stopped"):
                     # The runs can take hours.
                     facts.refresh(db, cfg, client, store.now())
                     now = store.now()
+                    activity.step("Dispatch")
                     assigner.sync(db, cfg, now)
                     if all(trigger != "first" for _, trigger in due(db, cfg, now)):
-                        assigner.scheduled_dispatches(db, cfg, now)
+                        for made in assigner.scheduled_dispatches(db, cfg, now):
+                            _log_dispatch(db, made)
                 wake_push.set()
             log.info("daemon: sleep %d min", cfg.poll_minutes)
+            activity.step("")
             check_in("sleep", failed)
             wake.wait(cfg.poll_minutes * 60)
             # Before the loop reads the database, so that no later wake is lost.

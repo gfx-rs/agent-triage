@@ -1,0 +1,8 @@
+{% extends "base.html.jinja" %}
+{% from "macros.html.jinja" import log_lines with context %}
+{% block title %}Log{% endblock %}
+{% block fresh %}{% endblock %}
+{% block main %}
+<h1>Log</h1>
+<ol class="log" data-log="{{ keep }}">{{ log_lines(lines_kept) }}</ol>
+{% endblock %}

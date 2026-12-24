@@ -1,9 +1,10 @@
 import json
+import logging
 
 import pytest
 
 from conftest import NOW, SLUG, add_pr, connection, make_repo
-from triage import facts, github, store
+from triage import activity, facts, github, store
 from triage_mcp.github import GraphQLError, RateLimited
 
 VIEWER = "triage-bot"
@@ -254,6 +255,40 @@ def test_refresh(cfg, db, monkeypatch):
     assert rows[5]["author_class"] == "bot" and rows[2]["updated_at"] == "u2"
 
 
+def test_the_progress_of_a_refresh(cfg, db, monkeypatch, caplog):
+    """The read of the changed PRs counts each batch, and each PR of a batch that failed."""
+    monkeypatch.setattr(github, "FACTS_BATCH", 2)
+    add_pr(db, 9)
+    client = Routes(
+        listed=[listed(n, "u") for n in range(1, 6)],
+        nodes={n: facts_node(n, author=user("bob")) for n in range(1, 6)},
+        states={9: "MERGED"},
+        merged={"bob": 2},
+    )
+    run = client.run
+
+    def fail(query, **v):
+        if query == github.FACTS_BY_ID and "PR_3" in v["ids"]:
+            raise GraphQLError("x")
+        return run(query, **v)
+
+    client.run = fail
+    caplog.set_level(logging.INFO)
+    seen, step = [], activity.step
+
+    def stepped(*args, **options):
+        seen.extend((x.step, x.done, x.total) for x in activity.loops() if x.step)
+        step(*args, **options)
+
+    monkeypatch.setattr(activity, "step", stepped)
+    with activity.loop("Poll"):
+        facts.refresh(db, cfg, client, NOW)
+    assert (f"List the open PRs of {SLUG}", 5, None) in seen
+    assert (f"Read the changed PRs of {SLUG}", 5, 5) in seen
+    assert (f"Read the closed PRs of {SLUG}", 1, 1) in seen
+    assert f"{SLUG}: read 5 changed PRs" in caplog.messages
+
+
 def test_refresh_keeps_the_labels_with_a_valid_color(cfg, db, caplog):
     db.execute(
         "INSERT INTO label VALUES (?, 'gone', '000000'), ('x/y', 'other', '111111')", (SLUG,)
@@ -333,7 +368,7 @@ def test_an_error_of_one_pr_skips_only_that_pr(cfg, db, caplog):
     assert "o/r#9: state read failed" in caplog.text
 
 
-def test_a_failed_count_batch_reads_each_author(cfg, db, caplog):
+def test_a_failed_count_batch_reads_each_author(cfg, db, monkeypatch, caplog):
     client = Routes(
         [listed(1, "u"), listed(2, "u")],
         {1: facts_node(1), 2: facts_node(2, author=user("bob"))},
@@ -341,7 +376,16 @@ def test_a_failed_count_batch_reads_each_author(cfg, db, caplog):
         # No count for bob: the batch fails, then the read of bob alone fails.
         {"alice": 3},
     )
-    facts.refresh(db, cfg, client, NOW)
+    seen, count = [], activity.advance
+
+    def counted(n=1):
+        count(n)
+        seen.extend((x.step, x.done, x.total) for x in activity.loops())
+
+    monkeypatch.setattr(activity, "advance", counted)
+    with activity.loop("Poll"):
+        facts.refresh(db, cfg, client, NOW)
+    assert (f"Read the authors of {SLUG}", 2, 2) in seen
     assert [r["number"] for r in db.execute("SELECT number FROM pr")] == [1]
     assert len([q for q, _ in client.calls if q == github.COUNTS]) == 3
     assert "o/r#2: facts read failed: KeyError('bob')" in caplog.text

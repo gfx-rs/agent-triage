@@ -2079,25 +2079,124 @@ details.error-result > pre {
   background: var(--bad-soft);
 }
 
-/* The use of the Claude subscription: the link in the header and the tiles of `/status`. */
-.user .state {
-  display: contents;
-}
-
-.user a.usage {
-  color: var(--muted);
-  font-weight: 400;
+/* The activity: the button in the header, its panel, and the log. */
+button.activity {
+  anchor-name: --activity;
+  max-width: 24rem;
   font-variant-numeric: tabular-nums;
 }
 
-.user a.usage.stale {
+[data-activity="chip"] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+[data-activity="chip"][data-busy] {
+  color: var(--accent);
+}
+
+[data-activity="chip"] .held {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+div.activity {
+  inset: 4rem 1rem auto auto;
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 6rem);
+  margin: 0;
+  padding: 1rem 1.25rem;
+  overflow: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 25%);
+}
+
+/* Below its button, where the browser can do that. */
+@supports (top: anchor(bottom)) {
+  div.activity {
+    position-anchor: --activity;
+    top: calc(anchor(bottom) + 0.4rem);
+  }
+}
+
+.activity h2 {
+  margin: 1.1rem 0 0.4rem;
+  font-size: 0.95rem;
+}
+
+.activity h2 a {
+  color: inherit;
+}
+
+.loops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+  font-size: 0.9rem;
+}
+
+.loops li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.6rem;
+}
+
+.loops .num {
+  margin-left: auto;
+}
+
+.log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.82rem;
+}
+
+.log:empty::before {
+  content: "No lines";
+  color: var(--muted);
+}
+
+.log li {
+  display: grid;
+  grid-template-columns: auto 3.5rem minmax(0, 1fr);
+  gap: 0 0.6rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.log li[hidden] {
+  display: none;
+}
+
+.log time,
+.log .loop {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.log .text {
+  overflow-wrap: anywhere;
+}
+
+.log [data-level="warning"] b {
   color: var(--warn);
 }
 
-.user a.usage.held {
+.log [data-level="error"] b {
   color: var(--bad);
 }
 
+/* The use of the Claude subscription on `/status`. */
 .subscription .stat span {
   display: block;
 }

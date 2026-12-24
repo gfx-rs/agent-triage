@@ -15,7 +15,7 @@ import httpx
 
 from triage_mcp.github import URL, GraphQLError, RateLimited, ReadClient, data
 
-from . import assigner, claude
+from . import activity, assigner, claude
 from .github_app import API, AppError
 
 log = logging.getLogger(__name__)
@@ -397,6 +397,7 @@ def open_prs(client: Client, slug: str) -> list[dict]:
         page = client.run(OPEN_PRS, owner=owner, name=name, after=after)
         page = page["repository"]["pullRequests"]
         out += page["nodes"]
+        activity.advance(len(page["nodes"]))
         if not page["pageInfo"]["hasNextPage"]:
             return out
         after = page["pageInfo"]["endCursor"]

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import re
 import threading
 from datetime import UTC, datetime
@@ -12,7 +13,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from conftest import WRITES
-from triage import assigner, store
+from triage import activity, assigner, store
 from triage.config import Config, PathLabel, Repo, Reviewer, Tag, Web
 from triage.web import app as web
 from triage.web import auth, views
@@ -1270,6 +1271,7 @@ def test_refresh(client, github, db, cfg, now, monkeypatch):
 
     def refresh(db, cfg, client, at):
         assert client is hub and at == now
+        assert [x.name for x in activity.loops()] == ["Refresh"]
         if failures:
             raise failures.pop()
         with store.write(db):
@@ -1467,7 +1469,7 @@ def test_maintainer_pages(client, github, db):
     nav = re.search(r"<nav[^>]*>(.*?)</nav>", client.get("/").text, re.S).group(1)
     assert re.findall(r'<a href="([^"]+)"', nav) == [
         *["/", "/queue", "/queues", "/security", "/needs-look", "/status"],
-        *["/runs", "/disagreements", "/dispatches", "/audit", "/settings"],
+        *["/log", "/runs", "/disagreements", "/dispatches", "/audit", "/settings"],
     ]
     assert "<details" not in nav
 
@@ -1508,7 +1510,7 @@ def test_shares(client, github, db):
     values |= {"concurrency_half": "2", "wait_cap": "1.5", "wait_days": "180"}
     assert post(client, "/settings", values).json()["ok"]
     page = client.get("/settings").text
-    names = ["state", "Shares", "Size", "Author", "Concurrency", "Wait"]
+    names = ["Shares", "Size", "Author", "Concurrency", "Wait"]
     assert re.findall(r'data-live="([^"]+)"', page) == names
     for formula in (
         "weight = size × author × concurrency × wait",
@@ -1991,7 +1993,8 @@ def test_live_regions_are_on_maintainer_pages_only(client, github, db):
         if login:
             log_in(client, github, login)
         for path in public:
-            assert "data-live" not in client.get(path).text, (login, path)
+            page = client.get(path).text
+            assert "data-live" not in page and "activity" not in page, (login, path)
     log_in(client, github)
     live = {
         "/status": ["system", "daemon", "subscription", "storage"],
@@ -2001,7 +2004,7 @@ def test_live_regions_are_on_maintainer_pages_only(client, github, db):
     live["/queue/Bob"] = live["/queue"]
     live[f"/pr/{REPO}/1"] = ["read", "run-state", "runs"]
     for path, names in live.items():
-        assert re.findall(r'data-live="([^"]+)"', client.get(path).text) == ["state", *names], path
+        assert re.findall(r'data-live="([^"]+)"', client.get(path).text) == names, path
 
 
 def test_the_audit_page_shows_each_field_of_a_reviewer(client, github, db):
@@ -2618,6 +2621,7 @@ def test_claude_subscription(client, github, db):
     body = client.get("/status").text
     assert "Not available: <code>poll</code> and the daemon read it with the CodexBar CLI" in body
     assert 'href="/status#subscription"' not in body
+    assert ">Idle</span></button>" not in body and "Daemon not started</span>" in body
     window = {"label": "<b>Fable</b>", "used_percent": 21, "window_minutes": 10080}
     window |= {"resets_at": None, "pace_stage": "behind", "pace_summary": "Lasts until reset"}
     add_usage(db)
@@ -2633,15 +2637,21 @@ def test_claude_subscription(client, github, db):
     assert 'Resets <time datetime="2026-12-20T11:20:00Z">' in body
     assert "&lt;b&gt;Fable&lt;/b&gt;" in body and "<span>Lasts until reset</span>" in body
     assert "Extra use: 17.5 of 100 USD (Monthly cap)" in body
-    header = '<a class="usage" href="/status#subscription" title="Claude subscription">'
-    assert header + "Session 5% · Weekly 12.5%</a>" in client.get("/runs").text
+    panel = client.get("/runs").text.split('data-activity="panel"')[1]
+    rows = re.findall(
+        r'<b>([^<]+)</b>\n<span class="muted">(.*?)</span>\n<span class="num">([^<]+)<', panel
+    )
+    assert [(name, used) for name, _, used in rows] == [
+        *[("Session", "5%"), ("Weekly", "12.5%"), ("&lt;b&gt;Fable&lt;/b&gt;", "21%")]
+    ]
+    assert "resets <time" in rows[0][1] and rows[2][1] == ""
     add_usage(db, read_at="2026-12-17T11:00:00Z")
     body = client.get("/status").text
     assert '1 h ago</time> <span class="badge warn">stale</span>' in body
-    assert "Weekly 12.5% (stale)</a>" in body
+    assert 'Claude</a> <span class="badge warn">stale</span></h2>' in body
     assert "Limiter off: the usage reading is stale." in body
     log_in(client, github, "mallory")
-    assert "Session 5%" not in client.get("/").text
+    assert "Weekly" not in client.get("/").text
 
 
 def add_daemon(db, at, step="sleep", due=None, failed="[]"):
@@ -2654,7 +2664,7 @@ def add_daemon(db, at, step="sleep", due=None, failed="[]"):
 
 def test_daemon_status(client, github, db):
     log_in(client, github)
-    warning = '<a class="usage held" href="/status#daemon">Daemon {}</a>'
+    warning = '<span class="held">Daemon {}</span>'
     assert warning.format("not started") in client.get("/").text
     # The time is 12:00. A check-in is overdue 2 minutes after it was due.
     for row, status in [
@@ -2670,6 +2680,70 @@ def test_daemon_status(client, github, db):
         assert shown == (status in ("Overdue", "Stopped")), row
     post(client, "/logout")
     assert "aemon" not in client.get("/").text
+
+
+def test_activity(client, github, db):
+    log_in(client, github)
+    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z")
+
+    def chip(page):
+        found = re.search(r'data-activity="chip"( data-busy)?>(.*?)</span>\n', page, re.S)
+        return bool(found[1]), re.sub("<[^>]*>", "", found[2])
+
+    with activity.loop("Poll"):
+        page = client.get("/activity").text
+        assert chip(page) == (False, "Idle") and "in 5 min</time>" in page
+        activity.step("Read <b>", 4)
+        activity.advance(1)
+        page = client.get("/activity").text
+        assert chip(page) == (True, "Read &lt;b&gt; 1 of 4") and 'width="25.0"' in page
+        # More work than expected is not over the end of the bar.
+        activity.advance(4)
+        page = client.get("/activity").text
+        assert "4 of 4" in page and 'width="100"' in page
+        activity.step("Model", unit="tool call")
+        activity.advance(2)
+        assert "Model 2 tool calls" in re.sub("<[^>]*>", "", client.get("/activity").text)
+        # The page itself has the state too, before its script runs.
+        assert chip(client.get("/audit").text)[0]
+        activity.step("")
+        with activity.loop("Run", (REPO, 7)):
+            activity.step("Read the PR")
+            page = client.get("/activity").text
+            # A run is in the panel only.
+            assert chip(page) == (False, "Idle") and f'href="/pr/{REPO}/7"' in page
+    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z", failed='["PRs"]')
+    page = client.get("/activity").text
+    assert chip(page) == (False, "Poll failed ") and '<span class="badge bad">Read the PRs' in page
+
+
+def test_log(client, github, db):
+    log_in(client, github)
+    logger = logging.getLogger("triage.test")
+    handler = activity.Handler()
+    logging.getLogger().addHandler(handler)
+    try:
+        with activity.loop("Poll"):
+            logger.warning("%s<b>", MARK)
+            logging.getLogger("uvicorn.access").warning(
+                "%s %s %s %s %d", "ip", "GET", "/x", "1.1", 200
+            )
+        logger.warning("second")
+    finally:
+        logging.getLogger().removeHandler(handler)
+    page = client.get("/log").text.split("<main")[1]
+    assert (
+        f'<span class="loop">Poll</span> <span class="text"><b>WARNING</b> {MARK}&lt;b&gt;' in page
+    )
+    assert "GET /x" not in page and page.index("second") < page.index(MARK)
+    newest, first = re.findall(r'data-id="(\d+)"', page)[:2]
+    for after, seen in ((first, ["second"]), (newest, []), ("x", ["second", MARK])):
+        body = client.get(f"/activity?after={after}").text
+        assert [x for x in ("second", MARK) if x in body] == seen, after
+    log_in(client, github, "mallory")
+    for path in ("/log", "/activity"):
+        assert client.get(path).status_code == 404
+    assert MARK not in client.get("/").text
 
 
 def test_daemon_jobs(client, github, db, cfg):
@@ -2757,12 +2831,10 @@ def test_usage_limits_show_why_runs_are_held(client, github, db):
     )
     assert held + ' it resets <time datetime="2026-12-20T11:20:00Z">' in body
     assert "Fable only is at" not in body
-    header = '<a class="usage held" href="/status#subscription" title="Claude subscription">'
-    until = '<time datetime="2026-12-20T11:20:00Z">2026-12-20 11:20 UTC</time>'
-    assert header + f"Session 5% · Weekly 12.5% · runs held until {until}</a>" in body
+    assert '<span class="held">Runs held</span>' in body.split("</button>")[0]
     # A window with no label has a fixed name.
     db.execute("UPDATE usage SET data = json_set(data, '$.windows[1].label', json('null'))")
-    assert "Session 5% · Unnamed window 12.5%" in client.get("/status").text
+    assert "<b>Unnamed window</b>" in client.get("/status").text
     # A past reset time does not hold the runs.
     db.execute(
         "UPDATE usage SET data = json_set(data, '$.windows[0].resets_at', ?)",

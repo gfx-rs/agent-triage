@@ -66,6 +66,74 @@ actors `daemon` and `config` of the audit log are not users. #}
 {# The name of each step of the daemon. #}
 {% set JOB = {"PRs": "Read the PRs", "runs": "Model runs", "dispatches": "Dispatches", "docs": "Docs"} %}
 
+{# What a `triage.activity.Loop` has done of its step. #}
+{% macro progress(l) -%}
+{% if l.total %}{{ [l.done, l.total] | min }} of {{ l.total }}{% elif l.done and l.unit %}{{ plural(l.done, l.unit) }}{% endif %}
+{%- endmacro %}
+
+{# The state of the service in the header. `data-busy` is there while a loop works. #}
+{% macro activity_chip() -%}
+{% set busy = loops | selectattr("step") | rejectattr("pr") | sort(attribute="name") -%}
+{% set down = daemon.status not in ("Sleeping", "Working") -%}
+<span data-activity="chip"{% if busy %} data-busy{% endif %}>
+{%- if down %}<span class="held">Daemon {{ daemon.status | lower }}</span> {% elif daemon.failed %}<span class="held">Poll failed</span> {% endif %}
+{%- if subscription and subscription.held %}<span class="held">Runs held</span> {% endif %}
+{%- if busy %}{{ busy[0].step }} {{ progress(busy[0]) }}{% elif not down and not daemon.failed %}Idle{% endif -%}
+</span>
+{%- endmacro %}
+
+{# A row of the activity panel for a `triage.activity.Loop`. #}
+{% macro activity_row(l) %}
+<li>
+<b>{% if l.pr %}{{ pr_link(*l.pr) }}{% else %}{{ l.name }}{% endif %}</b>
+{% if l.step %}
+<span>{{ l.step }}</span>
+<span class="muted num">{% set p = progress(l) %}{{ p }}{{ " · " if p }}{{ l.seconds | span }}</span>
+{% if l.total %}<svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ ([l.done / l.total, 1] | min * 100) | round(1) }}" height="10"/></svg>{% endif %}
+{% elif l.name == "Poll" and daemon.next %}
+<span class="muted">next {{ soon(daemon.next) }}</span>
+{% else %}
+<span class="muted">Idle</span>
+{% endif %}
+</li>
+{% endmacro %}
+
+{# The loops, the model runs and the Claude limits. #}
+{% macro activity_panel() %}
+<div data-activity="panel">
+<ul class="loops">
+{% if daemon.status not in ("Sleeping", "Working") %}<li><b>Daemon</b> <span class="badge bad">{{ daemon.status }}</span></li>{% endif %}
+{% if daemon.failed %}<li><b>Failed</b> <span>{% for name in daemon.failed %}<span class="badge bad">{{ JOB[name] }}</span> {% endfor %}</span></li>{% endif %}
+{% for l in loops | rejectattr("pr") | sort(attribute="name") %}{{ activity_row(l) }}{% endfor %}
+</ul>
+{% for l in loops | selectattr("pr") %}
+{% if loop.first %}<h2><a href="/runs">Runs</a></h2><ul class="loops">{% endif %}
+{{ activity_row(l) }}
+{% if loop.last %}</ul>{% endif %}
+{% endfor %}
+{% if subscription %}
+<h2><a href="/status#subscription">Claude</a>{% if subscription.held %} <span class="badge bad">Runs held</span>{% endif %}{% if subscription.stale %} <span class="badge warn">stale</span>{% endif %}</h2>
+<ul class="loops">
+{% for w in subscription.windows %}
+<li>
+<b>{{ w.label }}</b>
+<span class="muted">{% if w.resets_at %}resets {{ soon(w.resets_at) }}{% endif %}</span>
+<span class="num">{{ w.used_percent | num }}%</span>
+<svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ w.used_percent | round(1) }}" height="10"/></svg>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+</div>
+{% endmacro %}
+
+{# The `triage.activity.Line`s of a log, with no space between them: CSS asks if the list is empty. #}
+{% macro log_lines(lines) -%}
+{% for x in lines -%}
+<li data-id="{{ x.id }}"{% if x.level != "INFO" %} data-level="{{ x.level | lower }}"{% endif %}>{{ x.at | clock }} <span class="loop">{{ x.loop }}</span> <span class="text">{% if x.level != "INFO" %}<b>{{ x.level }}</b> {% endif %}{{ x.text }}{% if x.trace %}<details><summary>Traceback</summary><pre>{{ x.trace }}</pre></details>{% endif %}</span></li>
+{%- endfor %}
+{%- endmacro %}
+
 {# A cost in USD, or nothing. #}
 {% macro usd(value) -%}
 {% if value is not none %}{{ value | num }} USD{% endif %}

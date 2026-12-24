@@ -2,10 +2,13 @@
 // pages need it.
 //
 // Text goes into the page only as text (`textContent`), never as HTML. The one exception is a
-// `[data-live]` region, which comes from a fetch of the same page, parsed by `DOMParser`.
+// region of `live` or `activity`, which comes from a fetch of the same site, parsed by `DOMParser`.
 
 // The time between two fetches of a page with live regions.
 const LIVE_EVERY = 30000;
+// The time between two fetches of the activity: while someone looks or a loop works, and else.
+const ACTIVITY_FAST = 1000;
+const ACTIVITY_SLOW = 5000;
 // `YYYY-MM-DD HH:MM` and the zone abbreviation, in the time zone of the browser.
 const TIME = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
@@ -20,6 +23,7 @@ const TIME = new Intl.DateTimeFormat("en-US", {
 localTimes(document);
 labelColors(document);
 const updateLive = live();
+const updateActivity = activity();
 autosave(document.querySelector("form.settings"));
 browserZone();
 document.querySelector("select[name=theme]")?.addEventListener("change", showTheme);
@@ -40,6 +44,8 @@ sections();
  * page.
  */
 function post(url, body = {}) {
+  // The work that the request starts shows at once.
+  if (updateActivity) setTimeout(updateActivity, 300);
   return fetch(url, {
     method: "POST",
     keepalive: true,
@@ -49,6 +55,18 @@ function post(url, body = {}) {
     },
     body: JSON.stringify(body),
   });
+}
+
+/** Gives the document at `url`. It is inert: it runs no script and loads nothing. */
+async function load(url) {
+  const answer = await fetch(url, { cache: "no-store" }).catch(() => null);
+  if (!answer) throw new Error("the server did not answer");
+  if (!answer.ok) {
+    const error = new Error(`the server answered ${answer.status}`);
+    error.status = answer.status;
+    throw error;
+  }
+  return new DOMParser().parseFromString(await answer.text(), "text/html");
 }
 
 /** The error text of a 422 answer: the message of each field, one on each line. */
@@ -66,7 +84,8 @@ async function logout() {
 
 /**
  * Shows each `<time datetime>` under `root` in the time zone of the browser. A `time.ago` keeps
- * its text, such as "5 min ago", and gets the time as its title.
+ * its text, such as "5 min ago", and gets the time as its title. A `time.clock` shows the time of
+ * day with the seconds.
  */
 function localTimes(root) {
   for (const time of root.querySelectorAll("time[datetime]")) {
@@ -74,8 +93,9 @@ function localTimes(root) {
     if (Number.isNaN(date.getTime())) continue;
     const p = Object.fromEntries(TIME.formatToParts(date).map((x) => [x.type, x.value]));
     const text = `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${p.timeZoneName}`;
-    if (time.classList.contains("ago")) time.title = text;
+    if (time.matches(".ago, .clock")) time.title = text;
     else time.textContent = text;
+    if (time.matches(".clock")) time.textContent = date.toTimeString().slice(0, 8);
   }
 }
 
@@ -196,15 +216,14 @@ function slashKey(event) {
  * `[data-live]` region of the new page in place of the region of the same name. `#updated` shows
  * the time of the load or of the last update. An error, or a new page that lacks a region (for
  * example a PR page after the session ended), stops the updates and the mark says "not live".
- * Gives a function that updates now, or nothing if `<main>` has no live region: the header alone
- * does not make a page live.
+ * Gives a function that updates now, or nothing if the page has no live region.
  */
 function live() {
   const mark = document.getElementById("updated");
   if (!mark) return null;
   const stamp = () => (mark.textContent = `updated ${new Date().toTimeString().slice(0, 8)}`);
   stamp();
-  if (!document.querySelector("main [data-live]")) return null;
+  if (!document.querySelector("[data-live]")) return null;
   let timer = 0;
   let busy = false;
   let stopped = false;
@@ -241,12 +260,9 @@ function live() {
     last = Date.now();
     let page;
     try {
-      const answer = await fetch(location.href, { cache: "no-store" });
-      if (!answer.ok) return stop(`the server answered ${answer.status}`);
-      // A parsed document is inert: it runs no script and loads nothing.
-      page = new DOMParser().parseFromString(await answer.text(), "text/html");
-    } catch {
-      return stop("the server did not answer");
+      page = await load(location.href);
+    } catch (error) {
+      return stop(error.message);
     }
     const pairs = [...document.querySelectorAll("[data-live]")].map((region) => [
       region,
@@ -263,6 +279,92 @@ function live() {
     }
     if (changed) stamp();
   }
+}
+
+/**
+ * Fetches `/activity` while the tab is visible: puts each `[data-activity]` region of it in place of
+ * the region of the same name, and adds the new log lines at the top of each `[data-log]` list, which
+ * keeps as many lines as its value. If the fetch fails, the header says so, and the next one tries
+ * again, but not after a 4xx answer, such as when the session ended. Gives a function that updates now, or nothing if the page has no activity.
+ */
+function activity() {
+  const panel = document.getElementById("activity");
+  if (!panel) return null;
+  const logs = [...document.querySelectorAll("[data-log]")];
+  const page = logs.find((log) => log.closest("main"));
+  const hide = page ? logFilter(page) : () => {};
+  let timer = 0;
+  let busy = false;
+  next();
+  document.addEventListener("visibilitychange", update);
+  panel.addEventListener("toggle", update);
+  return update;
+
+  function next(failed = false) {
+    const looks = page || panel.matches(":popover-open") || document.querySelector("[data-busy]");
+    const fast = looks && !failed;
+    clearTimeout(timer);
+    timer = setTimeout(update, fast ? ACTIVITY_FAST : ACTIVITY_SLOW);
+  }
+
+  async function update() {
+    // `visibilitychange` starts the updates again.
+    if (busy || document.hidden) return;
+    busy = true;
+    let failed = false;
+    try {
+      const after = logs[0].firstElementChild?.dataset.id ?? 0;
+      show(await load(`/activity?after=${after}`));
+    } catch (error) {
+      const chip = document.querySelector("[data-activity=chip]");
+      chip.textContent = "Not connected";
+      chip.title = error.message;
+      delete chip.dataset.busy;
+      // `busy` stays true: no update comes again.
+      if (error.status < 500) return;
+      failed = true;
+    }
+    busy = false;
+    next(failed);
+  }
+
+  function show(fresh) {
+    localTimes(fresh);
+    for (const region of document.querySelectorAll("[data-activity]")) {
+      if (inUse(region)) continue;
+      const name = CSS.escape(region.dataset.activity);
+      region.replaceWith(fresh.querySelector(`[data-activity="${name}"]`));
+    }
+    const lines = [...fresh.querySelectorAll("[data-log] > li")];
+    if (!lines.length) return;
+    for (const log of logs) {
+      log.prepend(...lines.map((line) => line.cloneNode(true)));
+      while (log.children.length > Number(log.dataset.log)) log.lastElementChild.remove();
+    }
+    hide();
+  }
+}
+
+/** Adds a box before `log` that hides each line whose text does not hold each word of the box. Gives
+    a function that applies the box to new lines. */
+function logFilter(log) {
+  const box = document.createElement("div");
+  box.className = "filter";
+  const input = document.createElement("input");
+  input.type = "search";
+  input.placeholder = "Filter lines";
+  input.setAttribute("aria-label", input.placeholder);
+  box.append(input);
+  log.before(box);
+  const hide = () => {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const line of log.children) {
+      const text = line.textContent.toLowerCase();
+      line.hidden = !words.every((word) => text.includes(word));
+    }
+  };
+  input.addEventListener("input", hide);
+  return hide;
 }
 
 /** True if the user works in `region`: it has the focus, an open `<details>`, selected text, or a

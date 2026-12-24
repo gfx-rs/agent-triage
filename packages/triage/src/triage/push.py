@@ -3,7 +3,7 @@
 import logging
 import sqlite3
 
-from . import assigner, github, store
+from . import activity, assigner, github, store
 from .config import Config
 
 log = logging.getLogger(__name__)
@@ -17,7 +17,10 @@ def push(db: sqlite3.Connection, cfg: Config, client: github.Client, writer: git
     """
     if writer.token is None:
         return
-    for pr in store.open_prs(db, cfg):
+    prs = store.open_prs(db, cfg)
+    activity.step("Apply the assignments to GitHub", len(prs))
+    for pr in prs:
+        activity.advance()
         repo, number = pr["repo"], pr["number"]
         if not (changes := assigner.github_changes(db, cfg, pr)):
             continue

@@ -17,7 +17,7 @@ from pathlib import Path
 from triage_mcp import git as mcp_git
 from triage_mcp.server import Context, Tree
 
-from . import claude, crates, docs, document, git, github, output, store
+from . import activity, claude, crates, docs, document, git, github, output, store
 from .config import FORBIDDEN_LABELS, Config, Repo, Tag, label_key
 
 log = logging.getLogger(__name__)
@@ -333,11 +333,13 @@ def prepare(
     `db`, there are none.
     """
     repo = cfg.repo(slug)
+    activity.step("Read the PR")
     pr = github.pull_request(client, slug, number)
     if pr is None or pr["state"] != "OPEN":
         raise Failed("the PR is not open")
     if pr["isDraft"] and not draft:
         raise Failed("the PR is a draft")
+    activity.step("Fetch the commits")
     git_dir, base = git.fetch_pr(cfg.var, slug, number, pr["baseRefName"])
     head = pr["headRefOid"]
     if base is None or not git.has_commits(git_dir, [head]):
@@ -351,6 +353,7 @@ def prepare(
         "base": (Tree(git_dir, base), f"{repo.slug} at the tip of {pr['baseRefName']}"),
         "head": (Tree(git_dir, head), "the head of the PR"),
     }
+    activity.step("Fetch the dependencies")
     trees |= deps(cfg, git_dir, base) | pins(cfg, repo, git_dir, base)
     stored = docs.stored(cfg.var)
     context = Context(
@@ -423,6 +426,7 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
         for n in (1, 2):
             trace_file.unlink(missing_ok=True)
             transcript = claude.Transcript()
+            activity.step("Model" if n == 1 else "Model, attempt 2", unit="tool call")
             try:
                 result = claude.run(
                     system,
@@ -468,6 +472,7 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
     found = labels(repo, value, diff["changed"], doc["pr"]["labels"])
     found |= {"applied": False, "missing": []}
     if writer.on(db, "write_labels"):
+        activity.step("Write the labels")
         try:
             missing = send_labels(db, cfg, client, writer, slug, pr["id"], found["new"])
             found |= {"applied": True, "missing": missing}

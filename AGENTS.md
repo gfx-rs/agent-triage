@@ -9,10 +9,11 @@ changes it), and **settings** are the values in the database (the web UI changes
 audit log keeps each change). Use these words in docs, UI text and comments.
 
 The packages: `triage_mcp` (the MCP server of the model's tools) and `triage` (all other code). The
-parts of `triage`: `config` and `store`, `triage.assigner` (priority, pool, dispatches,
-assignments), `triage.web` (the web UI), and the overseer, which is the other modules (GitHub, the
-model, the CLI, the daemon loop, the push and the service). One process, `triage serve`, runs the
-web UI, the daemon loop and the push loop. The overseer uses `../agent-docs` to fetch the specs.
+parts of `triage`: `config`, `store` and `activity` (the progress and the log of the loops),
+`triage.assigner` (priority, pool, dispatches, assignments), `triage.web` (the web UI), and the
+overseer, which is the other modules (GitHub, the model, the CLI, the daemon loop, the push and the
+service). One process, `triage serve`, runs the web UI, the daemon loop and the push loop. The
+overseer uses `../agent-docs` to fetch the specs.
 
 ## Checks
 
@@ -42,6 +43,8 @@ Run these in `agent-triage/`.
 - `triage.web` starts no model run and gets no `Writer`: it can only request a run, with a `request`
   row and a wake of the loop, and wake the push. Of the overseer, it imports only `facts`, `github`
   and `github_app`.
+- Long work in a loop names its parts with `activity.step` and counts with `activity.advance`, so
+  that the header shows its progress.
 - Public pages get PR data only through `triage.web.views.public_pr`, and queues only through
   `public_boards`. The injection, security and serious-fix fields, and the transcript, go on
   maintainer pages only.

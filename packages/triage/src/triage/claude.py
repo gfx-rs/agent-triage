@@ -16,6 +16,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import activity
+
 TIMEOUT = 15 * 60
 EXIT_GRACE = 2
 MAX_OUTPUT_BYTES = 32 * 1024 * 1024
@@ -351,6 +353,8 @@ def run(
                 # Before `check`, so that the transcript shows a refused tool call.
                 transcript.add(event)
                 check(event, seen)
+                if event.get("type") == "assistant":
+                    activity.advance(sum(b.get("type") == "tool_use" for b in _blocks(event)))
             code = process.wait(timeout=EXIT_GRACE)
         except subprocess.TimeoutExpired as error:
             raise ClaudeError("Claude closed its output and did not exit") from error

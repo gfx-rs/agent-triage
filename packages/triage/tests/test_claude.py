@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from triage import claude
+from triage import activity, claude
 
 OUTPUT = {"summary": "Fixes a typo."}
 SCHEMA = {"type": "object"}
@@ -208,7 +208,10 @@ def test_run_keeps_the_transcript_in_order(fake_cli):
     )
     fake_cli(script)
     transcript = claude.Transcript()
-    run(transcript)
+    with activity.loop("Run"):
+        activity.step("Model", unit="tool call")
+        run(transcript)
+        assert [x.done for x in activity.loops()] == [2]
     assert no_times(transcript) == [
         {"kind": "thinking", "text": "Hmm."},
         {"kind": "text", "text": "Reading."},

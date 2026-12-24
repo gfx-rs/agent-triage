@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Mapping
 
 import uvicorn
 
-from . import claude, daemon, github, push, store
+from . import activity, claude, daemon, github, push, store
 from .config import Config
 
 log = logging.getLogger(__name__)
@@ -31,6 +31,11 @@ class _Server(uvicorn.Server):
         await super().shutdown(sockets)
 
 
+def _not_activity(record: logging.LogRecord) -> bool:
+    """False for the access line of a `GET /activity`: an open page sends one each second."""
+    return not record.args[2].startswith("/activity")
+
+
 def run_loop(
     cfg: Config,
     client: github.Client,
@@ -40,13 +45,14 @@ def run_loop(
     wake_push: threading.Event,
 ) -> None:
     """Run the daemon loop on its own database connection. An error that ends it is logged."""
-    try:
-        with contextlib.closing(store.connect(store.path(cfg))) as db:
-            daemon.daemon(db, cfg, client, read_token, writer, wake, wake_push)
-    except claude.Stopped:
-        pass
-    except BaseException:
-        log.exception("an error ended the daemon loop")
+    with activity.loop("Poll"):
+        try:
+            with contextlib.closing(store.connect(store.path(cfg))) as db:
+                daemon.daemon(db, cfg, client, read_token, writer, wake, wake_push)
+        except claude.Stopped:
+            pass
+        except BaseException:
+            log.exception("an error ended the daemon loop")
 
 
 def run_push(
@@ -54,8 +60,9 @@ def run_push(
 ) -> None:
     """Loop on its own database connection: sleep until `wake` is set, then push. An error of a push
     is logged. Return when `claude.STOP` is set."""
-    with contextlib.closing(store.connect(store.path(cfg))) as db:
+    with activity.loop("Push"), contextlib.closing(store.connect(store.path(cfg))) as db:
         while True:
+            activity.step("")
             wake.wait()
             # Before the push reads the database, so that no later wake is lost.
             wake.clear()
@@ -87,6 +94,7 @@ def serve(
     config = uvicorn.Config(
         app, host=host, port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1"
     )
+    logging.getLogger("uvicorn.access").addFilter(_not_activity)
     server = _Server(config, stop)
     # uvicorn handles the other two. With `nohup`, SIGHUP stays ignored.
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:

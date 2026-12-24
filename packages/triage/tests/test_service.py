@@ -2,6 +2,7 @@
 
 import functools
 import json
+import logging
 import multiprocessing
 import os
 import signal
@@ -12,6 +13,7 @@ import pytest
 
 from conftest import SLUG, add_pr
 from triage import (
+    activity,
     classify,
     claude,
     cli,
@@ -63,7 +65,8 @@ def stop(app, sent=signal.SIGINT) -> None:
 
 
 @pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
-def test_a_signal_stops_the_server_and_the_runs(cfg, db, app, monkeypatch, name):
+def test_a_signal_stops_the_server_and_the_runs(cfg, db, app, monkeypatch, caplog, name):
+    caplog.set_level(logging.INFO)
     add_pr(db)
     monkeypatch.setattr(config, "find", lambda: None)
     monkeypatch.setattr(config, "load", lambda path: cfg)
@@ -74,11 +77,15 @@ def test_a_signal_stops_the_server_and_the_runs(cfg, db, app, monkeypatch, name)
     monkeypatch.setattr(docs, "stale", lambda cfg, now: False)
     monkeypatch.setattr(usage, "update", lambda db, last: None)
     monkeypatch.setattr(facts, "refresh", lambda *args: None)
-    threads, pushes = [], []
+    threads, pushes, names = [], [], set()
     monkeypatch.setattr(push, "push", lambda *args: pushes.append(threading.current_thread()))
+    # So that the handler of the activity goes at the end of the test.
+    monkeypatch.setattr(logging.getLogger(), "handlers", list(logging.getLogger().handlers))
+    activity._lines.clear()
 
     def run(db, cfg, client, token, writer, slug, number, trigger):
         threads.append(threading.current_thread())
+        names.update((x.name, x.pr) for x in activity.loops())
         row = {"repo": slug, "number": number, "head_sha": "h", "trigger": trigger}
         row |= {"status": "running", "started_at": store.ts(store.now()), "model": "m"}
         store.insert(db, "run", row | {"effort": "e"})
@@ -90,6 +97,9 @@ def test_a_signal_stops_the_server_and_the_runs(cfg, db, app, monkeypatch, name)
     cli.main(["serve", "--port", "0", "--dev-login", "eve"])
     assert len(threads) == 1 and not threads[0].is_alive()
     assert pushes and pushes[0].name == "push" and not pushes[0].is_alive()
+    assert {("Poll", None), ("Run", (SLUG, 1)), ("Push", None)} == names
+    assert activity.loops() == []
+    assert "Poll" in {x.loop for x in activity.lines()}
     [made] = store.runs(db, SLUG, 1)
     assert (made["status"], made["error"]) == ("failed", "interrupted")
     row = db.execute("SELECT step, due FROM daemon").fetchone()
@@ -170,6 +180,18 @@ def test_the_push_loop_makes_no_push_before_a_wake(cfg, app, monkeypatch):
     service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
     timer.join()
     assert pushes == [] and "push" not in {t.name for t in threading.enumerate()}
+
+
+def test_the_access_log_has_no_line_for_the_activity(app):
+    timer = threading.Timer(0, stop, [app])
+    timer.start()
+    service.serve(app, "127.0.0.1", 0, [], {})
+    timer.join()
+    access = logging.getLogger("uvicorn.access")
+    for path, kept in (("/activity?after=1", False), ("/queues", True)):
+        args = ("ip", "GET", path, "1.1", 200)
+        record = access.makeRecord(access.name, logging.INFO, "", 0, "%s %s %s %s %d", args, None)
+        assert bool(access.filter(record)) == kept
 
 
 def test_web_only_has_no_thread(app):

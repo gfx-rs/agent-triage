@@ -7,7 +7,7 @@ from datetime import datetime
 
 from triage_mcp.github import login
 
-from . import document, github, store
+from . import activity, document, github, store
 from .config import Config, Repo
 
 log = logging.getLogger(__name__)
@@ -184,6 +184,7 @@ def _write(
     if values["author_class"] != "bot":
         key = values["author"].casefold()
         if key not in merged:
+            activity.advance()
             [merged[key]] = github.merged_counts(client, slug, [values["author"]])
         values["author_merged"] = merged[key]
     with store.write(db):
@@ -200,6 +201,7 @@ def _batched(slug: str, what: str, keys: list, args: list, size: int, read) -> d
     for i in range(0, len(args), size):
         try:
             out |= dict(zip(keys[i : i + size], read(args[i : i + size]), strict=True))
+            activity.advance(len(args[i : i + size]))
         except Exception as e:
             if github.stops(e):
                 raise
@@ -216,11 +218,13 @@ def refresh(db: sqlite3.Connection, cfg: Config, client: github.Client, now: dat
     `OUTAGE_ERRORS` reads of a repository fail, and more than half, raise `Outage`. Else the
     `refresh` row of the repository gets `now`, after the label read.
     """
+    activity.step("Connect to GitHub")
     viewer = github.viewer(client)
     for repo in cfg.repos:
         reads, failed = _refresh_repo(db, cfg, client, repo, viewer, now)
         if failed >= OUTAGE_ERRORS and failed * 2 > reads:
             raise Outage(f"{repo.slug}: {failed} of {reads} PR reads failed")
+        activity.step(f"Read the labels of {repo.slug}")
         try:
             refresh_labels(db, client, repo.slug)
         except Exception as e:
@@ -264,6 +268,7 @@ def _refresh_repo(
     slug = repo.slug
     query = "SELECT number, node_id, state, updated_at, additions FROM pr WHERE repo = ?"
     rows = {r["number"]: r for r in db.execute(query, (slug,))}
+    activity.step(f"List the open PRs of {slug}", unit="PR")
     listed = github.open_prs(client, slug)
     stale = [
         item
@@ -273,6 +278,9 @@ def _refresh_repo(
         or old["state"] != "open"
         or old["additions"] is None
     ]
+    if stale:
+        log.info("%s: read %s", slug, store.count(len(stale), "changed PR"))
+    activity.step(f"Read the changed PRs of {slug}", len(stale))
     nodes = _batched(
         slug,
         "facts read",
@@ -290,10 +298,13 @@ def _refresh_repo(
             node = nodes[number] if number in nodes else github.pr_facts(client, slug, number)
             if node:
                 values[number] = row(cfg, repo, node, viewer, now)
+        if number not in nodes:
+            activity.advance()
         failed += bool(errors)
     humans = {
         v["author"].casefold(): v["author"] for v in values.values() if v["author_class"] != "bot"
     }
+    activity.step(f"Read the authors of {slug}", len(humans))
     merged = _batched(
         slug,
         "merged count read",
@@ -308,6 +319,7 @@ def _refresh_repo(
         failed += bool(errors)
     numbers = {item["number"] for item in listed}
     gone = [(n, old) for n, old in rows.items() if old["state"] == "open" and n not in numbers]
+    activity.step(f"Read the closed PRs of {slug}", len(gone))
     states = _batched(
         slug,
         "state read",
@@ -320,6 +332,8 @@ def _refresh_repo(
         reads += 1
         with github.of_one_pr(slug, number, "state read") as errors:
             state = states[number] if number in states else github.pr_state(client, slug, number)
+            if number not in states:
+                activity.advance()
             with store.write(db):
                 db.execute(
                     "UPDATE pr SET state = ? WHERE repo = ? AND number = ?",

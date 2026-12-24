@@ -27,10 +27,12 @@ def test_scripts_come_only_from_the_static_file():
         "document.write",
     ):
         assert word not in script, word
-    # The one HTML parse is of a fetch of the same page, for the live regions. Each other fetch
+    # The one HTML parse is in `load`, which gets the same page or the activity. Each other fetch
     # is a POST of `post` to a URL of the page.
     assert script.count("new DOMParser(") == 1
-    assert set(re.findall(r"\bfetch\(([^,)]*)", script)) == {"location.href", "url"}
+    assert re.findall(r"\bfetch\(([^,)]*)", script) == ["url", "url"]
+    loads = set(re.findall(r"\bload\(([^)]*)\)", script))
+    assert loads == {"url", "location.href", "`/activity?after=${after}`"}
     posts = set(re.findall(r"\bpost\(([^,)]*)", script))
     assert posts == {
         "url",

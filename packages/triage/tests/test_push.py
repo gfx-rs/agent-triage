@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from conftest import NOW, SLUG, add_pr
-from triage import assigner, claude, github, push, store
+from triage import activity, assigner, claude, github, push, store
 from triage.config import Reviewer
 
 
@@ -285,6 +285,15 @@ def test_keep_makes_no_new_request(cfg, db, hub, go, assign, clock):
     assigner.sync(db, cfg, clock())
     assert [r["state"] for r in assigner.queue(db, "eve")] == ["reviewed"]
     assert go() == [] and rows(db) == [("eve", "assignee", 1)]
+
+
+def test_the_progress_of_a_push(cfg, db, hub, go):
+    for n in (1, 2):
+        add_pr(db, n)
+    with activity.loop("Push"):
+        go()
+        [loop] = activity.loops()
+    assert (loop.done, loop.total) == (2, 2)
 
 
 def test_a_change_during_a_push_counts(cfg, db, hub, go, assign, clock):
