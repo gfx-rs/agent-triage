@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import sqlite3
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
@@ -152,13 +153,41 @@ def due(db: sqlite3.Connection, cfg: Config, now: datetime) -> list[tuple[sqlite
     return [(pr, trigger) for pr, trigger, _ in out]
 
 
-def apply_stored(db: sqlite3.Connection, cfg: Config, client: github.Client) -> None:
-    """Add the labels of each stored run on the current head that `--apply` did not add.
+def describe_labels(
+    db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer
+) -> None:
+    """Set each label description on GitHub that is not the one of the config, if the setting
+    `write_label_descriptions` is on.
+
+    An error of one repository that `github.stops` does not match is logged, and the next poll tries
+    again.
+    """
+    if not writer.on(db, "write_label_descriptions"):
+        return
+    for repo in cfg.repos:
+        try:
+            for tag, label in classify.description_changes(client, repo):
+                if label:
+                    writer.describe_label(db, label["id"], tag.description)
+                    log.info("%s: description of %s set", repo.slug, tag.label)
+        except Exception as e:
+            if github.stops(e):
+                raise
+            log.warning("%s: label description write failed: %r", repo.slug, e)
+
+
+def apply_stored(
+    db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer
+) -> None:
+    """Add the labels of each stored run on the current head that has `labels.applied` false, while
+    the setting `write_labels` is on.
 
     The row that has the labels gets `labels.applied` true and the missing labels. An error of one
     PR that `github.stops` does not match is logged, and the next poll tries again.
     """
     for pr in store.open_prs(db, cfg):
+        if not writer.on(db, "write_labels"):
+            return
         run = store.classification(db, pr["repo"], pr["number"])
         if run is None or run["head_sha"] != pr["head_sha"]:
             continue
@@ -166,7 +195,9 @@ def apply_stored(db: sqlite3.Connection, cfg: Config, client: github.Client) -> 
             found = json.loads(run["labels"])
             if found["applied"]:
                 continue
-            missing = classify.send_labels(cfg, client, pr["repo"], pr["node_id"], found["new"])
+            missing = classify.send_labels(
+                db, cfg, client, writer, pr["repo"], pr["node_id"], found["new"]
+            )
             found |= {"applied": True, "missing": missing}
             with store.write(db):
                 table, key = ("dismissal", "run_id") if run["dismissed"] else ("run", "id")
@@ -182,7 +213,7 @@ def poll(
     cfg: Config,
     client: github.Client,
     read_token: Callable[[], str],
-    apply: bool,
+    writer: github.Writer,
     max_runs: int | None = None,
     parallel: int | None = None,
 ) -> None:
@@ -196,7 +227,7 @@ def poll(
     read_usage(True)
     try:
         facts.refresh(db, cfg, client, store.now())
-        make_runs(db, cfg, client, read_token, apply, max_runs, read_usage, parallel)
+        make_runs(db, cfg, client, read_token, writer, max_runs, read_usage, parallel)
     finally:
         read_usage(True)
 
@@ -206,12 +237,12 @@ def make_runs(
     cfg: Config,
     client: github.Client,
     read_token: Callable[[], str],
-    apply: bool,
+    writer: github.Writer,
     max_runs: int | None,
     read_usage: Callable[[bool], None] | None = None,
     parallel: int | None = None,
 ) -> None:
-    """Steps 2 and 3 of a poll: with `apply`, apply the stored labels; then make the due runs.
+    """Steps 2 and 3 of a poll: the GitHub writes that are on, then the due runs.
 
     Read the due runs again before each hand-out, so that a new request goes next. A PR gets one
     run, and one more for each request. Hand out at most `max_runs` runs, or no limit if None, with
@@ -223,9 +254,8 @@ def make_runs(
     this thread, else the first error of a run in hand-out order. An error of this thread that is
     not an `Exception`, such as Ctrl-C, sets `claude.STOP`, which stops the runs in flight.
     """
-    claude.STOP.clear()
-    if apply:
-        apply_stored(db, cfg, client)
+    describe_labels(db, cfg, client, writer)
+    apply_stored(db, cfg, client, writer)
     with store.write(db):
         db.execute(
             "DELETE FROM request WHERE NOT EXISTS (SELECT 1 FROM pr WHERE pr.repo = request.repo"
@@ -300,7 +330,7 @@ def make_runs(
                 if trigger in BUDGETED:
                     budgeted.append(store.ts(now))
                 slug, number = pr["repo"], pr["number"]
-                args = (cfg, client, read_token, slug, number, trigger, apply)
+                args = (cfg, client, read_token, writer, slug, number, trigger)
                 future = pool.submit(_run_one, *args)
                 order[future] = made
                 handed[future] = (slug, number, time.monotonic())
@@ -359,7 +389,7 @@ def _collect(running: set, keep: int, order: dict, progress) -> tuple[list, set]
             return [e for e in errors if e is not None], running
 
 
-def _run_one(cfg, client, read_token, slug, number, trigger, apply) -> None:
+def _run_one(cfg, client, read_token, writer, slug, number, trigger) -> None:
     """Make one run in a worker thread, on its own database connection.
 
     `classify.run` logs the run. Raise each error but `classify.Failed`. Raise `claude.Stopped` if
@@ -370,7 +400,7 @@ def _run_one(cfg, client, read_token, slug, number, trigger, apply) -> None:
         raise claude.Stopped
     with contextlib.closing(store.connect(store.path(cfg))) as db:
         try:
-            classify.run(db, cfg, client, read_token, slug, number, trigger, apply)
+            classify.run(db, cfg, client, read_token, writer, slug, number, trigger)
         except classify.Failed:
             pass
         finally:
@@ -410,11 +440,12 @@ def daemon(
     cfg: Config,
     client: github.Client,
     read_token: Callable[[], str],
-    apply: bool,
-    sleep=time.sleep,
+    writer: github.Writer,
+    wake: threading.Event,
 ) -> None:
-    """Loop: the docs if `docs.stale`, the Claude usage, refresh, the due runs, the usage again,
-    refresh, the assigner steps, then sleep. Never returns.
+    """Loop: the docs if `docs.stale`, the Claude usage, refresh, the GitHub writes, the due runs,
+    the usage again, refresh, the assigner steps, then sleep until `wake` is set or `poll_minutes`
+    are over. When `claude.STOP` is set, return or raise `claude.Stopped`.
 
     The assigner steps run only if no refresh raised. The scheduled dispatches wait
     while a `first` run is due, so that they see the full pool.
@@ -442,7 +473,7 @@ def daemon(
         read_usage(force)
 
     try:
-        while True:
+        while not claude.STOP.is_set():
             if docs.stale(cfg, store.now()):
                 log.info("daemon: refresh the docs")
                 with step("docs", "the refresh of the docs stopped"):
@@ -456,7 +487,7 @@ def daemon(
             if "PRs" not in failed:
                 # The error can hold the output of the CLI: a repr, and no traceback.
                 with step("runs", "the runs stopped", trace=False):
-                    make_runs(db, cfg, client, read_token, apply, None, before_run)
+                    make_runs(db, cfg, client, read_token, writer, None, before_run)
                 read_usage(True)
                 with step("dispatches", "the assigner steps stopped"):
                     # The runs can take hours.
@@ -467,6 +498,8 @@ def daemon(
                         assigner.scheduled_dispatches(db, cfg, now)
             log.info("daemon: sleep %d min", cfg.poll_minutes)
             check_in("sleep", failed)
-            sleep(cfg.poll_minutes * 60)
+            wake.wait(cfg.poll_minutes * 60)
+            # Before the loop reads the database, so that no later wake is lost.
+            wake.clear()
     finally:
         check_in(None, failed)

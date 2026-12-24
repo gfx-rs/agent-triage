@@ -104,9 +104,16 @@ def test_set_settings_is_one_change_and_audits_changed_keys(db):
     assert [r["subject"] for r in audits(db, "setting")[rows:]] == changed
 
 
+def test_an_old_database_gets_the_github_writes_off(db, cfg):
+    db.execute("DELETE FROM setting WHERE key LIKE 'write_%'")
+    assigner.init(db, cfg)
+    s = assigner.settings(db)
+    assert (s["write_labels"], s["write_label_descriptions"]) == (0, 0)
+
+
 def test_limits_match_the_checks():
     keys = ("dispatch_hour", "share_webgpu_bug", "author_floor", "size_half", "expire_days")
-    for key in (*keys, "size_floor", "max_session_percent", "max_weekly_percent"):
+    for key in (*keys, "size_floor", "max_session_percent", "max_weekly_percent", "write_labels"):
         lim = assigner.limit(key)
         assert assigner.check_setting(key, lim.low + (1 if lim.above else 0)) is not None
         if not lim.above:

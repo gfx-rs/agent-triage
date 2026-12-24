@@ -200,8 +200,8 @@ def dismiss_injection(db: sqlite3.Connection, run_id: int, actor: str, now: date
     """Dismiss the injection verdict of the run `run_id`, the classification of its PR.
 
     The run does not change. The labels of the `dismissal` row are those of the run with the
-    withheld labels and drops as normal ones, and `applied` false, so that a poll with `--apply`
-    adds them.
+    withheld labels and drops as normal ones, and `applied` false, so that a poll adds them while
+    the setting `write_labels` is on.
     """
     at = store.ts(now)
     with store.write(db):

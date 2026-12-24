@@ -9,12 +9,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import NOW, SLUG, add_pr, add_run, add_usage
+from conftest import NOW, SLUG, add_pr, add_run, add_usage, set_writes
 from triage import assigner, classify, claude, daemon, docs, facts, github, store, usage
+from triage.config import Repo, Tag
 from triage_mcp.github import GraphQLError, RateLimited
 
 # `fakes` replaces it.
 UPDATE = usage.update
+# With no GitHub App, no write is on.
+OFF = github.Writer(None)
+WRITER = github.Writer(lambda: "write-token")
+
+
+def wake(sleep):
+    """An event that calls `sleep` with the timeout of its `wait`."""
+    return SimpleNamespace(wait=sleep, clear=lambda: None)
 
 
 @pytest.fixture(autouse=True)
@@ -43,8 +52,8 @@ def fakes(cfg, db, monkeypatch):
     monkeypatch.setattr(daemon, "_held", False)
     monkeypatch.setattr(usage, "update", lambda db, last: None)
 
-    def run(db, cfg, client, token, slug, number, trigger, apply):
-        made.runs.append((number, trigger, apply))
+    def run(db, cfg, client, token, writer, slug, number, trigger):
+        made.runs.append((number, trigger))
         made.hook(number)
         error = "cli: ClaudeError: Not logged in" if number in made.stop else None
         add_run(db, number, status="failed", trigger=trigger, started=NOW, error=error)
@@ -102,8 +111,8 @@ def test_a_manual_run_deletes_its_request(cfg, db, fakes):
     fakes.fail = {2}
     fakes.stop = {3}
     with pytest.raises(claude.ClaudeError):
-        daemon.poll(db, cfg, None, "t", apply=False)
-    assert fakes.runs == [(1, "manual", False), (2, "manual", False), (3, "manual", False)]
+        daemon.poll(db, cfg, None, "t", OFF)
+    assert fakes.runs == [(1, "manual"), (2, "manual"), (3, "manual")]
     # An error that stops the poll deletes the request too, so a request gives one run.
     assert db.execute("SELECT * FROM request").fetchall() == []
     # Manual runs have no budget and do not count.
@@ -111,17 +120,17 @@ def test_a_manual_run_deletes_its_request(cfg, db, fakes):
     # The next poll makes no manual run: the failed PRs are `retry`.
     fakes.runs.clear()
     fakes.stop = set()
-    daemon.poll(db, cfg, None, "t", apply=False)
-    assert fakes.runs == [(1, "retry", False), (2, "retry", False), (3, "retry", False)]
+    daemon.poll(db, cfg, None, "t", OFF)
+    assert fakes.runs == [(1, "retry"), (2, "retry"), (3, "retry")]
 
 
 def test_a_poll_deletes_the_requests_of_prs_that_are_not_open(cfg, db, fakes):
     for n, state in ((1, "open"), (2, "closed"), (3, "merged")):
         add_pr(db, n, state=state)
         request(db, n, "2026-12-17T00:00:00Z")
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     # #2 and #3 get no run, and their requests are gone.
-    assert fakes.runs == [(1, "manual", False)]
+    assert fakes.runs == [(1, "manual")]
     assert store.requests(db) == {}
 
 
@@ -130,8 +139,8 @@ def test_poll_runs_each_due_pr(cfg, db, fakes, caplog):
         add_pr(db, n)
     fakes.fail = {1}
     caplog.set_level(logging.INFO)
-    daemon.poll(db, cfg, None, "t", apply=True)
-    assert fakes.runs == [(1, "first", True), (2, "first", True), (3, "first", True)]
+    daemon.poll(db, cfg, None, "t", WRITER)
+    assert fakes.runs == [(1, "first"), (2, "first"), (3, "first")]
     # The fake runs end as failed, and `classify.run` logs each run.
     assert caplog.messages[-1] == "poll: 3 runs in 0 s: 3 failed"
 
@@ -141,7 +150,7 @@ def test_poll_stops_at_a_cli_error(cfg, db, fakes):
         add_pr(db, n)
     fakes.stop = {1}
     with pytest.raises(claude.ClaudeError):
-        daemon.poll(db, cfg, None, "t", apply=False)
+        daemon.poll(db, cfg, None, "t", OFF)
     assert [r[0] for r in fakes.runs] == [1]
 
 
@@ -157,15 +166,15 @@ def test_budget_stops_retry_and_head_runs(cfg, db, fakes, caplog):
     add_run(db, 7, trigger="head", started=NOW - timedelta(hours=2))
     add_run(db, 7, trigger="first")
     add_run(db, 7, trigger="manual")
-    daemon.poll(db, cfg, None, "t", apply=False)
-    assert [r[:2] for r in fakes.runs] == [(6, "first"), (1, "retry"), (2, "retry")]
+    daemon.poll(db, cfg, None, "t", OFF)
+    assert fakes.runs == [(6, "first"), (1, "retry"), (2, "retry")]
     assert (
         "2 retry and head runs in the last hour (limit 2), 3 in the last 24 hours (limit 3)"
         in caplog.text
     )
     fakes.runs.clear()
     cfg.max_runs_per_hour = 10
-    daemon.poll(db, cfg, None, "t", apply=False)
+    daemon.poll(db, cfg, None, "t", OFF)
     assert fakes.runs == []
     assert daemon.budget(db, cfg, NOW + timedelta(days=1, hours=2)) is None
 
@@ -199,9 +208,9 @@ def test_usage_limits_hold_each_run(cfg, db, fakes, session, weekly, read_at, re
     add_pr(db, 2)
     add_run(db, 2, status="failed", started=NOW - timedelta(days=2))
     add_usage(db, session, weekly, read_at, resets_at)
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     # The `Fable only` window at 100% has no limit.
-    assert [r[:2] for r in fakes.runs] == ([] if held else [(1, "first"), (2, "retry")])
+    assert fakes.runs == ([] if held else [(1, "first"), (2, "retry")])
 
 
 def test_poll_reads_the_usage(cfg, db, fakes, monkeypatch):
@@ -213,19 +222,19 @@ def test_poll_reads_the_usage(cfg, db, fakes, monkeypatch):
     reads = []
     monkeypatch.setattr(facts, "refresh", lambda *args: reads.append("refresh"))
     monkeypatch.setattr(usage, "read", lambda run: reads.append("usage") or {"windows": [window]})
-    daemon.poll(db, cfg, None, "t", apply=False)
+    daemon.poll(db, cfg, None, "t", OFF)
     assert db.execute("SELECT read_at FROM usage").fetchone()[0] == store.ts(NOW)
     assert fakes.runs == []
     # One read before the refresh and one after the runs.
     assert reads == ["usage", "refresh", "usage"]
     window["used_percent"] = 10
-    daemon.poll(db, cfg, None, "t", apply=False)
+    daemon.poll(db, cfg, None, "t", OFF)
     assert [r[0] for r in fakes.runs] == [1]
 
 
 def test_no_usage_read_holds_no_run(cfg, db, fakes):
     add_pr(db)
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     assert [r[0] for r in fakes.runs] == [1]
 
 
@@ -235,14 +244,14 @@ def test_usage_state_is_logged_once_per_poll(cfg, db, fakes, caplog):
     assigner.set_settings(db, {"max_weekly_percent": 50}, "alice")
     add_pr(db)
     add_usage(db, weekly=50)
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     held = "runs held at the usage limits: Weekly 50% (limit 50%) until 2026-12-17T14:00:00Z"
     # The header gives the state, and the check before the run does not log it again.
     assert caplog.messages == [f"poll: 1 open PR, 1 run due (1 first); {held}"]
     assert fakes.runs == []
     caplog.clear()
     add_usage(db, weekly=49)
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     assert caplog.messages[0] == (
         "poll: 1 open PR, 1 run due (1 first); under the usage limits (Session 10%, Weekly 49%)"
     )
@@ -256,7 +265,7 @@ def test_usage_state_is_logged_once_per_poll(cfg, db, fakes, caplog):
             add_usage(other, weekly=50)
 
     fakes.hook = hook
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     # #2 runs, then the limit holds the retry of #1.
     assert [r[0] for r in fakes.runs] == [1, 2]
     assert caplog.text.count(held) == 1
@@ -281,7 +290,7 @@ def test_the_daemon_reads_the_usage_again_between_runs(cfg, db, fakes, monkeypat
     fakes.hook = hook
     read_usage = daemon.usage_reader(db)
     read_usage(True)
-    daemon.make_runs(db, cfg, None, "t", False, None, read_usage)
+    daemon.make_runs(db, cfg, None, "t", OFF, None, read_usage)
     # A run starts each 20 seconds, and a read 30 seconds or more old is read again. The third read
     # is over the weekly limit, so #5 waits.
     assert reads == [timedelta(seconds=s) for s in (0, 40, 80)]
@@ -300,7 +309,7 @@ def test_a_slow_usage_read_does_not_hold_each_run(cfg, db, fakes, monkeypatch):
     monkeypatch.setattr(usage, "update", update)
     for n in range(1, 6):
         add_pr(db, n)
-    daemon.make_runs(db, cfg, None, "t", False, None, daemon.usage_reader(db))
+    daemon.make_runs(db, cfg, None, "t", OFF, None, daemon.usage_reader(db))
     assert len(fakes.runs) == 5 and len(reads) == 1
 
 
@@ -308,15 +317,15 @@ def test_first_runs_have_no_budget_and_max_runs_stops(cfg, db, fakes):
     for n in range(1, 5):
         add_pr(db, n)
     cfg.max_runs_per_hour = cfg.max_runs_per_day = 0
-    daemon.make_runs(db, cfg, None, "t", False, 2)
+    daemon.make_runs(db, cfg, None, "t", OFF, 2)
     assert [r[0] for r in fakes.runs] == [1, 2]
     # #1 and #2 failed, so they are retry runs, which the budget stops.
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     assert [r[0] for r in fakes.runs] == [1, 2, 3, 4]
     fakes.runs.clear()
     cfg.max_runs_per_hour = cfg.max_runs_per_day = 10
-    daemon.poll(db, cfg, None, "t", apply=False, max_runs=1)
-    assert [r[:2] for r in fakes.runs] == [(1, "retry")]
+    daemon.poll(db, cfg, None, "t", OFF, max_runs=1)
+    assert fakes.runs == [(1, "retry")]
 
 
 def test_a_pr_that_breaks_the_cli_waits_after_max_failures(cfg, db, fakes):
@@ -328,8 +337,8 @@ def test_a_pr_that_breaks_the_cli_waits_after_max_failures(cfg, db, fakes):
     # Each poll stops at #1. After `max_failures` tries, #1 is not due, and #2 gets its run.
     for _ in range(cfg.max_failures):
         with pytest.raises(claude.ClaudeError):
-            daemon.poll(db, cfg, None, "t", apply=False)
-    daemon.poll(db, cfg, None, "t", apply=False)
+            daemon.poll(db, cfg, None, "t", OFF)
+    daemon.poll(db, cfg, None, "t", OFF)
     assert [r[0] for r in fakes.runs] == [1] * cfg.max_failures + [2]
     # After `retriage_hours`, #1 is due again.
     later = NOW + timedelta(hours=cfg.retriage_hours)
@@ -364,7 +373,7 @@ def test_runs_are_made_with_max_concurrent_runs_at_once(cfg, db, fakes, limit, f
 
     fakes.hook = hook
     parallel = limit if flag else None
-    daemon.make_runs(db, cfg, None, "t", False, None, parallel=parallel)
+    daemon.make_runs(db, cfg, None, "t", OFF, None, parallel=parallel)
     assert sorted(r[0] for r in fakes.runs) == [1, 2, 3, 4, 5, 6]
     assert high[0] == limit
 
@@ -388,8 +397,8 @@ def test_the_budget_counts_runs_in_flight(cfg, db, fakes, monkeypatch, caplog):
 
     fakes.hook = lambda number: checked.wait(WAIT)
     monkeypatch.setattr(daemon, "budget", budget)
-    daemon.make_runs(db, cfg, None, "t", False, None)
-    assert [r[:2] for r in fakes.runs] == [(1, "retry")]
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
+    assert fakes.runs == [(1, "retry")]
     assert "1 retry and head runs in the last hour (limit 1)" in caplog.text
 
 
@@ -420,7 +429,7 @@ def test_a_stop_error_lets_the_runs_in_flight_finish(cfg, db, fakes, monkeypatch
     fakes.hook = hook
     monkeypatch.setattr(daemon, "ThreadPoolExecutor", Pool)
     with pytest.raises(claude.ClaudeError, match="Not logged in"):
-        daemon.make_runs(db, cfg, None, "t", False, None)
+        daemon.make_runs(db, cfg, None, "t", OFF, None)
     # #2 finished after the stop, and #3 did not start.
     assert sorted(r[0] for r in fakes.runs) == [1, 2] and finished == [2]
     assert "another error while the runs stopped: RateLimited('x')" in caplog.text
@@ -435,10 +444,9 @@ def test_ctrl_c_stops_the_runs_in_flight_at_once(cfg, db, monkeypatch, caplog, p
     for n in range(1, prs + 1):
         add_pr(db, n)
     set_runs(db, cfg, 2)
-    monkeypatch.setattr(claude, "STOP", threading.Event())
     started = threading.Barrier(2, timeout=WAIT)
 
-    def run(db, cfg, client, token, slug, number, trigger, apply):
+    def run(db, cfg, client, token, writer, slug, number, trigger):
         add_run(db, number, status="running")
         # The signal goes to a worker thread, as it can at Ctrl-C.
         if started.wait() == 0:
@@ -449,7 +457,7 @@ def test_ctrl_c_stops_the_runs_in_flight_at_once(cfg, db, monkeypatch, caplog, p
     monkeypatch.setattr(classify, "run", run)
     start = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
-        daemon.make_runs(db, cfg, None, "t", False, None)
+        daemon.make_runs(db, cfg, None, "t", OFF, None)
     assert time.monotonic() - start < 1
     rows = db.execute("SELECT number, status FROM run ORDER BY number")
     assert [tuple(r) for r in rows] == [
@@ -466,7 +474,7 @@ def test_the_runs_in_progress_are_logged(cfg, db, fakes, monkeypatch, caplog):
     monkeypatch.setattr(daemon, "PROGRESS_SECONDS", 0)
     add_pr(db, 1)
     fakes.hook = lambda number: time.sleep(3 * daemon.TICK)
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     assert any(m.startswith("1 run in progress: o/r#1 (") for m in caplog.messages)
 
 
@@ -483,10 +491,8 @@ def test_a_request_goes_next_and_a_failed_run_waits_for_the_next_poll(cfg, db, f
                     request(own, n, store.ts(NOW))
 
     fakes.hook = hook
-    daemon.make_runs(db, cfg, None, "t", False, None)
-    assert [r[:2] for r in fakes.runs] == [
-        *[(1, "first"), (2, "first"), (1, "manual"), (4, "manual"), (3, "first")]
-    ]
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
+    assert fakes.runs == [*[(1, "first"), (2, "first"), (1, "manual"), (4, "manual"), (3, "first")]]
 
 
 def test_a_request_of_a_pr_in_flight_waits_for_its_run(cfg, db, fakes):
@@ -511,9 +517,9 @@ def test_a_request_of_a_pr_in_flight_waits_for_its_run(cfg, db, fakes):
         active.discard(number)
 
     fakes.hook = hook
-    daemon.make_runs(db, cfg, None, "t", False, None)
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
     # No other run is due when the request comes. It gets its run in the same poll.
-    assert sorted(r[:2] for r in fakes.runs) == [(1, "first"), (1, "manual"), (2, "first")]
+    assert sorted(fakes.runs) == [(1, "first"), (1, "manual"), (2, "first")]
     assert not any(overlaps)
 
 
@@ -521,18 +527,18 @@ def test_max_runs_counts_the_runs_handed_out(cfg, db, fakes):
     for n in range(1, 6):
         add_pr(db, n)
     set_runs(db, cfg, 2)
-    daemon.make_runs(db, cfg, None, "t", False, 3)
+    daemon.make_runs(db, cfg, None, "t", OFF, 3)
     assert sorted(r[0] for r in fakes.runs) == [1, 2, 3]
 
 
 def test_apply_stored(cfg, db, fakes, monkeypatch):
     added = []
 
-    def add_labels(client, slug, node_id, labels):
+    def add_labels(self, db, client, slug, node_id, labels):
         added.append((node_id, labels))
         return ["docs"]
 
-    monkeypatch.setattr(github, "add_labels", add_labels)
+    monkeypatch.setattr(github.Writer, "add_labels", add_labels)
     # The labels of the PR come from GitHub at the write, not from the `pr` row.
     monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ["bug"])
     add_pr(db, 1)
@@ -543,13 +549,16 @@ def test_apply_stored(cfg, db, fakes, monkeypatch):
     add_run(db, 2, labels=json.dumps(new | {"applied": True}))
     # A run of another head is not applied.
     add_run(db, 3, head="o" * 40, labels=json.dumps(new))
-    daemon.poll(db, cfg, None, "t", apply=False)
+    set_writes(db, cfg)
+    daemon.poll(db, cfg, None, "t", WRITER)
+    set_writes(db, cfg, "write_labels")
+    daemon.poll(db, cfg, None, "t", OFF)
     assert added == []
-    daemon.poll(db, cfg, None, "t", apply=True)
+    daemon.poll(db, cfg, None, "t", WRITER)
     assert added == [("PR_1", ["docs", "area: core"])]
     found = json.loads(db.execute("SELECT labels FROM run WHERE id = ?", (one,)).fetchone()[0])
     assert found == new | {"applied": True, "missing": ["docs"]}
-    daemon.poll(db, cfg, None, "t", apply=True)
+    daemon.poll(db, cfg, None, "t", WRITER)
     assert len(added) == 1
 
 
@@ -557,9 +566,10 @@ def test_apply_stored_adds_the_labels_of_a_dismissal(cfg, db, fakes, monkeypatch
     add_pr(db, 1)
     old = {"new": ["docs"], "applied": False, "missing": []}
     run = add_run(db, 1, labels=json.dumps(old))
+    set_writes(db, cfg, "write_labels")
     added = []
 
-    def add_labels(client, slug, node_id, labels):
+    def add_labels(self, db, client, slug, node_id, labels):
         added.append(labels)
         if len(added) == 1:
             # A maintainer dismisses the injection verdict during the write.
@@ -567,28 +577,78 @@ def test_apply_stored_adds_the_labels_of_a_dismissal(cfg, db, fakes, monkeypatch
             db.execute("INSERT INTO dismissal VALUES (?, 'alice', 'at', ?)", (run, new))
         return []
 
-    monkeypatch.setattr(github, "add_labels", add_labels)
+    monkeypatch.setattr(github.Writer, "add_labels", add_labels)
     monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: [])
     for _ in range(3):
-        daemon.apply_stored(db, cfg, None)
+        daemon.apply_stored(db, cfg, None, WRITER)
     assert added == [["docs"], ["docs", "area: core"]]
     found = [db.execute(f"SELECT labels FROM {t}").fetchone()[0] for t in ("run", "dismissal")]
     assert [json.loads(x)["applied"] for x in found] == [True, True]
 
 
+def test_describe_labels(cfg, db, fakes, monkeypatch, caplog):
+    set_writes(db, cfg, "write_label_descriptions")
+    cfg.repos = [Repo("o/r", tags=[Tag("a", "New a."), Tag("gone", "G.")]), Repo("o/s")]
+    found = [
+        {"id": "1", "name": "A", "color": "x", "description": None},
+        {"id": "2", "name": "other", "color": "x", "description": "Old"},
+    ]
+    set_to = []
+    monkeypatch.setattr(github, "labels", lambda client, slug: found)
+    monkeypatch.setattr(
+        github.Writer, "describe_label", lambda self, db, *args: set_to.append(args)
+    )
+    daemon.poll(db, cfg, None, "t", OFF)
+    assert set_to == []
+    daemon.poll(db, cfg, None, "t", WRITER)
+    assert set_to == [("1", "New a.")]
+    # The setting is read in each poll.
+    set_writes(db, cfg)
+    daemon.poll(db, cfg, None, "t", WRITER)
+    assert len(set_to) == 1
+    set_writes(db, cfg, "write_label_descriptions")
+
+    def labels(client, slug):
+        raise GraphQLError("no") if slug == "o/r" else RateLimited("x")
+
+    monkeypatch.setattr(github, "labels", labels)
+    with pytest.raises(RateLimited):
+        daemon.describe_labels(db, cfg, None, WRITER)
+    assert "o/r: label description write failed: GraphQLError('no')" in caplog.text
+
+
+def test_the_labels_of_a_poll_stop_when_the_setting_goes_off(cfg, db, monkeypatch):
+    added = []
+
+    def add_labels(self, db, client, slug, node_id, labels):
+        added.append(node_id)
+        assigner.set_settings(db, {"write_labels": 0}, "alice")
+        return []
+
+    monkeypatch.setattr(github.Writer, "add_labels", add_labels)
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: [])
+    set_writes(db, cfg, "write_labels")
+    for n in (1, 2):
+        add_pr(db, n)
+        add_run(db, n, labels=json.dumps({"new": ["docs"], "applied": False, "missing": []}))
+    daemon.apply_stored(db, cfg, None, WRITER)
+    assert added == ["PR_1"]
+
+
 def test_a_failed_label_write_skips_only_its_pr(cfg, db, fakes, monkeypatch, caplog):
-    def add_labels(client, slug, node_id, labels):
+    def add_labels(self, db, client, slug, node_id, labels):
         if node_id == "PR_1":
             raise GraphQLError("Resource not accessible\x1b[2J")
         return []
 
-    monkeypatch.setattr(github, "add_labels", add_labels)
+    monkeypatch.setattr(github.Writer, "add_labels", add_labels)
     monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: [])
     new = json.dumps({"new": ["docs"], "applied": False, "missing": []})
     add_pr(db, 1)
     add_pr(db, 2)
     one, two = add_run(db, 1, labels=new), add_run(db, 2, labels=new)
-    daemon.apply_stored(db, cfg, None)
+    set_writes(db, cfg, "write_labels")
+    daemon.apply_stored(db, cfg, None, WRITER)
     applied = {r["id"]: json.loads(r["labels"])["applied"] for r in db.execute("SELECT * FROM run")}
     assert applied == {one: False, two: True}
     assert (
@@ -598,9 +658,9 @@ def test_a_failed_label_write_skips_only_its_pr(cfg, db, fakes, monkeypatch, cap
     def stop(*args):
         raise RateLimited("x")
 
-    monkeypatch.setattr(github, "add_labels", stop)
+    monkeypatch.setattr(github.Writer, "add_labels", stop)
     with pytest.raises(RateLimited):
-        daemon.apply_stored(db, cfg, None)
+        daemon.apply_stored(db, cfg, None, WRITER)
 
 
 def test_interrupt(db):
@@ -610,6 +670,39 @@ def test_interrupt(db):
     rows = {r["id"]: r for r in store.runs(db, SLUG, 1)}
     assert (rows[running]["status"], rows[running]["error"]) == ("failed", "interrupted")
     assert rows[running]["finished_at"] and rows[ok]["status"] == "ok"
+
+
+def test_a_stop_before_the_runs_is_not_lost(cfg, db, fakes):
+    for n in (1, 2):
+        add_pr(db, n)
+    claude.STOP.set()
+    with pytest.raises(claude.Stopped):
+        daemon.make_runs(db, cfg, None, "t", OFF, None)
+    assert fakes.runs == []
+
+
+def test_a_wake_ends_the_sleep(cfg, db, fakes):
+    add_pr(db)
+    add_run(db)
+    sleeps = []
+
+    class Wake(threading.Event):
+        def wait(self, timeout):
+            sleeps.append(timeout)
+            if len(sleeps) == 1:
+                request(db, 1, store.ts(NOW))
+            else:
+                claude.STOP.set()
+            timer = threading.Timer(0.05, self.set)
+            timer.start()
+            assert super().wait(WAIT)
+            timer.join()
+
+    # The first wake makes the requested run, and the second one, after a stop, ends the loop.
+    daemon.daemon(db, cfg, None, "t", OFF, Wake())
+    assert fakes.runs == [(1, "manual")]
+    assert sleeps == [cfg.poll_minutes * 60] * 2
+    assert db.execute("SELECT step FROM daemon").fetchone()[0] == "stopped"
 
 
 class Stop(Exception):
@@ -626,7 +719,7 @@ def test_the_daemon_ends_a_run_whose_end_was_not_written(cfg, db, fakes, monkeyp
         raise Stop
 
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", False, sleep=sleep)
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep))
     assert store.runs(db, SLUG, 1)[0]["error"] == "interrupted"
 
 
@@ -665,7 +758,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
         if error := next(refreshes):
             raise error
 
-    def make_runs(db, cfg, client, token, apply, max_runs, read_usage):
+    def make_runs(db, cfg, client, token, writer, max_runs, read_usage):
         calls.append("runs")
         assert max_runs is None
         if error := next(runs):
@@ -692,7 +785,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
         sleep(seconds)
 
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", False, sleep=sleep_and_look)
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep_and_look))
     # A failed step shows until it ends with no error.
     assert asleep == [
         ("sleep", cfg.poll_minutes, '["docs"]'),
@@ -736,7 +829,7 @@ def test_the_dispatches_wait_for_the_first_runs(cfg, db, fakes, monkeypatch):
 
     # The retry of #2 stays due. It does not hold the dispatches.
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", False, sleep=sleep)
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep))
     assert calls == ["sleep", "dispatches", "sleep"]
 
 
@@ -757,8 +850,8 @@ def test_daemon_sleeps_when_the_budget_blocks_the_next_run(cfg, db, fakes, monke
 
     # The first runs have no budget. The retry run of #3 is due, but the budget blocks it.
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", False, sleep=sleep)
-    assert [r[:2] for r in fakes.runs] == [(1, "first"), (2, "first")]
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep))
+    assert fakes.runs == [(1, "first"), (2, "first")]
     assert [(pr["number"], t) for pr, t in daemon.due(db, cfg, NOW)] == [
         (1, "retry"),
         (2, "retry"),
@@ -784,7 +877,7 @@ def test_each_run_handed_out_is_a_check_in(cfg, db, fakes, monkeypatch):
         raise Stop
 
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", False, sleep=sleep)
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep))
     assert steps == ["PRs", "runs", "runs", "runs", "dispatches", "sleep", None]
 
 

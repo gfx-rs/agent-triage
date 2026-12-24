@@ -2,8 +2,12 @@ import json
 import os
 import signal
 import sqlite3
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
+from starlette.testclient import TestClient
 
 from conftest import SLUG, add_pr, add_run, add_usage, make_repo, output_value, pr_node
 from triage import (
@@ -17,6 +21,7 @@ from triage import (
     facts,
     github,
     github_app,
+    service,
     store,
     usage,
 )
@@ -28,25 +33,19 @@ def calls(cfg, db, monkeypatch):
     made = []
     monkeypatch.setattr(config, "find", lambda: cfg.root / "config" / "triage.toml")
     monkeypatch.setattr(config, "load", lambda path: cfg)
-    monkeypatch.setattr(github, "token", lambda: "write-token")
-    monkeypatch.setattr(github, "Client", lambda token: "client")
-    monkeypatch.setattr(github, "viewer", lambda client: "triage-bot")
+    monkeypatch.setattr(github, "token", lambda: "own-token")
+    monkeypatch.setattr(github, "Client", lambda token: f"client {token()}")
+    monkeypatch.setattr(github, "Writer", lambda token: SimpleNamespace(token=token and token()))
     monkeypatch.setenv("GH_READ_TOKEN", "read-token")
-    monkeypatch.delenv("TRIAGE_APP_CLIENT_ID", raising=False)
-    monkeypatch.delenv("TRIAGE_APP_KEY_FILE", raising=False)
-    monkeypatch.delenv("TRIAGE_APP_KEY", raising=False)
+    for name in ("TRIAGE_APP_CLIENT_ID", "TRIAGE_APP_KEY_FILE", *cli.SECRETS):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(docs, "build", lambda cfg: made.append("docs"))
     monkeypatch.setattr(
         daemon,
         "poll",
-        lambda db, cfg, client, token, apply, max_runs, parallel: made.append(
-            ("poll", client, token(), apply, max_runs, parallel)
+        lambda db, cfg, client, token, writer, max_runs, parallel: made.append(
+            ("poll", client, token(), writer.token, max_runs, parallel)
         ),
-    )
-    monkeypatch.setattr(
-        daemon,
-        "daemon",
-        lambda db, cfg, client, token, apply: made.append(("daemon", client, token(), apply)),
     )
     return made
 
@@ -60,16 +59,15 @@ def test_the_lock_allows_one_holder(cfg):
 @pytest.mark.parametrize(
     "argv,call",
     [
-        (["poll"], ("poll", "client", "read-token", False, None, None)),
-        (["poll", "--apply", "--max-runs", "5"], ("poll", "client", "read-token", True, 5, None)),
+        (["poll"], ("poll", "client read-token", "read-token", None, None, None)),
+        (["poll", "--max-runs", "5"], ("poll", "client read-token", "read-token", None, 5, None)),
         (
             ["poll", "--max-concurrent-runs", "16"],
-            ("poll", "client", "read-token", False, None, 16),
+            ("poll", "client read-token", "read-token", None, None, 16),
         ),
-        (["daemon", "--apply"], ("daemon", "client", "read-token", True)),
     ],
 )
-def test_poll_and_daemon(db, calls, argv, call):
+def test_poll(db, calls, argv, call):
     add_pr(db)
     running = add_run(db, status="running")
     cli.main(argv)
@@ -127,53 +125,102 @@ def test_commands_wait_for_the_lock(cfg, calls):
     with cli._lock(cfg):
         for argv in (
             ["poll"],
-            ["daemon"],
-            ["triage", SLUG, "1"],
+            ["serve", "--dev-login", "eve"],
+            ["serve", "--dev-login", "eve", "--web-only"],
+            ["run", SLUG, "1"],
         ):
             with pytest.raises(SystemExit, match="another"):
                 cli.main(argv)
     assert calls == []
 
 
-def test_apply_refuses_the_token_of_a_reviewer(calls, monkeypatch):
-    monkeypatch.setattr(github, "viewer", lambda client: "Eve")
-    for argv in (["poll", "--apply"], ["daemon", "--apply"], ["triage", SLUG, "1", "--apply"]):
-        with pytest.raises(SystemExit, match="not of a reviewer"):
-            cli.main(argv)
-    assert calls == []
-    cli.main(["poll"])
-    assert calls == [("poll", "client", "read-token", False, None, None)]
-
-
 def test_the_tokens_of_a_github_app_replace_the_others(calls, monkeypatch, caplog):
     asked = []
 
-    def tokens(slugs, apply):
-        asked.append((slugs, apply))
-        return (lambda: "app-write"), (lambda: "app-read")
+    def tokens(slugs, key):
+        asked.append((slugs, key))
+        return (lambda: "app-read"), (lambda: "app-write")
 
     monkeypatch.setattr(github_app, "tokens", tokens)
     monkeypatch.setattr(github, "token", None)
-    monkeypatch.setattr(github, "Client", lambda token: token())
-    monkeypatch.delenv("GH_READ_TOKEN")
-    cli.main(["poll", "--apply"])
-    cli.main(["daemon"])
-    assert calls == [
-        ("poll", "app-write", "app-read", True, None, None),
-        ("daemon", "app-write", "app-read", False),
-    ]
-    assert asked == [([SLUG], True), ([SLUG], False)]
+    monkeypatch.setenv("TRIAGE_APP_KEY", "the-key")
+    cli.main(["poll"])
+    # Only the writer gets the token that can write.
+    assert calls == [("poll", "client app-read", "app-read", "app-write", None, None)]
+    assert asked == [([SLUG], "the-key")]
     assert "GH_READ_TOKEN" not in caplog.text
 
 
-def test_with_no_read_token_the_tools_get_the_write_token(calls, monkeypatch, caplog):
+def test_with_no_read_token_the_reads_and_the_tools_get_the_own_token(calls, monkeypatch, caplog):
     monkeypatch.delenv("GH_READ_TOKEN")
     cli.main(["poll"])
-    assert calls == [("poll", "client", "write-token", False, None, None)]
+    assert calls == [("poll", "client own-token", "own-token", None, None, None)]
     assert "GH_READ_TOKEN is not set" in caplog.text
 
 
-def test_triage(cfg, db, calls, monkeypatch, capsys):
+def test_no_child_process_gets_a_secret(cfg, calls, monkeypatch):
+    names = ("TRIAGE_APP_KEY", "TRIAGE_OAUTH_CLIENT_SECRET", "TRIAGE_SESSION_SECRET")
+    assert set(cli.SECRETS) == set(names)
+    code = "import os; print(*os.environ)"
+    children = []
+
+    def child(*args, **kwargs):
+        """Start a process that inherits the environment, as `usage.read` does."""
+        run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        children.append(run.stdout.split())
+
+    # The first steps of the start and each command.
+    monkeypatch.setattr(config, "load", lambda path: child() or cfg)
+    monkeypatch.setattr(docs, "build", child)
+    monkeypatch.setattr(daemon, "poll", child)
+    monkeypatch.setattr(service, "serve", child)
+    monkeypatch.setattr(github_app, "tokens", lambda slugs, key: None)
+    for argv in (["docs"], ["poll"], ["serve"]):
+        for name in names:
+            monkeypatch.setenv(name, f"secret-{name:_<40}")
+        cli.main(argv)
+    assert len(children) == 6
+    for found in children:
+        assert "GH_READ_TOKEN" in found and not set(names) & set(found)
+
+
+@pytest.mark.parametrize("web_only", [False, True])
+def test_serve(cfg, calls, monkeypatch, web_only):
+    monkeypatch.setattr(service, "serve", lambda *args: calls.append(args))
+    monkeypatch.setattr(service, "run_loop", lambda *args: calls.append(args))
+    argv = ["serve", "--dev-login", "EVE", "--host", "0.0.0.0", "--port", "1"]
+    cli.main(argv + ["--web-only"] * web_only)
+    [(app, host, port, wake, loop)] = calls
+    assert (host, port) == ("0.0.0.0", 1)
+    state = app.app.state
+    # With no GitHub App, the reads of the web UI go through the client of the loop.
+    assert (state.dev_login, state.github, state.can_write) == ("eve", "client read-token", False)
+    assert state.wake is wake
+    if web_only:
+        assert loop is None
+        return
+    loop()
+    _, client, token, writer, loop_wake = calls[1]
+    assert (client, token(), writer.token) == ("client read-token", "read-token", None)
+    assert loop_wake is wake
+
+
+def test_no_variable_turns_dev_login_on(calls, monkeypatch):
+    monkeypatch.setattr(service, "serve", lambda *args: calls.append(args))
+    with pytest.raises(SystemExit, match="TRIAGE_SESSION_SECRET"):
+        cli.main(["serve"])
+    monkeypatch.setenv("TRIAGE_SESSION_SECRET", "s" * 40)
+    monkeypatch.setenv("TRIAGE_OAUTH_CLIENT_SECRET", "client-secret")
+    for name in ("TRIAGE_DEV_LOGIN", "TRIAGE_DEV", "DEV_LOGIN", "DEV"):
+        monkeypatch.setenv(name, "eve")
+    cli.main(["serve"])
+    [(app, host, *_)] = calls
+    assert app.app.state.dev_login is None and host == "127.0.0.1"
+    client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 1))
+    assert client.get("/queue").status_code == 404
+
+
+def test_run(cfg, db, calls, monkeypatch, capsys):
     add_pr(db)
     labels = {"new": ["bug"], "applied": False}
     run_id = add_run(db, output=json.dumps(output_value()), labels=json.dumps(labels))
@@ -184,23 +231,24 @@ def test_triage(cfg, db, calls, monkeypatch, capsys):
         facts, "refresh_pr", lambda db, cfg, client, slug, n: given.append("refresh") or n == 1
     )
 
-    def run(db, cfg, client, token, slug, number, trigger, apply):
-        given.append((client, token(), slug, number, trigger, apply))
+    def run(db, cfg, client, token, writer, slug, number, trigger):
+        given.append((client, token(), writer.token, slug, number, trigger))
         return run_id
 
     monkeypatch.setattr(classify, "run", run)
-    cli.main(["triage", SLUG, "1"])
-    assert given == ["usage", "refresh", ("client", "read-token", SLUG, 1, "manual", False)]
+    cli.main(["run", SLUG, "1"])
+    read = ("client read-token", "read-token", None)
+    assert given == ["usage", "refresh", (*read, SLUG, 1, "manual")]
     out = json.loads(capsys.readouterr().out)
     assert out == {"run": run_id, "output": output_value(), "labels": labels}
     with pytest.raises(SystemExit, match="does not exist"):
-        cli.main(["triage", SLUG, "2"])
+        cli.main(["run", SLUG, "2"])
     # A manual run waits for the usage limits too.
     assigner.init(db, cfg)
     add_usage(db, session=100, read_at=store.now(), resets_at=None)
     given.clear()
     with pytest.raises(SystemExit, match="runs held at the usage limits: Session 100%"):
-        cli.main(["triage", SLUG, "1"])
+        cli.main(["run", SLUG, "1"])
     assert given == ["usage"]
 
 
@@ -210,7 +258,7 @@ def test_dry_run_prints_the_exact_prompt_and_message(cfg, db, calls, monkeypatch
     given = []
 
     def prepare(db, cfg, client, slug, n, draft):
-        # Like `triage`, a dry run takes a draft.
+        # Like a `manual` run, a dry run takes a draft.
         assert draft
         given.append(store.open_files(db, slug))
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
@@ -218,12 +266,11 @@ def test_dry_run_prints_the_exact_prompt_and_message(cfg, db, calls, monkeypatch
         return {"doc": doc}
 
     monkeypatch.setattr(classify, "prepare", prepare)
-    monkeypatch.setattr(github, "viewer", lambda client: "eve")
     add_pr(db)
     add_run(db, status="running")
-    # It takes no lock and opens the database read-only, so it runs beside the daemon.
+    # It takes no lock and opens the database read-only, so it runs beside the service.
     with cli._lock(cfg):
-        cli.main(["triage", SLUG, "1", "--dry-run"])
+        cli.main(["run", SLUG, "1", "--dry-run"])
     assert [r["status"] for r in store.runs(db, SLUG, 1)] == ["running"]
     assert [[p["number"] for p in prs] for prs in given] == [[1]]
     system = classify.system_prompt(cfg, cfg.repo(SLUG))
@@ -240,11 +287,11 @@ def test_dry_run_with_no_database_has_no_overlap(cfg, calls, monkeypatch):
         classify, "prepare", lambda db, *args, **kw: given.append(db) or {"doc": None}
     )
     monkeypatch.setattr(document, "message", lambda doc: "")
-    cli.main(["triage", SLUG, "1", "--dry-run"])
+    cli.main(["run", SLUG, "1", "--dry-run"])
     assert given == [None] and not store.path(cfg).exists()
 
 
-def test_labels_sets_descriptions_only_with_apply(cfg, calls, monkeypatch, capsys):
+def test_labels_prints_the_differences(cfg, calls, monkeypatch, capsys):
     a, same, gone = (config.Tag(x, f"New {x}.") for x in ("a", "same", "gone"))
     virtual = config.Tag("v", "Virtual.", field="webgpu.true", virtual=True)
     monkeypatch.setattr(cfg, "repos", [config.Repo("o/r", tags=[a, same, gone, virtual])])
@@ -255,12 +302,8 @@ def test_labels_sets_descriptions_only_with_apply(cfg, calls, monkeypatch, capsy
         {"id": "4", "name": "other", "color": "x", "description": "Old"},
     ]
     monkeypatch.setattr(github, "labels", lambda client, slug: found)
-    monkeypatch.setattr(github, "describe_label", lambda client, *args: calls.append(args))
     cli.main(["labels"])
-    assert calls == []
     assert capsys.readouterr().out == "o/r: a\n- \n+ New a.\no/r: gone: not on GitHub\n"
-    cli.main(["labels", "--apply"])
-    assert calls == [("1", "New a.")]
 
 
 def test_docs_takes_no_token_and_no_lock(cfg, calls, monkeypatch):

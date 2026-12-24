@@ -43,9 +43,9 @@ actors `daemon` and `config` of the audit log are not users. #}
 {% endfor %}
 {%- endmacro %}
 
-{# The age of the last read of each repository of `fresh`, live, and with `can` a button that reads now. #}
-{% macro refresh(fresh, can) -%}
-<span data-live="read">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</span><span id="updated"></span>{% if can %}<span class="act"><button type="button" class="btn small" data-act="/refresh">Refresh</button><span class="act-error" role="alert"></span></span>{% endif %}
+{# The age of the last read of each repository of `fresh`, live, and a button that reads now. #}
+{% macro refresh(fresh) -%}
+<span data-live="read">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</span><span id="updated"></span><span class="act"><button type="button" class="btn small" data-act="/refresh">Refresh</button><span class="act-error" role="alert"></span></span>
 {%- endmacro %}
 
 {# The name of each step of the daemon. #}

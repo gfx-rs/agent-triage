@@ -1,5 +1,4 @@
 import json
-import os
 from datetime import timedelta
 
 import httpx
@@ -15,7 +14,6 @@ from triage import claude, github, github_app, store
 def no_app(monkeypatch):
     monkeypatch.delenv("TRIAGE_APP_CLIENT_ID", raising=False)
     monkeypatch.delenv("TRIAGE_APP_KEY_FILE", raising=False)
-    monkeypatch.delenv("TRIAGE_APP_KEY", raising=False)
 
 
 @pytest.fixture(scope="module")
@@ -89,32 +87,30 @@ def test_an_error_of_the_app_stops_the_poll(key, pem, answer, error):
     assert github.stops(e.value)
 
 
-def test_only_apply_gets_a_token_that_can_write(pem, tmp_path, monkeypatch):
+def test_one_token_can_write(pem, tmp_path, monkeypatch):
     path = tmp_path / "key.pem"
     path.write_text(pem)
-    assert github_app.tokens(["o/r"], True) is None
+    assert github_app.tokens(["o/r"], "") is None
     monkeypatch.setenv("TRIAGE_APP_CLIENT_ID", "client")
     with pytest.raises(SystemExit, match="set TRIAGE_APP_CLIENT_ID and one of"):
-        github_app.tokens(["o/r"], True)
+        github_app.tokens(["o/r"], "")
     monkeypatch.setenv("TRIAGE_APP_KEY_FILE", str(path))
-    own, tools = github_app.tokens(["o/r"], False)
-    assert set(own.permissions.values()) == set(tools.permissions.values()) == {"read"}
-    own, tools = github_app.tokens(["o/r"], True)
-    assert {k for k, v in own.permissions.items() if v == "write"} == {"issues", "pull_requests"}
-    assert set(tools.permissions.values()) == {"read"}
+    read, write = github_app.tokens(["o/r"], "")
+    assert set(read.permissions.values()) == {"read"}
+    assert {k for k, v in write.permissions.items() if v == "write"} == {"issues", "pull_requests"}
+    # A token is made at the first call.
+    assert (read.token, write.token) == ("", "")
     with pytest.raises(SystemExit, match="one owner"):
-        github_app.tokens(["o/r", "p/r"], True)
+        github_app.tokens(["o/r", "p/r"], "")
 
 
-def test_the_key_can_be_in_the_environment_and_does_not_stay_there(pem, monkeypatch):
+def test_the_key_can_be_a_value(pem, monkeypatch):
     monkeypatch.setenv("TRIAGE_APP_CLIENT_ID", "client")
-    monkeypatch.setenv("TRIAGE_APP_KEY", pem)
-    own, _ = github_app.tokens(["o/r"], False)
-    assert own.key == pem and "TRIAGE_APP_KEY" not in os.environ
-    monkeypatch.setenv("TRIAGE_APP_KEY", pem)
+    read, write = github_app.tokens(["o/r"], pem)
+    assert read.key == write.key == pem
     monkeypatch.setenv("TRIAGE_APP_KEY_FILE", "key.pem")
     with pytest.raises(SystemExit, match="one of"):
-        github_app.tokens(["o/r"], False)
+        github_app.tokens(["o/r"], pem)
 
 
 def test_a_key_that_cannot_sign_stops_the_start(key, tmp_path, monkeypatch):
@@ -133,7 +129,7 @@ def test_a_key_that_cannot_sign_stops_the_start(key, tmp_path, monkeypatch):
         if text is not None:
             path.write_bytes(text)
         with pytest.raises(SystemExit, match="cannot use the key"):
-            github_app.tokens(["o/r"], True)
+            github_app.tokens(["o/r"], "")
 
 
 def test_the_client_asks_for_the_token_at_each_request():

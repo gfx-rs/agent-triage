@@ -18,7 +18,7 @@ from triage_mcp import git as mcp_git
 from triage_mcp.server import Context, Tree
 
 from . import claude, crates, docs, document, git, github, output, store
-from .config import FORBIDDEN_LABELS, Config, Repo, label_key
+from .config import FORBIDDEN_LABELS, Config, Repo, Tag, label_key
 
 log = logging.getLogger(__name__)
 
@@ -103,9 +103,20 @@ def labels(repo: Repo, value: dict, changed: list[str], pr_labels: list[str]) ->
     }
 
 
+def description_changes(client: github.Client, repo: Repo) -> list[tuple[Tag, dict | None]]:
+    """Return each tag that is not virtual and whose description on GitHub is not the one of the
+    config, with its label of `github.labels`, or None if the repository does not have the label.
+    """
+    found = {label_key(x["name"]): x for x in github.labels(client, repo.slug)}
+    pairs = [(t, found.get(label_key(t.label))) for t in repo.tags if not t.virtual]
+    return [(t, x) for t, x in pairs if x is None or (x["description"] or "") != t.description]
+
+
 def send_labels(
+    db: sqlite3.Connection,
     cfg: Config,
     client: github.Client,
+    writer: github.Writer,
     slug: str,
     node_id: str,
     new: list[str],
@@ -132,7 +143,7 @@ def send_labels(
     if refused := [label for label, key in zip(new, keys, strict=True) if key not in allowed]:
         log.warning("%s: labels that the config does not allow: %r", slug, refused)
     send = [allowed[k] for k in dict.fromkeys(keys) if k in allowed and k not in have]
-    return github.add_labels(client, slug, node_id, send)
+    return writer.add_labels(db, client, slug, node_id, send)
 
 
 def _trace(path: Path) -> list[dict]:
@@ -144,15 +155,16 @@ def run(
     cfg: Config,
     client: github.Client,
     read_token: Callable[[], str],
+    writer: github.Writer,
     slug: str,
     number: int,
     trigger: str,
-    apply: bool,
 ) -> int:
     """Make one run of PR `number` of `slug`, which has a `pr` row. Return the id of the run.
 
-    The tools of the model get the token that `read_token` gives. With `apply`, add the labels to
-    the PR. A failed label write is logged, and the run ends `ok` with `labels.applied` false.
+    The tools of the model get the token that `read_token` gives. If the setting `write_labels` is
+    on, add the labels to the PR. A failed label write is logged, and the run ends `ok` with
+    `labels.applied` false.
 
     A failure of this PR stores a failed run and raises `Failed`. An error that `github.stops`
     raises as it is; it stores no run, or marks the started run failed. A `ClaudeError` of the CLI
@@ -162,7 +174,7 @@ def run(
     pr = db.execute("SELECT * FROM pr WHERE repo = ? AND number = ?", (slug, number)).fetchone()
     state = {"head_sha": pr["head_sha"], "started_at": store.ts(store.now()), "run_id": None}
     try:
-        run_id = _run(db, cfg, client, read_token, pr, trigger, apply, state)
+        run_id = _run(db, cfg, client, read_token, writer, pr, trigger, state)
     except Exception as e:
         if github.stops(e) and state["run_id"] is None:
             raise
@@ -362,7 +374,7 @@ def prepare(
     return {"pr": pr, "base": base, "context": context, "diff": diff, "doc": doc, "docs": versions}
 
 
-def _run(db, cfg, client, read_token, pr_row, trigger, apply, state) -> int:
+def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
     slug, number = pr_row["repo"], pr_row["number"]
     repo = cfg.repo(slug)
     p = prepare(db, cfg, client, slug, number, draft=trigger == "manual")
@@ -454,14 +466,14 @@ def _run(db, cfg, client, read_token, pr_row, trigger, apply, state) -> int:
         else:
             raise Failed("invalid output: " + "; ".join(errors[:3]))
     found = labels(repo, value, diff["changed"], doc["pr"]["labels"])
-    found |= {"applied": apply, "missing": []}
-    if apply:
+    found |= {"applied": False, "missing": []}
+    if writer.on(db, "write_labels"):
         try:
-            found["missing"] = send_labels(cfg, client, slug, pr["id"], found["new"])
+            missing = send_labels(db, cfg, client, writer, slug, pr["id"], found["new"])
+            found |= {"applied": True, "missing": missing}
         except Exception as e:
-            # `daemon.apply_stored` tries again at the next poll with `--apply`.
+            # `daemon.apply_stored` tries again at the next poll.
             log.warning("%s label write failed: %r", tag(slug, number, run_id), e)
-            found["applied"] = False
     _finish(
         db,
         run_id,

@@ -1,26 +1,25 @@
-"""The web UI: the app factory, the route table with the access of each route, and `main`.
+"""The web UI: the app factory and the route table with the access of each route.
 
-The process starts no model run: it can only write a `request` row, which the daemon reads. Its
-network calls are the two OAuth calls and the PR facts refresh, with a token that can only read.
+No handler starts a model run: "Triage now" writes a `request` row and wakes the daemon loop. The
+network calls are the two OAuth calls and the PR facts refresh, with the client that can only read.
 """
 
-import argparse
 import ipaddress
 import json
 import logging
-import os
 import re
 import secrets
 import sqlite3
+import threading
 import unicodedata
 import zoneinfo
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 import httpx
 import jinja2
-import uvicorn
 from markupsafe import Markup
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -87,7 +86,6 @@ class Page:
             data["subscription"] = views.subscription(self.db, now)
             data["daemon"] = views.daemon_status(self.db, now)
             data["look"] = len(assigner.needs_look(self.db, self.cfg, now))
-            data["can_refresh"] = self.request.app.state.github is not None
         else:
             zone = "UTC"
         return render(
@@ -346,7 +344,7 @@ def guard(handler, who: str):
     async def endpoint(request: Request) -> Response:
         state = request.app.state
         # uvicorn takes the client from `X-Forwarded-For` only if the peer is 127.0.0.1 (see
-        # `main`), so a reverse proxy on the host must set that header.
+        # `service.serve`), so a reverse proxy on the host must set that header.
         ip = client_key(request.client.host) if request.client else "unknown"
         login, maintainer = identify(request)
         if request.url.path in OAUTH_PATHS:
@@ -509,13 +507,14 @@ def assign(page: Page) -> Response:
 
 
 def request_run(page: Page) -> Response:
-    """Ask the daemon for a `manual` run of the PR. This process starts no run."""
+    """Ask the daemon for a `manual` run of the PR, and wake its loop."""
     p = page.request.path_params
     repo = f"{p['owner']}/{p['name']}"
     try:
         assigner.request_run(page.db, page.cfg, repo, p["number"], page.maintainer, store.now())
     except ValueError as e:
         return answer({"run": str(e)})
+    page.request.app.state.wake.set()
     return answer({})
 
 
@@ -625,11 +624,8 @@ def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str
 
 def refresh(page: Page) -> Response:
     """Read the PR facts from GitHub, then sync the assignments with them."""
-    client = page.request.app.state.github
-    if client is None:
-        return answer({"refresh": "no GitHub App"})
     try:
-        facts.refresh(page.db, page.cfg, client, store.now())
+        facts.refresh(page.db, page.cfg, page.request.app.state.github, store.now())
     except (facts.Outage, github.GraphQLError, github_app.AppError, httpx.HTTPError) as e:
         log.warning("the refresh failed: %r", e)
         return answer({"refresh": "GitHub could not be read"})
@@ -693,7 +689,11 @@ def settings(page: Page) -> Response:
     current = assigner.settings(page.db)
     groups = views.settings_form(current)
     return page.render(
-        "settings.html.jinja", groups=groups, settings=current, shares=views.shares(current)
+        "settings.html.jinja",
+        groups=groups,
+        settings=current,
+        shares=views.shares(current),
+        can_write=page.request.app.state.can_write,
     )
 
 
@@ -873,18 +873,21 @@ class Headers:
 def create_app(
     cfg: Config,
     db_path: Path,
+    client: github.Client,
     *,
-    env=os.environ,
+    env: Mapping[str, str],
+    wake: threading.Event,
+    can_write: bool,
     http=auth.http,
     dev_login: str | None = None,
-    client: github.Client | None = None,
 ) -> Headers:
     """The ASGI app. Raises `SystemExit` if a secret is missing.
 
     `TRIAGE_BASE_URL` and `TRIAGE_OAUTH_CLIENT_ID` replace `web.base_url` and
     `web.github_client_id` of the config. `http` sends the two OAuth requests; tests replace it.
     With `dev_login`, a login in `[[reviewer]]`, the app needs no secret and has no OAuth routes.
-    `client` reads the PR facts; without it, the pages have no "Refresh" button.
+    `client` reads the PR facts. `wake` wakes the daemon loop. `can_write` tells `/settings` that
+    there is a GitHub App.
     """
     if dev_login is not None:
         reviewer = cfg.reviewer(dev_login)
@@ -928,36 +931,11 @@ def create_app(
     app.state.db_path = db_path
     app.state.http = http
     app.state.github = client
+    app.state.wake = wake
+    app.state.can_write = can_write
     app.state.client_secret = client_secret
     app.state.dev_login = dev_login
     app.state.templates = templates()
     app.state.login_limit = Window(web.login_per_ip_per_minute, 60)
     app.state.public_limit = Window(web.public_per_ip_per_minute, 60)
     return Headers(app)
-
-
-def main(argv: list[str] | None = None) -> None:
-    """Serve the app."""
-    parser = argparse.ArgumentParser(prog="triage-web", description="Serve the web UI.")
-    parser.add_argument("--host", default="127.0.0.1", help="the address to listen on")
-    parser.add_argument("--port", type=int, default=8000, help="the port")
-    parser.add_argument(
-        "--dev-login",
-        metavar="LOGIN",
-        help="log in each request as LOGIN, a reviewer; no OAuth, for local development",
-    )
-    args = parser.parse_args(argv)
-    cfg = config.load(config.find())
-    path = store.path(cfg)
-    app_tokens = github_app.tokens([r.slug for r in cfg.repos], apply=False)
-    client = github.Client(app_tokens[1]) if app_tokens else None
-    app = create_app(cfg, path, dev_login=args.dev_login, client=client)
-    db = store.connect(path)
-    try:
-        store.init(db)
-        assigner.init(db, cfg)
-    finally:
-        db.close()
-    uvicorn.run(
-        app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1"
-    )

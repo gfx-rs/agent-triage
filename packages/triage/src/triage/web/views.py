@@ -53,6 +53,7 @@ SETTING_GROUPS = {
     "Wait": ("wait_days", "wait_cap"),
     "Queue and dispatches": ("queue_limit", "dispatch_hour", "expire_days"),
     "Model runs": ("max_session_percent", "max_weekly_percent", "max_concurrent_runs"),
+    "GitHub writes": ("write_labels", "write_label_descriptions"),
 }
 
 
@@ -75,6 +76,8 @@ LABELS = {
     "max_session_percent": "Session limit (%)",
     "max_weekly_percent": "Weekly limit (%)",
     "max_concurrent_runs": "Parallel runs",
+    "write_labels": "Labels of PRs",
+    "write_label_descriptions": "Descriptions of labels",
     "timezone": "Time zone",
     "paused": "Paused",
     "theme": "Theme",

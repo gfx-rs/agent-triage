@@ -21,6 +21,7 @@ def test_the_shipped_config_loads():
     assert native.slug == "gfx-rs/wgpu-native" and native.impact == "native"
     assert native.field_tag("type.bug").label == "bug" and [p.name for p in native.pins] == ["wgpu"]
     assert cfg.readable == [repo.slug, native.slug]
+    assert cfg.defaults["write_labels"] == cfg.defaults["write_label_descriptions"] == 0
     assert [r.login for r in cfg.reviewers if not r.write] == ["inner-daemons"]
     assert cfg.reviewer("WUMPF").login == "Wumpf" and not cfg.is_reviewer("someone")
     for r in cfg.repos:

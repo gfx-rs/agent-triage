@@ -1,8 +1,8 @@
 """The use of the Claude subscription, from the CodexBar CLI. See DESIGN.md, "Processes".
 
-`poll`, the daemon and `triage` read it (`daemon.usage_reader`). The `usage` table keeps the last
-good read. A failure keeps the old row. Only a fixed shape of numbers, times and short texts goes
-into the row.
+`poll`, the daemon and `run` read it (`daemon.usage_reader`). The `usage` table keeps the last good
+read. A failure keeps the old row. Only a fixed shape of numbers, times and short texts goes into
+the row.
 """
 
 import json

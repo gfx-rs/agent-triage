@@ -8,8 +8,9 @@ The model reads the PR with read-only tools and returns tags, short reasons and 
 a code review. Most of its output is public. It cannot run code, write a file, write to GitHub,
 assign a reviewer or set a priority.
 
-Nothing writes to GitHub without `--apply`. Each classification, weight factor and dispatch is
-stored with its inputs, so a maintainer can see why a result happened.
+At the start, nothing writes to GitHub: a maintainer turns on each write in the settings. Each
+classification, weight factor and dispatch is stored with its inputs, so a maintainer can see why a
+result happened.
 
 This file is the contract between the code (`packages/`), the prompt and guidance (`config/`) and
 the config (`config/triage.toml`). Keep them in step with it. `README.md` lists what a maintainer can
@@ -19,25 +20,25 @@ change and the environment variables.
 
 The folder `agent-triage/` of the wgpu repository is a uv workspace.
 
-| Path                      | Content                                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `config/triage.toml`      | The config (see "Config").                                                                                   |
-| `config/prompt.md`        | The fixed part of the system prompt.                                                                         |
-| `config/prompt-webgpu.md` | The `webgpu` rule of the system prompt, for a repository with no `impact`.                                   |
-| `config/guidance/*.md`    | Per-repository text in the system prompt.                                                                    |
-| `packages/mcp`            | `triage_mcp`: the MCP stdio server of the model's tools and its reads. No database, write or fetch. No deps. |
-| `packages/triage`         | `triage`: all other code. Its parts are the overseer, the assigner and the web UI.                           |
-| `triage/config.py`        | The config. No network, token or model.                                                                      |
-| `triage/store.py`         | The store. No network, token or model.                                                                       |
-| `triage/assigner/`        | `triage.assigner`: priority, pool, dispatches and assignments. Database only: no network, token or model.    |
-| `triage/web/`             | `triage.web`: the web UI. Reads the PR facts through the overseer. No GitHub write, no model.                |
-| The rest of `triage/`     | The overseer: all GitHub and model access, the CLI and the daemon. Holds the two GitHub writes.              |
-| `packages/*/tests`        | Tests with fakes. No network, GitHub or model.                                                               |
-| `var/`                    | Not in git: `triage.sqlite`, `docs/`, `git/` (mirrors), `lock`.                                              |
+| Path                      | Content                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `config/triage.toml`      | The config (see "Config").                                                                                    |
+| `config/prompt.md`        | The fixed part of the system prompt.                                                                          |
+| `config/prompt-webgpu.md` | The `webgpu` rule of the system prompt, for a repository with no `impact`.                                    |
+| `config/guidance/*.md`    | Per-repository text in the system prompt.                                                                     |
+| `packages/mcp`            | `triage_mcp`: the MCP stdio server of the model's tools and its reads. No database, write or fetch. No deps.  |
+| `packages/triage`         | `triage`: all other code. Its parts are the overseer, the assigner and the web UI.                            |
+| `triage/config.py`        | The config. No network, token or model.                                                                       |
+| `triage/store.py`         | The store. No network, token or model.                                                                        |
+| `triage/assigner/`        | `triage.assigner`: priority, pool, dispatches and assignments. Database only: no network, token or model.     |
+| `triage/web/`             | `triage.web`: the web UI. Reads the PR facts through the overseer. Starts no model run, holds no `Writer`.    |
+| The rest of `triage/`     | The overseer: all GitHub and model access, the CLI, the daemon loop and the service. Holds the GitHub writes. |
+| `packages/*/tests`        | Tests with fakes. No network, GitHub or model.                                                                |
+| `var/`                    | Not in git: `triage.sqlite`, `docs/`, `git/` (mirrors), `lock`.                                               |
 
 `triage/` is `packages/triage/src/triage/`. `triage` depends on `triage_mcp` and `agent_docs`, the
-package in `../agent-docs` that fetches the docs. In the overseer, only the CLI and the daemon
-import `triage.assigner`.
+package in `../agent-docs` that fetches the docs. In the overseer, only the CLI, the daemon and
+`triage.github` (for the settings) import `triage.assigner`.
 
 ## Threat model
 
@@ -59,7 +60,7 @@ exactly what the PR author wants.
 3. The results of its tool calls (see "Tools").
 
 Nothing else: not the reviewers, the weights, the queues, other runs, a token or the environment.
-`triage --dry-run` prints the exact system prompt and user message, and runs no model.
+`triage run --dry-run` prints the exact system prompt and user message, and runs no model.
 
 ### What the model can change
 
@@ -90,39 +91,40 @@ the run stores.
 Each row has a test. When two test directories have a file of the same name, the package or the part
 of `triage` is in parentheses.
 
-| Moat                                                                                                                        | Where                                                          | Test                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No PR code runs: bare mirrors, object reads only, no checkout                                                               | `triage_mcp.git`, `triage.git`                                 | (triage) `test_moats::test_git_has_no_command_that_makes_a_working_tree`                                                                                                                                                                                                                                                                      |
-| git runs no hook or program, reads no machine config, gets a fresh env ("Not in the table")                                 | `triage_mcp.git.SAFE`, `DIFF_ARGS`, `_env`                     | (mcp) `test_moats::test_git_ignores_config_and_programs_from_the_environment`                                                                                                                                                                                                                                                                 |
-| Crates only from crates.io, with the checksum of the base branch's `Cargo.lock` ("Not in the table")                        | `triage.crates`                                                | `test_crates::test_a_crate_that_does_not_match_the_lock_file_is_not_in_the_tree`                                                                                                                                                                                                                                                              |
-| Size caps ("Tools", "Model process", "Doc store")                                                                           | `triage_mcp`, `triage.claude`, `agent_docs.fetch`              | (mcp) `test_moats::test_a_large_file_is_binary_to_diff_and_too_large_to_read`, `test_server::test_search_snippets_are_capped`, (mcp) `test_github::test_job_log_follows_no_redirect_and_stops_at_the_limit`, (agent-docs) `test_fetch::test_download`, `test_fetch::test_tarball_size_limit`, `test_claude::test_transcript_caps`        |
-| Model jail ("Model process")                                                                                                | `triage.claude`                                                | `test_claude::test_run_isolates_the_process`, `test_claude::test_check_refuses`, (triage) `test_moats::test_claude_allows_exactly_the_tools_of_the_server`                                                                                                                                                                                    |
-| Fixed reads: arguments only, trees not commits, literal pathspecs, scoped GraphQL ("Tools")                                 | `triage_mcp.server`                                            | `test_server::test_git_tools`, `test_diff_file`, `test_github_tools`, `test_scoped_query`                                                                                                                                                                                                                                                     |
-| Read-only client and `python -I` ("Why the MCP server is safe")                                                             | `triage_mcp.github`, `triage.claude`                           | (mcp) `test_moats::test_the_read_client_refuses_mutations`, (triage) `test_moats::test_the_server_config_is_isolated`                                                                                                                                                                                                                         |
-| `triage_mcp.server` loads no module outside `triage_mcp`                                                                    | `packages/mcp`                                                 | (mcp) `test_moats::test_the_server_loads_only_triage_mcp`                                                                                                                                                                                                                                                                                     |
-| Token split ("Model process")                                                                                               | `triage.cli`, `triage.claude`                                  | `test_claude::test_run_isolates_the_process`                                                                                                                                                                                                                                                                                                  |
-| The app token of the tools can only read, and that of the overseer writes only with `--apply` ("GitHub tokens")             | `triage.github_app`                                            | (triage) `test_github_app::test_only_apply_gets_a_token_that_can_write`                                                                                                                                                                                                                                                                       |
-| Only a section header starts with the marker ("Input")                                                                      | `triage.document.message`                                      | `test_document::test_only_section_headers_start_with_the_marker`                                                                                                                                                                                                                                                                              |
-| A doc read stays in the directory of its doc ("Doc store")                                                                  | `triage_mcp.docs`                                              | (mcp) `test_docs::test_a_read_stays_in_the_directory_of_the_doc`, `test_server::test_doc_tools`                                                                                                                                                                                                                                               |
-| Path caps of `diff.omitted`, `shared` and threads ("Input")                                                                 | `triage.document`                                              | `test_document::test_build_shape`, `test_overlapping`, `test_conversation_classes_limits_and_threads`                                                                                                                                                                                                                                         |
-| Labels only from the config enum; injection withholds labels and drops ("Labels")                                           | `triage.output`, `triage.classify`                             | `test_output::test_schema_enums`, `test_classify::test_injection_withholds_model_labels_and_no_apply_writes_nothing`, `test_classify::test_the_model_can_drop_path_labels`                                                                                                                                                                    |
-| Only a maintainer dismisses an injection verdict, for one run ("Manual changes") | `triage.assigner.dismiss_injection`, `triage.web.app` | (assigner) `test_manual::test_dismiss_injection`, (web) `test_dismiss_injection` |
-| Virtual labels never reach GitHub ("Labels")                                                                                | `triage.classify`                                              | `test_classify::test_virtual_labels_are_never_applied`                                                                                                                                                                                                                                                                                        |
-| Write allowlist of `send_labels` ("Labels")                                                                                 | `triage.classify.send_labels`                                  | `test_classify::test_send_labels_sends_only_labels_of_the_config`                                                                                                                                                                                                                                                                             |
-| The config refuses forbidden labels and label clashes ("Labels")                                                            | `triage.config`                                                | `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_label_clashes`                                                                                                                                                                                                                                                       |
-| Two writes, `add_labels` and `describe_label`, only with `--apply` ("Processes")                                            | `triage.github`, `triage.classify`, `cli`                      | (triage) `test_github::test_add_labels`, `test_describe_label_sets_only_the_description`, `test_cli::test_labels_sets_descriptions_only_with_apply`, `test_classify::test_injection_withholds_model_labels_and_no_apply_writes_nothing`                                                                                                                                                                                                                   |
-| `--apply` refuses a reviewer's token ("Processes")                                                                          | `triage.cli`                                                   | `test_cli::test_apply_refuses_the_token_of_a_reviewer`                                                                                                                                                                                                                                                                                        |
-| Run budget and `max_concurrent_runs` ("Runs")                                                                               | `triage.daemon`                                                | `test_daemon::test_budget_stops_retry_and_head_runs`, `test_daemon::test_first_runs_have_no_budget_and_max_runs_stops`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_budget_counts_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`                       |
-| Usage limits ("Runs")                                                                                                       | `triage.store.usage_holds`, `triage.daemon`                    | `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_triage`                                                                                                                                                    |
-| The web process gets a token that can only read, and starts no run: it loads no code that does ("GitHub tokens")            | `triage.web.app`                                               | (web) `test_moats::test_web_imports_no_model`, `test_moats::test_the_web_token_can_only_read`, `test_web::test_run_request`                                                                                                                                                                                                                   |
-| Public pages show only the public view ("Public view")                                | `triage.web.views.public_pr`                                   | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`                                                                                                                                                                                                                                                  |
-| Two PRs that differ only in the security verdict or the no-classification reason give the same public pages ("Public view") | `triage.web.views.public_pr`                                   | `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages`                                                                                                                                                                                                                             |
-| Maintainer routes give 404 to others; the account ID checked at each request ("Access")                                     | `triage.web.app.guard`                                         | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id`                                                                                                                                                                                            |
-| Escaping, CSP and script rules; links hold only a config slug and an integer ("Access")                                     | `triage.web.app`, `static/app.js`                              | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file`                                                                                                                           |
-| CSRF token header and JSON body on each POST ("Access")                                                                     | `triage.web.app`                                               | `test_web::test_post_without_csrf_fails`                                                                                                                                                                                                                                                                                                      |
-| The `usage` row holds no account data ("Processes")                                                                         | `triage.usage.parse`                                           | (triage) `test_usage::test_update_stores_the_read_without_the_account`                                                                                                                                                                                                                                                                        |
-| Only `--dev-login` turns dev login on, with a login of `[[reviewer]]` ("Access")                                            | `triage.web.app.main`, `create_app`                            | (web) `test_moats::test_no_variable_turns_dev_login_on`, `test_web::test_dev_login_startup_refusals`                                                                                                                                                                                                                                          |
-| Dispatches are replayable ("Dispatch")                                                                                      | `triage.assigner.dispatch`                                     | `test_dispatch::test_replay_gives_the_same_picks`, `test_replay_uses_the_stored_shares`                                                                                                                                                                                                                                                       |
+| Moat                                                                                                                             | Where                                                 | Test                                                                                                                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No PR code runs: bare mirrors, object reads only, no checkout                                                                    | `triage_mcp.git`, `triage.git`                        | (triage) `test_moats::test_git_has_no_command_that_makes_a_working_tree`                                                                                                                                                                                                                                                          |
+| git runs no hook or program, reads no machine config, gets a fresh env ("Not in the table")                                      | `triage_mcp.git.SAFE`, `DIFF_ARGS`, `_env`            | (mcp) `test_moats::test_git_ignores_config_and_programs_from_the_environment`                                                                                                                                                                                                                                                     |
+| Crates only from crates.io, with the checksum of the base branch's `Cargo.lock` ("Not in the table")                             | `triage.crates`                                       | `test_crates::test_a_crate_that_does_not_match_the_lock_file_is_not_in_the_tree`                                                                                                                                                                                                                                                  |
+| Size caps ("Tools", "Model process", "Doc store")                                                                                | `triage_mcp`, `triage.claude`, `agent_docs.fetch`     | (mcp) `test_moats::test_a_large_file_is_binary_to_diff_and_too_large_to_read`, `test_server::test_search_snippets_are_capped`, (mcp) `test_github::test_job_log_follows_no_redirect_and_stops_at_the_limit`, (agent-docs) `test_fetch::test_download`, `test_fetch::test_tarball_size_limit`, `test_claude::test_transcript_caps` |
+| Model jail ("Model process")                                                                                                     | `triage.claude`                                       | `test_claude::test_run_isolates_the_process`, `test_claude::test_check_refuses`, (triage) `test_moats::test_claude_allows_exactly_the_tools_of_the_server`                                                                                                                                                                        |
+| Fixed reads: arguments only, trees not commits, literal pathspecs, scoped GraphQL ("Tools")                                      | `triage_mcp.server`                                   | `test_server::test_git_tools`, `test_diff_file`, `test_github_tools`, `test_scoped_query`                                                                                                                                                                                                                                         |
+| Read-only client and `python -I` ("Why the MCP server is safe")                                                                  | `triage_mcp.github`, `triage.claude`                  | (mcp) `test_moats::test_the_read_client_refuses_mutations`, (triage) `test_moats::test_the_server_config_is_isolated`                                                                                                                                                                                                             |
+| `triage_mcp.server` loads no module outside `triage_mcp`                                                                         | `packages/mcp`                                        | (mcp) `test_moats::test_the_server_loads_only_triage_mcp`                                                                                                                                                                                                                                                                         |
+| Only the MCP server of the model gets a token ("Model process")                                                                  | `triage.claude`                                       | `test_claude::test_run_isolates_the_process`                                                                                                                                                                                                                                                                                      |
+| The reads and the tools get the app token that can only read; only `github.Writer` gets the one that can write ("GitHub tokens") | `triage.github_app`, `triage.cli`                     | `test_github_app::test_one_token_can_write`, `test_cli::test_the_tokens_of_a_github_app_replace_the_others`, `test_github::test_the_client_refuses_a_mutation_and_stops`                                                                                                                                                          |
+| Only a section header starts with the marker ("Input")                                                                           | `triage.document.message`                             | `test_document::test_only_section_headers_start_with_the_marker`                                                                                                                                                                                                                                                                  |
+| A doc read stays in the directory of its doc ("Doc store")                                                                       | `triage_mcp.docs`                                     | (mcp) `test_docs::test_a_read_stays_in_the_directory_of_the_doc`, `test_server::test_doc_tools`                                                                                                                                                                                                                                   |
+| Path caps of `diff.omitted`, `shared` and threads ("Input")                                                                      | `triage.document`                                     | `test_document::test_build_shape`, `test_overlapping`, `test_conversation_classes_limits_and_threads`                                                                                                                                                                                                                             |
+| Labels only from the config enum; injection withholds labels and drops ("Labels")                                                | `triage.output`, `triage.classify`                    | `test_output::test_schema_enums`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing`, `test_classify::test_the_model_can_drop_path_labels`                                                                                                                                                 |
+| Only a maintainer dismisses an injection verdict, for one run ("Manual changes")                                                 | `triage.assigner.dismiss_injection`, `triage.web.app` | (assigner) `test_manual::test_dismiss_injection`, (web) `test_dismiss_injection`                                                                                                                                                                                                                                                  |
+| Virtual labels never reach GitHub ("Labels")                                                                                     | `triage.classify`                                     | `test_classify::test_virtual_labels_are_never_applied`                                                                                                                                                                                                                                                                            |
+| Write allowlist of `send_labels` ("Labels")                                                                                      | `triage.classify.send_labels`                         | `test_classify::test_send_labels_sends_only_labels_of_the_config`                                                                                                                                                                                                                                                                 |
+| The config refuses forbidden labels and label clashes ("Labels")                                                                 | `triage.config`                                       | `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_label_clashes`                                                                                                                                                                                                                                           |
+| GitHub writes only through `github.Writer`, which asks for its token only while the setting of the write is on ("GitHub writes") | `triage.github.Writer`                                | (triage) `test_moats::test_only_the_writer_sends_a_mutation`, `test_github::test_the_writer_makes_no_token_while_the_setting_is_off`, `test_daemon::test_apply_stored`, `test_daemon::test_describe_labels`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing`                            |
+| Each GitHub write is off at the start, also in an old database ("Settings")                                                      | `config/triage.toml`, `triage.assigner.init`          | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off`                                                                                                                                                                                                                      |
+| No child process gets the login secrets or the key of the GitHub App in its environment ("Processes")                            | `triage.cli.main`                                     | `test_cli::test_no_child_process_gets_a_secret`                                                                                                                                                                                                                                                                                   |
+| Run budget and `max_concurrent_runs` ("Runs")                                                                                    | `triage.daemon`                                       | `test_daemon::test_budget_stops_retry_and_head_runs`, `test_daemon::test_first_runs_have_no_budget_and_max_runs_stops`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_budget_counts_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`           |
+| Usage limits ("Runs")                                                                                                            | `triage.store.usage_holds`, `triage.daemon`           | `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run`                                                                                                                                           |
+| The web UI starts no run and names no `Writer`: "Triage now" writes a `request` row and wakes the loop ("Processes")             | `triage.web`                                          | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_writer`, `test_web::test_run_request`                                                                                                                                                                                                                                 |
+| Public pages show only the public view ("Public view")                                                                           | `triage.web.views.public_pr`                          | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`                                                                                                                                                                                                                               |
+| Two PRs that differ only in the security verdict or the no-classification reason give the same public pages ("Public view")      | `triage.web.views.public_pr`                          | `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages`                                                                                                                                                                                                                 |
+| Maintainer routes give 404 to others; the account ID checked at each request ("Access")                                          | `triage.web.app.guard`                                | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id`                                                                                                                                                                                |
+| Escaping, CSP and script rules; links hold only a config slug and an integer ("Access")                                          | `triage.web.app`, `static/app.js`                     | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file`                                                                                                               |
+| CSRF token header and JSON body on each POST ("Access")                                                                          | `triage.web.app`                                      | `test_web::test_post_without_csrf_fails`                                                                                                                                                                                                                                                                                          |
+| The `usage` row holds no account data ("Processes")                                                                              | `triage.usage.parse`                                  | (triage) `test_usage::test_update_stores_the_read_without_the_account`                                                                                                                                                                                                                                                            |
+| Only `--dev-login` turns dev login on, with a login of `[[reviewer]]` ("Access")                                                 | `triage.cli.main`, `triage.web.app.create_app`        | `test_cli::test_no_variable_turns_dev_login_on`, `test_web::test_dev_login_startup_refusals`                                                                                                                                                                                                                                      |
+| Dispatches are replayable ("Dispatch")                                                                                           | `triage.assigner.dispatch`                            | `test_dispatch::test_replay_gives_the_same_picks`, `test_replay_uses_the_stored_shares`                                                                                                                                                                                                                                           |
 
 ### Not in the table
 
@@ -152,16 +154,23 @@ of `triage` is in parentheses.
 - No OS sandbox. The MCP server and git run as the operator's user. Code execution in them (for
   example a bug in git, httpx or the MCP SDK) could read `~/.config/gh`, the private key of the
   GitHub App and the Claude login. Only `sandbox-exec`/`bwrap` or a separate Unix user closes this.
-- The web process has the database, so code execution in it reads all private text, including the
-  security field. If it runs as the operator's user, it can also read `~/.config/gh`, the private
-  key of the GitHub App and the Claude login. Run it as its own Unix user that can write only
-  `triage.sqlite` and its WAL files.
+- The web UI is in the process that holds all secrets. Code execution in the web part, which gets
+  requests from the internet, reaches the key of the GitHub App, and with it a token that writes
+  labels whatever the settings say. It also reaches the Claude login, the start of a model run, the
+  login secrets, and the database with all private text, including the security field. The rows
+  above about the web UI and the `Writer` limit what the code does by itself, not an attacker who
+  runs code in the process.
+- A maintainer session can turn on the GitHub writes. So can each request with dev login.
+- The secrets leave the environment that child processes inherit. The system can still show the
+  environment at the start of the service (`/proc/<pid>/environ`) to other processes of the same
+  user.
 - The default token. Without a GitHub App and without `GH_READ_TOKEN`, the overseer prints a warning
-  and the tools get the write token. A token with public read access only is safer.
+  and the tools get `GH_TOKEN`, `GITHUB_TOKEN` or the token of `gh`, which can possibly write. A
+  token with public read access only is safer.
 - First runs have no budget, so each new PR costs one model run, also from a user who opens many
   PRs. First runs sort before `retry` and `head` runs, so many new PRs delay the re-runs. The daemon
   does not sleep while first runs are due, so only `max_concurrent_runs` bounds their rate.
-- `overlapping_prs` is as fresh as the last facts refresh. `triage` on a database that no poll
+- `overlapping_prs` is as fresh as the last facts refresh. `triage run` on a database that no poll
   filled has no overlapping PRs.
 - A steered model can drop each path label of the PR, and add each free tag, which is each
   descriptive label of `gfx-rs/wgpu`. A rule that routes PRs by label must look at the label's
@@ -187,46 +196,85 @@ of `triage` is in parentheses.
 - Mirrors only grow. The overseer never deletes `refs/pr/<n>`.
 - The overseer reads the whole output of `git diff` into memory. Files over 4 MiB are binary, but a
   PR with very many smaller files is bounded only by the 60 s git timeout.
-- The web process keeps its rate limits in memory. A restart resets them.
+- The rate limits are in memory. A restart resets them.
 - Only `--restricted` stops the CLI from reading a file that PR text names as `@/abs/path`. Tested
   with CLI 2.1.354; no check in the code finds a CLI version that behaves differently. A public text
   could then hold the file.
 
 ## Processes
 
-`triage` is the overseer's CLI. `daemon`, `poll` and `triage` take one lock, `var/lock`; if
-another process holds it, the command exits. Then each sets each `running` run to `failed` with the
-error `interrupted`. `triage --dry-run` takes no lock and opens `triage.sqlite` read-only (SQLite
-`mode=ro`) for the overlapping PRs, so it can run beside the daemon; with no file, it has no
-overlapping PRs. It can fetch into the mirror.
+`triage` is the CLI. `serve`, `poll` and `run` take one lock, `var/lock`; if another process holds
+it, the command exits. Then each sets each `running` run to `failed` with the error `interrupted`.
+`triage run --dry-run` takes no lock and opens `triage.sqlite` read-only (SQLite `mode=ro`) for the
+overlapping PRs, so it can run beside the service; with no file, it has no overlapping PRs. It can
+fetch into the mirror.
 
-The GitHub writes are only with `--apply`: no label removal, comment, close, approval or assignee
-change. `add_labels` adds labels to a PR. `describe_label` sets the description of a label of the
-repository, only from `labels --apply`, which a maintainer runs. Without `--apply`, each run stores
-the labels that it would add. `--apply` of `daemon`, `poll` and `triage` refuses a token whose login
-is in `[[reviewer]]`: the PR facts count a reviewer's labels as human, so a write needs a GitHub App
-or a bot account.
+At its start, before any child process, `triage` takes `TRIAGE_APP_KEY`,
+`TRIAGE_OAUTH_CLIENT_SECRET` and `TRIAGE_SESSION_SECRET` out of its environment (`cli.SECRETS`), so
+that no child process inherits them.
 
-Ctrl-C, SIGTERM and SIGHUP stop `daemon`, `poll` and `triage` at once. The `claude` processes are in their own session,
-so SIGINT does not get to them: the overseer sets `claude.STOP`, and each run in flight stops its
-process group within a few seconds and leaves its row `running`, as does a run whose git fetch
-SIGINT stopped. As the command stops, it sets these rows to `failed` with the error `interrupted`.
-The next start does the same for the rows of a process that was killed, and each loop of the daemon
-for the row of a run whose end could not be written.
+### Service
 
-| Command                                                   | Function                                                                                                                                                                |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `daemon [--apply]`                                        | `triage.assigner.init`, then a loop of a poll, the assigner steps, and a sleep.                                                                                         |
-| `poll [--apply] [--max-runs N] [--max-concurrent-runs N]` | One poll, and no assigner step. `--max-runs N` (0 or more) makes at most N runs of any trigger. `--max-concurrent-runs N` (1 to 16) replaces the setting for this poll. |
-| `triage <owner/name> <n> [--apply \| --dry-run]`          | Refreshes one PR's facts and makes one `manual` run on it, with no due or budget check.                                                                                 |
-| `labels [--apply]`                                        | Prints each label whose description on GitHub is not the one of the config. `--apply` sets it. It takes no lock.                                                        |
-| `docs`                                                    | Brings the doc store up to date. It takes no lock and no GitHub token.                                                                                                  |
+`triage serve` is one process (`triage.service`): uvicorn serves the web UI in the main thread, and
+the daemon loop (`triage.daemon`) runs in one background thread with its own database connection.
+The MCP server stays a process of its own for each model run.
+
+- The loop sleeps on an event, `wake`. "Triage now" sets it, so the next poll starts at once. A wake
+  during a poll starts one more poll after it.
+- SIGINT, SIGTERM or SIGHUP stops the server. As the server stops, `claude.STOP` and `wake` are set,
+  and the main thread joins the loop. Then it sets the `running` runs to `interrupted`. Nothing
+  clears `claude.STOP`, so a stop at any moment holds.
+- `claude.STOP` stops the `claude` processes in flight, each GitHub read at its next request, and
+  the loop. The main thread also ends the worker processes of a doc build. The stop waits for the
+  rest: a GitHub request, a usage read, or a git fetch that the signal did not reach.
+- An error that ends the loop is logged. The server goes on, and the header of the maintainer pages
+  warns that the daemon stopped.
+- `--web-only` starts no loop. The pages, the buttons and "Refresh" work, but a requested run waits
+  for a `serve` or a `poll`.
+
+### GitHub writes
+
+There are two writes, both in `triage.github.Writer`, and each has a setting that is 0 (off) at the
+start:
+
+| Setting                    | Write                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------- |
+| `write_labels`             | `add_labels`: adds the labels of a run to its PR, at the end of the run or in step 2 of a poll. |
+| `write_label_descriptions` | `describe_label`: sets the description of a label of a `[[repo.tag]]`, in step 2 of a poll.     |
+
+There is no label removal, comment, close, approval or assignee change. The `Writer` reads the
+setting from the database just before each write, so a change applies with no restart. While the
+setting is off, it raises and asks for no token. While `write_labels` is off, each run stores the
+labels that it would add. The writes need a GitHub App. With none, the settings have no effect, and
+`/settings` shows them disabled. An app is never a reviewer, so the PR facts do not count its labels
+as human.
+
+### Stop of the other commands
+
+Ctrl-C, SIGTERM and SIGHUP stop `poll` and `run` at once. The `claude` processes are in their own
+session, so SIGINT does not get to them: the overseer sets `claude.STOP`, and each run in flight
+stops its process group within a few seconds and leaves its row `running`, as does a run whose git
+fetch SIGINT stopped. As the command stops, it sets these rows to `failed` with the error
+`interrupted`. The next start does the same for the rows of a process that was killed, and each loop
+of the daemon for the row of a run whose end could not be written.
+
+### Commands and steps
+
+| Command                                                        | Function                                                                                                                                                                |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `serve [--host H] [--port N] [--dev-login LOGIN] [--web-only]` | The service: the web UI, and a loop of a poll, the assigner steps and a sleep. `--web-only` has no loop and makes no model run.                                         |
+| `poll [--max-runs N] [--max-concurrent-runs N]`                | One poll, and no assigner step. `--max-runs N` (0 or more) makes at most N runs of any trigger. `--max-concurrent-runs N` (1 to 16) replaces the setting for this poll. |
+| `run <owner/name> <n> [--dry-run]`                             | Refreshes one PR's facts and makes one `manual` run on it, with no due or budget check.                                                                                 |
+| `labels`                                                       | Prints each label whose description on GitHub is not the one of the config. It takes no lock.                                                                           |
+| `docs`                                                         | Brings the doc store up to date. It takes no lock and no GitHub token.                                                                                                  |
 
 One poll:
 
 1. Refresh the PR facts of each repository (see "PR facts").
-2. With `--apply`: for each open PR whose newest `ok` run is on the current head and has
-   `labels.applied` false, `add_labels` adds its `labels.new` (see "Labels"). No model run.
+2. The GitHub writes that are on, with no model run. `write_label_descriptions`: `describe_label`
+   sets each label description that is not the one of the config. `write_labels`: for each open PR
+   whose newest `ok` run is on the current head and has `labels.applied` false, `add_labels` adds
+   its `labels.new` (see "Labels").
 3. Make the due runs (see "Runs").
 
 Before step 1, the daemon refreshes the doc store if it is `docs_hours` or more old (see "Doc
@@ -234,10 +282,10 @@ store"). A failure is logged and does not stop the loop.
 
 The daemon runs the assigner steps (`triage.assigner.sync`, then
 `triage.assigner.scheduled_dispatches`) after steps 2 and 3. As these can take hours, it refreshes
-the PR facts again first; if that fails, it skips the assigner steps. A failure in step 2 or 3 is logged and
-does not skip the assigner steps. A failed refresh is logged and skips the rest of that loop. Then
-the loop sleeps `poll_minutes`: also when the run budget or the usage limits stop step 3, and when
-the refresh or step 3 raised.
+the PR facts again first; if that fails, it skips the assigner steps. A failure in step 2 or 3 is
+logged and does not skip the assigner steps. A failed refresh is logged and skips the rest of that
+loop. Then the loop sleeps `poll_minutes` or until a wake: also when the run budget or the usage
+limits stop step 3, and when the refresh or step 3 raised.
 
 `scheduled_dispatches` waits while a `first` run is due, so that a backlog gives no dispatch from a
 part of the pool. It also waits while a usage limit holds a `first` run. A `retry` or `head` run
@@ -255,7 +303,7 @@ daemon can be overdue until its next check-in.
 The usage read: `codexbar usage --provider claude --format json` of the CodexBar CLI on `PATH`, with
 a 60 s timeout (`triage.usage`). A poll reads it at its start and at its end (`poll` also
 after an error), and step 3 reads it again before a run if the last read, good or failed, is
-`daemon.USAGE_REREAD` (30 s) or more old. `triage` reads it once, before its run.
+`daemon.USAGE_REREAD` (30 s) or more old. `run` reads it once, before its run.
 `usage.parse` keeps a fixed shape: the plan, the update time, each rate window (key, label, used
 percent from 0 to 100, reset time, window minutes, pace stage and summary) and the cost (used,
 limit, currency, period). It drops each other value, such as the account email, the organization
@@ -264,38 +312,34 @@ table keeps the last good read with its time. A failure keeps the old row and lo
 the error; it never stops the loop or a run. The model process and the MCP server do not see this
 data.
 
-`triage-web` serves the web UI (see "Web"). A dispatch from a button runs in the web process
-through `triage.assigner`. The "Triage now" button starts no run: it writes a `request` row, and
-the poll in progress or the next one makes the run. The "Refresh" button reads the PR facts in the
-web process, with the code of the poll (`facts.refresh`), also while the daemon does the same: each
-row is one write, and a row that gets older facts is read again at the next refresh.
+A dispatch from a button runs in the request, through `triage.assigner`. The "Triage now" button
+starts no run: it writes a `request` row and wakes the loop, and the poll in progress or the next
+one makes the run. The "Refresh" button reads the PR facts in the request, with the code of the poll
+(`facts.refresh`), also while the loop does the same: each row is one write, and a row that gets
+older facts is read again at the next refresh.
 
 ### GitHub tokens
 
-The overseer has two tokens: its own, for the reads and the label writes, and the token of the
-tools. They come from a GitHub App or from the environment. The web process has one token, only from
-a GitHub App: with no app, the pages have no "Refresh" button.
+The reads of the overseer and of the web UI, and the tools of the model, share one token. The
+`Writer` has the only other one. They come from a GitHub App or from the environment.
 
 With `TRIAGE_APP_CLIENT_ID` and one of `TRIAGE_APP_KEY` (the private key) and `TRIAGE_APP_KEY_FILE`
-(its path), `triage.github_app` signs a JWT with the key and gets installation tokens of
-the app for the repositories of `[[repo]]`, which have one owner. The token of the tools can only
-read, and so can the token of the web process. The token of the overseer can write (`issues` and
-`pull_requests`) only with `--apply`. The key itself can make a token that writes, so who controls
-the web process can write labels.
-GitHub makes a token valid for one hour. The overseer makes a new one when less than 35 minutes are
-left, so that the token of a run stays valid for its two attempts. A key that cannot sign stops the
-start. An error of the app stops the poll, as a network error does.
+(its path), `triage.github_app` signs a JWT with the key and gets installation tokens of the app for
+the repositories of `[[repo]]`, which have one owner. The shared token can only read. The token of
+the `Writer` can write (`issues` and `pull_requests`), and GitHub makes it only when a write is
+about to happen. GitHub makes a token valid for one hour. The overseer makes a new one when less
+than 35 minutes are left, so that the token of a run stays valid for its two attempts. A key that
+cannot sign stops the start. An error of the app stops the poll, as a network error does.
 
-`TRIAGE_APP_KEY` leaves the environment at the start, so that no child process gets it.
-
-With none of these variables, the token of the overseer is `GH_TOKEN`, `GITHUB_TOKEN` or the output of
-`gh auth token`, and the token of the tools is `GH_READ_TOKEN`, else the token of the overseer.
+With none of these variables, there is no `Writer` token, and the shared token is `GH_READ_TOKEN`,
+else `GH_TOKEN`, `GITHUB_TOKEN` or the output of `gh auth token`.
 
 ### Log
 
-`daemon`, `poll` and `triage` log to stderr: the time, the level if it is not `INFO`, and the
-message. httpx logs at `WARNING` and up only. Each line about a run starts with its tag,
-`owner/name#n run id:`, with `attempt n` after the id for a line of one attempt.
+`serve`, `poll` and `run` log to stderr: the time, the level if it is not `INFO`, and the message.
+uvicorn logs in its own format, with a line for each request. httpx logs at `WARNING` and up only.
+Each line about a run starts with its tag, `owner/name#n run id:`, with `attempt n` after the id for
+a line of one attempt.
 
 A poll logs the reads of each repository's facts refresh; a header with the open PRs, the due runs
 by trigger, a run limit that stops some, and the state of the usage limits; a start and an end line
@@ -307,8 +351,8 @@ runs, the count of each end state. The daemon logs each sleep.
 
 - A network error, an HTTP 401, 403 or 429 from GitHub, a GraphQL `RATE_LIMITED` error, an error of
   the GitHub App or a missing program stops the poll. If it comes before the run row, it writes no
-  run; else the run ends as `failed`. `poll` and `triage` exit; the daemon logs it and sleeps.
-- An error of the label write of a run with `--apply`, of any kind, is logged, and the run ends as
+  run; else the run ends as `failed`. `poll` and `run` exit; the daemon logs it and sleeps.
+- An error of the label write of a run, of any kind, is logged, and the run ends as
   `ok` (see "Runs", step 7).
 - When an error stops the poll, no more runs start. The runs in flight finish (except at Ctrl-C),
   then the error raises: an error of the poll thread, else the first error of a run in hand-out
@@ -317,9 +361,9 @@ runs, the count of each end state. The daemon logs each sleep.
   an error result with the subtype `success`) stores a failed run with the error prefix `cli: ` and
   stops the poll.
 - An error of one PR in the facts refresh or in step 2 is logged, and the poll goes on to the next
-  PR. When a batch read of the refresh fails, the refresh reads each of its PRs alone. If at least 3
-  PR reads of a repository fail and more than half of them, the refresh raises `facts.Outage`,
-  which stops the poll.
+  PR. The same goes for the label descriptions of one repository. When a batch read of the refresh
+  fails, the refresh reads each of its PRs alone. If at least 3 PR reads of a repository fail and
+  more than half of them, the refresh raises `facts.Outage`, which stops the poll.
 - Each other error stores a failed run of the PR. For example: a GraphQL error, an HTTP 5xx (after
   three tries of a 502, 503 or 504), a git error or timeout, a task error of the CLI (a timeout, the
   output size limit, an error result of another subtype, a prompt that is too long, a call of a tool
@@ -338,8 +382,8 @@ tries in `retriage_hours`.
 transaction. A model run holds no transaction: it writes its run row at the start and at the end.
 Each run of a poll runs in its own thread with its own connection; no connection goes to another
 thread. `sync`, each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so
-two dispatches cannot take the same PR. The overseer CLI creates the overseer tables,
-`triage.assigner.init` the assigner tables, and `triage-web` both at start.
+two dispatches cannot take the same PR. `serve`, `poll` and `run` create the overseer tables
+(`store.init`) and the assigner tables (`triage.assigner.init`) at start.
 
 ## Runs
 
@@ -367,11 +411,11 @@ Due runs go in this order: by trigger (`manual`, `first`, `retry`, `head`), then
 `manual` and by ready time for the others, oldest first. A poll hands them out in this order to at
 most `max_concurrent_runs` (a setting) runs at one time, so at most that many `claude` processes
 run. The poll reads the setting and the due runs before each hand-out, so a change of the setting
-applies at the next run start, and a new request goes next. The poll ends when no due run is left and none is in flight.
-It makes one run of a PR, and one more for each request, so a failed run is tried again in the next
-poll. `--max-runs` counts the runs handed out. Two runs, or a run and
-`triage --dry-run`, can use the same mirror: an `flock` of `<mirror>.lock` lets one fetch (and the
-resolve of the ref that it fetched) into it at a time. The model process runs outside that lock.
+applies at the next run start, and a new request goes next. The poll ends when no due run is left
+and none is in flight. It makes one run of a PR, and one more for each request, so a failed run is
+tried again in the next poll. `--max-runs` counts the runs handed out. Two runs, or a run and
+`triage run --dry-run`, can use the same mirror: an `flock` of `<mirror>.lock` lets one fetch (and
+the resolve of the ref that it fetched) into it at a time. The model process runs outside that lock.
 
 ### Run budget
 
@@ -382,7 +426,7 @@ failed runs with the error `interrupted` or `cli: `, plus the `retry` and `head`
 handed out and that have no row yet. If either count is at its limit, the poll makes no more runs
 (each later due run is `retry` or `head` too) and logs the counts. `first` runs have no budget and
 do not count: their bound is one per PR, because a failed first run makes the PR's next run a
-`retry`. `manual` runs (of `triage` and of requests) have no budget and do not count.
+`retry`. `manual` runs (of `triage run` and of requests) have no budget and do not count.
 
 ### Usage limits
 
@@ -391,7 +435,7 @@ The usage limits keep the runs under the limits of the Claude subscription. Two 
 weekly window (key `secondary`, 7 days). Each other window, such as "Fable only", has no limit. A
 window holds all runs if its used percent in the `usage` row is at or over its setting and its
 reset time is after now or unknown (`store.usage_holds`). Before a poll hands out each run, of each
-trigger, it checks the row; while a window holds the runs, it makes no more runs. `triage` reads
+trigger, it checks the row; while a window holds the runs, it makes no more runs. `run` reads
 the usage, then checks the row and exits with the reason.
 
 The limits are off with no row, and with a row older than `store.USAGE_STALE_MINUTES` (30): a
@@ -411,16 +455,16 @@ start in the 30 s before a read shows the limit. The `codexbar` read can also la
 5. One `claude -p` process (see "Model process"). Invalid output gets one more process. Each
    process is an `attempt` row.
 6. Validation (see "Output").
-7. The labels (see "Labels"). With `--apply`, `add_labels` adds them. If the write fails, the
-   overseer logs the error and the run stays `ok` with `labels.applied` false, so step 2 of the
-   next poll with `--apply` tries again.
+7. The labels (see "Labels"). With the setting `write_labels` on, `add_labels` adds them. If the
+   write fails, the overseer logs the error and the run stays `ok` with `labels.applied` false, so
+   step 2 of the next poll tries again.
 8. The `run` row gets `status = 'ok'` or `'failed'`, the output, the labels and the cost.
 
 ## Input
 
 `document.build` makes a document of the parts below; `document.message` renders it as the user
-message, which `run.input` stores and `triage --dry-run` prints. The message has each lone surrogate
-as `?`, and is a list of sections:
+message, which `run.input` stores and `triage run --dry-run` prints. The message has each lone
+surrogate as `?`, and is a list of sections:
 
 ```
 ===== triage:facts =====
@@ -701,8 +745,9 @@ Validation:
 ### Labels
 
 Each `[[repo.tag]]` has `label` and `description`, and can have `field` and `virtual = true`. The
-description goes into the system prompt word for word, and `labels --apply` sets it on GitHub. So it
-is for issues and PRs, and has at most 100 characters, the limit of GitHub.
+description goes into the system prompt word for word, and with the setting
+`write_label_descriptions` on, a poll sets it on GitHub. So it is for issues and PRs, and has at
+most 100 characters, the limit of GitHub.
 
 - A tag with no `field` is a free tag: the model may choose it in `tags`. A free tag can also be
   the label of a `[[repo.path_label]]`: the model adds such a label only when no path shows it,
@@ -715,7 +760,7 @@ is for issues and PRs, and has at most 100 characters, the limit of GitHub.
   `webgpu.false`, and each of the four is on exactly one tag of the repository. A repository with
   `impact` has only the two `type` fields. The model does not choose a field tag; the field value
   selects it.
-- A virtual tag is in the prompt and in the run, but never goes to GitHub, even with `--apply`.
+- A virtual tag is in the prompt and in the run, but never goes to GitHub.
   `impact: webgpu impls` (`webgpu.true`) and `impact: native` (`webgpu.false`) are virtual.
 
 The labels of a run (`run.labels`):
@@ -729,7 +774,7 @@ The labels of a run (`run.labels`):
 | `skipped`  | Field tags that do not go on because the PR has a label of the same field.                               |
 | `virtual`  | The virtual labels of `by_model`.                                                                        |
 | `new`      | `by_path` and `by_model`, less withheld, dropped, skipped and virtual labels, less the labels of the PR. |
-| `applied`  | True if `add_labels` ran: in the run with `--apply`, or in step 2 of a later poll.                       |
+| `applied`  | True if `add_labels` ran: in the run, or in step 2 of a later poll.                                      |
 | `missing`  | Labels that `add_labels` did not add because they do not exist in the repository.                        |
 
 Labels compare everywhere with case and runs of spaces ignored (`config.label_key`).
@@ -771,7 +816,7 @@ The `pr` table holds the facts that the priority and the pool need. Each poll:
 
 A batch read that fails with an error that does not stop the poll (see "Errors") is logged, and the
 refresh reads each of its PRs or authors alone. A failed label read is logged, and the old `label`
-rows stay. A PR that does not exist is a null node in the answer. `facts.refresh_pr` (`triage`)
+rows stay. A PR that does not exist is a null node in the answer. `facts.refresh_pr` (`triage run`)
 does not batch.
 
 Definitions:
@@ -794,7 +839,7 @@ Definitions:
 
 One file, `var/triage.sqlite`. The schema is `triage.store.SCHEMA` (the overseer tables) and
 `triage.assigner.tables.SCHEMA` (the assigner tables); the SQL comments give the form of each JSON
-column. The web process has no tables of its own: its sessions are signed cookies, and its rate
+column. The web UI has no tables of its own: its sessions are signed cookies, and its rate
 limits are in memory.
 
 - Times are UTC text, `YYYY-MM-DDTHH:MM:SSZ`. A JSON column holds JSON text, with each lone
@@ -980,8 +1025,8 @@ several picks, a PR's chance to be in the dispatch is not in proportion to its w
 
 A maintainer can change any assignment that is not `ended` and not `human` from the web UI. Each
 function runs in one `BEGIN IMMEDIATE` transaction, writes an `audit` row with the maintainer's
-login for each change, and refuses with a message, with no change, if a rule fails. Nothing writes
-to GitHub.
+login for each change, and refuses with a message, with no change, if a rule fails. None writes to
+GitHub.
 
 - `give_back(db, id, actor, now, block=False)`: "Return" ends the assignment as `returned`;
   with `block`, "Return and block" ends it as `given_back`, which blocks the reviewer. For a
@@ -1064,7 +1109,7 @@ that names the rule and the fact, for example
 
 A Starlette app, with Jinja2 templates (autoescape on), one CSS file and one script,
 `static/app.js`, with no library and no build step. Public pages show their content without the
-script. Each POST comes from the script. `triage-web --port N` serves the app with uvicorn on
+script. Each POST comes from the script. `triage serve --port N` serves the app with uvicorn on
 `127.0.0.1`, or on the address of `--host`, and trusts the proxy headers only from `127.0.0.1`.
 
 Pages do not cut text. Long text wraps. Long or secondary content is in a closed `<details>` whose
@@ -1078,8 +1123,8 @@ summary tells what it holds and how much.
 - A user whose account ID is the `id` of a `[[reviewer]]` is a maintainer, checked at each request.
   The login does not count: after a rename, another user can take the old login. A maintainer acts as
   the `login` of the config. Any other user, or no user, gets the public view, and a 404 on a
-  maintainer route. The process reads `[[reviewer]]` at start, so a change of the list needs a
-  restart of the web process.
+  maintainer route. The service reads `[[reviewer]]` at start, so a change of the list needs a
+  restart.
 - A maintainer can turn on the public view ("Public view" on `/` and on a PR page). Until "Exit
   public view", each request of the session has no login: it gets what a visitor gets, also the 404
   on a maintainer route.
@@ -1087,9 +1132,9 @@ summary tells what it holds and how much.
   `HttpOnly; SameSite=Lax`, and `Secure` if the base URL starts with `https://`. It ends
   `session_hours` after the login, also if it is in use. It holds the login, the account ID, the
   login time, the CSRF token, the public view flag, and during login the state and the PKCE verifier.
-- Dev login, for local development: `triage-web --dev-login LOGIN`. Only this flag turns it on; no
+- Dev login, for local development: `triage serve --dev-login LOGIN`. Only this flag turns it on; no
   variable and no config key does. `LOGIN` must be in `[[reviewer]]`, else the process does not
-  start. Each request is logged in as `LOGIN`. The process needs no app, no
+  start. Each request is logged in as `LOGIN`. The service needs no app, no
   `TRIAGE_OAUTH_CLIENT_SECRET` and no `TRIAGE_SESSION_SECRET`: it makes a random session key at
   start. `/login` and `/auth/callback` give 404. The session holds only the CSRF token and the
   public view flag, and the cookie is not `Secure`. The CSRF check, the headers and the route access
@@ -1123,7 +1168,8 @@ Referrer-Policy: same-origin
 ```
 
 Each login, but not of a bot, has its avatar, which the browser gets from
-`https://avatars.githubusercontent.com/<login>`. The web process does not read it. A link to `https://github.com/` has the logo of GitHub.
+`https://avatars.githubusercontent.com/<login>`. The service does not read it. A link to
+`https://github.com/` has the logo of GitHub.
 
 ### Public view
 
@@ -1203,42 +1249,42 @@ of both, and the "Refresh" button.
 
 ### Routes
 
-| Route                                              | Who        | Content                                                                                                                         |
-| -------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Route                                              | Who        | Content                                                                                                                                                              |
+| -------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /`                                            | all        | The open PRs: a table for each category with its share, by weight, then one for the PRs that are not classified. A `refresh` older than 3 × `poll_minutes` is stale. |
-| `GET /pr/{owner}/{name}/{number}`                  | all        | The public view; a maintainer also sees the private verdicts, assignments, runs and `run_state`.                                          |
-| `POST /pr/{owner}/{name}/{number}/assign`          | maintainer | `triage.assigner.assign` of the PR to the `reviewer` of the body.                                                               |
-| `POST /pr/{owner}/{name}/{number}/triage`          | maintainer | `triage.assigner.request_run`: a `request` row and an `audit` row (kind `request`).                                             |
-| `POST /pr/{owner}/{name}/{number}/unblock/{login}` | maintainer | `triage.assigner.unblock` of the reviewer on the PR.                                                                            |
-| `GET /runs`                                        | maintainer | The newest 500 runs.                                                                                                            |
-| `GET /run/{id}`                                    | maintainer | One run: the exact system prompt, input and schema, the output, the transcript, the trace.                                      |
-| `POST /run/{id}/dismiss-injection`                 | maintainer | `triage.assigner.dismiss_injection` of the run.                                                                                 |
-| `GET /queue`                                       | maintainer | Own queue, own next dispatch, and the dispatch and assignment buttons.                                                          |
-| `POST /queue/one-more`                             | maintainer | A `one_more` dispatch for oneself.                                                                                              |
-| `POST /queue/fill`                                 | maintainer | A `fill` dispatch for oneself.                                                                                                  |
-| `POST /assignment/{id}/give-back`                  | maintainer | `triage.assigner.give_back` of the assignment.                                                                                  |
-| `POST /assignment/{id}/give-to-someone-else`       | maintainer | `triage.assigner.give_back` of the assignment, with `block`.                                                                    |
-| `POST /assignment/{id}/move`                       | maintainer | `triage.assigner.move` of the assignment to the `reviewer` of the body.                                                         |
-| `POST /refresh`                                    | maintainer | `facts.refresh` in the web process, then the assigner sync. The button is on `/queue` and each PR page.                        |
-| `GET /status`                                      | maintainer | The system state, the daemon and its jobs, the Claude subscription use, the usage limits and the storage.                      |
-| `GET /queues`                                      | maintainer | The queue of each reviewer, and their limit, time zone, refill days and pause.                                                  |
-| `POST /queues/fill-all`                            | maintainer | The assigner sync, then a `fill` dispatch for each reviewer that is not paused, in the `dispatch_order`, by the logged-in maintainer. |
-| `POST /queues/clear-all`                           | maintainer | `clear`: end all assignments except the `human` ones. The button asks for a second click.                                       |
-| `POST /queues/reviewers`                           | maintainer | The fields of any reviewer: the body maps `login.field` to a value, with the fields of `/me` but not `theme`.                   |
-| `POST /queues/{login}/fill`                        | maintainer | A `fill` dispatch for a reviewer that is not paused, by the logged-in maintainer.                                               |
-| `GET /me`, `POST /me`                              | maintainer | Own `queue_limit` (0 to 50), `timezone` (an IANA name), `schedule`, `paused` (`"0"` or `"1"`) and `theme` (`system`, `light` or `dark`). |
-| `GET /settings`, `POST /settings`                  | maintainer | Each setting, with a chart of the shares, and the chart and the formula of each factor.                                         |
-| `GET /audit`                                       | maintainer | The newest 500 audit rows.                                                                                                      |
-| `GET /dispatches`, `GET /dispatches/{id}`          | maintainer | The newest 500 dispatches; one dispatch with all its stored data and its replay result.                                         |
-| `GET /security`                                    | maintainer | Open PRs whose newest `ok` run has `security.verdict` true.                                                                     |
-| `GET /needs-look`                                  | maintainer | The "needs a human look" list, and the dismissed injection verdicts.                                                             |
-| `GET /disagreements`                               | maintainer | Open PRs where a human label and the classification do not agree.                                                               |
-| `GET /login`, `GET /auth/callback`                 | all        | The OAuth flow.                                                                                                                 |
-| `POST /logout`                                     | all        | Clears the session.                                                                                                             |
-| `POST /public-view/start`                          | maintainer | Turns on the public view of the session.                                                                                        |
-| `POST /public-view/stop`                           | all        | Turns it off.                                                                                                                   |
-| `GET /static/style.css`                            | all        | The CSS.                                                                                                                        |
-| `GET /static/app.js`                               | all        | The script of each page.                                                                                                        |
+| `GET /pr/{owner}/{name}/{number}`                  | all        | The public view; a maintainer also sees the private verdicts, assignments, runs and `run_state`.                                                                     |
+| `POST /pr/{owner}/{name}/{number}/assign`          | maintainer | `triage.assigner.assign` of the PR to the `reviewer` of the body.                                                                                                    |
+| `POST /pr/{owner}/{name}/{number}/triage`          | maintainer | `triage.assigner.request_run`: a `request` row and an `audit` row (kind `request`). Wakes the loop.                                                                  |
+| `POST /pr/{owner}/{name}/{number}/unblock/{login}` | maintainer | `triage.assigner.unblock` of the reviewer on the PR.                                                                                                                 |
+| `GET /runs`                                        | maintainer | The newest 500 runs.                                                                                                                                                 |
+| `GET /run/{id}`                                    | maintainer | One run: the exact system prompt, input and schema, the output, the transcript, the trace.                                                                           |
+| `POST /run/{id}/dismiss-injection`                 | maintainer | `triage.assigner.dismiss_injection` of the run.                                                                                                                      |
+| `GET /queue`                                       | maintainer | Own queue, own next dispatch, and the dispatch and assignment buttons.                                                                                               |
+| `POST /queue/one-more`                             | maintainer | A `one_more` dispatch for oneself.                                                                                                                                   |
+| `POST /queue/fill`                                 | maintainer | A `fill` dispatch for oneself.                                                                                                                                       |
+| `POST /assignment/{id}/give-back`                  | maintainer | `triage.assigner.give_back` of the assignment.                                                                                                                       |
+| `POST /assignment/{id}/give-to-someone-else`       | maintainer | `triage.assigner.give_back` of the assignment, with `block`.                                                                                                         |
+| `POST /assignment/{id}/move`                       | maintainer | `triage.assigner.move` of the assignment to the `reviewer` of the body.                                                                                              |
+| `POST /refresh`                                    | maintainer | `facts.refresh`, then the assigner sync. The button is on `/queue` and each PR page.                                                                                 |
+| `GET /status`                                      | maintainer | The system state, the daemon and its jobs, the Claude subscription use, the usage limits and the storage.                                                            |
+| `GET /queues`                                      | maintainer | The queue of each reviewer, and their limit, time zone, refill days and pause.                                                                                       |
+| `POST /queues/fill-all`                            | maintainer | The assigner sync, then a `fill` dispatch for each reviewer that is not paused, in the `dispatch_order`, by the logged-in maintainer.                                |
+| `POST /queues/clear-all`                           | maintainer | `clear`: end all assignments except the `human` ones. The button asks for a second click.                                                                            |
+| `POST /queues/reviewers`                           | maintainer | The fields of any reviewer: the body maps `login.field` to a value, with the fields of `/me` but not `theme`.                                                        |
+| `POST /queues/{login}/fill`                        | maintainer | A `fill` dispatch for a reviewer that is not paused, by the logged-in maintainer.                                                                                    |
+| `GET /me`, `POST /me`                              | maintainer | Own `queue_limit` (0 to 50), `timezone` (an IANA name), `schedule`, `paused` (`"0"` or `"1"`) and `theme` (`system`, `light` or `dark`).                             |
+| `GET /settings`, `POST /settings`                  | maintainer | Each setting, with a chart of the shares, and the chart and the formula of each factor. The GitHub writes are checkboxes; with no GitHub App, they are disabled.     |
+| `GET /audit`                                       | maintainer | The newest 500 audit rows.                                                                                                                                           |
+| `GET /dispatches`, `GET /dispatches/{id}`          | maintainer | The newest 500 dispatches; one dispatch with all its stored data and its replay result.                                                                              |
+| `GET /security`                                    | maintainer | Open PRs whose newest `ok` run has `security.verdict` true.                                                                                                          |
+| `GET /needs-look`                                  | maintainer | The "needs a human look" list, and the dismissed injection verdicts.                                                                                                 |
+| `GET /disagreements`                               | maintainer | Open PRs where a human label and the classification do not agree.                                                                                                    |
+| `GET /login`, `GET /auth/callback`                 | all        | The OAuth flow.                                                                                                                                                      |
+| `POST /logout`                                     | all        | Clears the session.                                                                                                                                                  |
+| `POST /public-view/start`                          | maintainer | Turns on the public view of the session.                                                                                                                             |
+| `POST /public-view/stop`                           | all        | Turns it off.                                                                                                                                                        |
+| `GET /static/style.css`                            | all        | The CSS.                                                                                                                                                             |
+| `GET /static/app.js`                               | all        | The script of each page.                                                                                                                                             |
 
 ### Settings
 
@@ -1246,10 +1292,11 @@ A setting change is valid only if the value is a finite number, each share is at
 `queue_limit` is an integer from 0 to 50, `dispatch_hour` is an integer from 0 to 23, `expire_days`
 is an integer from 0 to 3650, `max_session_percent` and `max_weekly_percent` are integers from 1 to
 100, `max_concurrent_runs` is an integer from 1 to 16 (`config.MAX_CONCURRENT_RUNS`, the size of the
-pool of run threads), `size_floor` is from 0 to 1, each other setting is above 0, and `author_floor`
-is at most 1. `triage.assigner.limit` gives these limits, and the form fields take their `min`,
-`max` and `step` from it. A change of `queue_limit` does not change the limit of a reviewer who has
-a row. A POST takes a number as text of at most 9 digits before and after the point.
+pool of run threads), `write_labels` and `write_label_descriptions` are 0 or 1, `size_floor` is from
+0 to 1, each other setting is above 0, and `author_floor` is at most 1. `triage.assigner.limit`
+gives these limits, and the form fields take their `min`, `max` and `step` from it. A change of
+`queue_limit` does not change the limit of a reviewer who has a row. A POST takes a number as text
+of at most 9 digits before and after the point.
 
 A `/settings` POST changes all the settings in its body in one transaction
 (`triage.assigner.set_settings`), or none if one is not valid. Each changed setting writes an
@@ -1272,13 +1319,12 @@ answer is 429. Static files and unknown paths do not count.
 **Config** is `config/triage.toml` in the repository: a PR changes it. **Settings** are the values
 in `var/triage.sqlite`: maintainers change them in the web UI, and the audit log keeps each change.
 The settings are the keys of `[defaults]` (`config.SETTINGS`: the category shares, the factor
-settings, `queue_limit`, `dispatch_hour`, `expire_days`, `max_session_percent`, `max_weekly_percent`
-and `max_concurrent_runs`) and each reviewer's queue limit, time zone, schedule, pause and theme.
-`[defaults]` and `[[reviewer]]` give their start values; a schedule starts as `daily` and a theme as
-`system`. A page with no maintainer (the
-public view) and the 404 of an unknown path use `system`.
-`README.md`, "What you can change", maps each file to what it controls, and `README.md`, "Run it",
-lists the environment variables.
+settings, `queue_limit`, `dispatch_hour`, `expire_days`, `max_session_percent`,
+`max_weekly_percent`, `max_concurrent_runs`, `write_labels` and `write_label_descriptions`) and each
+reviewer's queue limit, time zone, schedule, pause and theme. `[defaults]` and `[[reviewer]]` give
+their start values; a schedule starts as `daily` and a theme as `system`. A page with no maintainer
+(the public view) and the 404 of an unknown path use `system`. `README.md`, "What you can change",
+maps each file to what it controls, and `README.md`, "Run it", lists the environment variables.
 
 `config/triage.toml` holds `[[repo]]` (`slug`, `guidance`, `impact`, `bots`, `test_paths`,
 `generated_paths`, `[[repo.tag]]`, `[[repo.path_label]]` with `label` and `paths`, `[[repo.pin]]`
@@ -1331,7 +1377,7 @@ positive integer, an unknown time zone, a `[defaults]` that does not have exactl
 
 Before the launch:
 
-- Make the open PRs with an old prompt run again, before the first `--apply`.
+- Make the open PRs with an old prompt run again, before `write_labels` goes on for the first time.
 - Clear the assignees on GitHub, then set `simulate_no_assignments` to false.
 - Set the HTTPS address and the callback URL of the GitHub App.
-- Run the web process, and the tools of the model, as their own Unix users ("Known gaps").
+- Run the service as its own Unix user, and the tools of the model as another one ("Known gaps").

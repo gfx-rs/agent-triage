@@ -1,7 +1,6 @@
 """The read-only GitHub client of the tools, and the GitHub reads of the tools.
 
-The MCP server (`server.py`) gets only `ReadClient`. The one write, `add_labels`, and the client
-that can send it are in `triage.github`.
+The MCP server (`server.py`) gets only `ReadClient`. The GitHub writes are in `triage.github`.
 """
 
 import httpx

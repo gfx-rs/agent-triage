@@ -11,7 +11,8 @@ audit log keeps each change). Use these words in docs, UI text and comments.
 The packages: `triage_mcp` (the MCP server of the model's tools) and `triage` (all other code). The
 parts of `triage`: `config` and `store`, `triage.assigner` (priority, pool, dispatches,
 assignments), `triage.web` (the web UI), and the overseer, which is the other modules (GitHub, the
-model, the CLI and the daemon). The overseer uses `../agent-docs` to fetch the specs.
+model, the CLI, the daemon loop and the service). One process, `triage serve`, runs the web UI and
+the loop. The overseer uses `../agent-docs` to fetch the specs.
 
 ## Checks
 
@@ -30,12 +31,14 @@ Run these in `agent-triage/`.
 - Nothing checks out, builds or runs the code of a PR.
 - The MCP server sends GraphQL only through `triage_mcp.github.ReadClient`. `triage_mcp` imports
   no other package.
-- The GitHub writes are `add_labels` and `describe_label` of `triage.github`, only with
-  `--apply`. Do not add another write without a request from the user. Tests and checks must not write to GitHub.
+- The GitHub writes are `add_labels` and `describe_label` of `triage.github.Writer`, the only holder
+  of the token that can write. Each write has a setting that is 0 at the start, and the `Writer`
+  reads it before each write. All reads use `github.Client`. Do not add another write without a
+  request from the user. Tests and checks must not write to GitHub.
+- A new secret in the environment goes into `cli.SECRETS`, so that no child process inherits it.
 - `triage.assigner` has no network: no GitHub, no model, the database only.
-- The web process gets a GitHub token that can only read, and starts no model run: it can only
-  request one, with a `request` row that the daemon reads. Of the overseer, `triage.web`
-  imports only `facts`, `github` and `github_app`.
+- `triage.web` starts no model run and gets no `Writer`: it can only request a run, with a `request`
+  row and a wake of the loop. Of the overseer, it imports only `facts`, `github` and `github_app`.
 - Public pages get PR data only through `triage.web.views.public_pr`. The injection, security and
   serious-fix fields, and the transcript, go on maintainer pages only.
 - Each new safety moat gets a row in DESIGN.md, "Safety moats", and a test.

@@ -2,15 +2,24 @@
 
 import json
 import subprocess
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from triage import store
+from triage import assigner, claude, store
 from triage.config import SETTINGS, Config, PathLabel, Repo, Reviewer, Tag, Web
 
 SLUG = "o/r"
+# The settings of the GitHub writes.
+WRITES = ("write_labels", "write_label_descriptions")
+
+
+@pytest.fixture(autouse=True)
+def not_stopped(monkeypatch):
+    """A new `claude.STOP` for each test: nothing clears it."""
+    monkeypatch.setattr(claude, "STOP", threading.Event())
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -75,7 +84,8 @@ def cfg(tmp_path) -> Config:
         repos=[repo],
         readable=[SLUG, "o/s"],
         defaults=dict.fromkeys(SETTINGS, 1.0)
-        | {"max_session_percent": 80, "max_weekly_percent": 90, "max_concurrent_runs": 2},
+        | {"max_session_percent": 80, "max_weekly_percent": 90, "max_concurrent_runs": 2}
+        | dict.fromkeys(WRITES, 0),
         web=Web("https://triage.test", "client"),
         reviewers=[Reviewer("eve", 1), Reviewer("Dan", 2, write=False)],
     )
@@ -152,6 +162,12 @@ def add_usage(db, session=10, weekly=10, read_at=NOW, resets_at="2026-12-17T14:0
         "INSERT OR REPLACE INTO usage (id, read_at, data) VALUES (1, ?, ?)",
         (store.ts(read_at), json.dumps(data)),
     )
+
+
+def set_writes(db, cfg, *on: str) -> None:
+    """Set the settings of `on` to 1 and the others of `WRITES` to 0."""
+    assigner.init(db, cfg)
+    assigner.set_settings(db, {key: int(key in on) for key in WRITES}, "test")
 
 
 # The tables that `config/triage.toml` needs.

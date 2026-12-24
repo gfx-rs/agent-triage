@@ -10,7 +10,7 @@ from pathlib import Path
 FIELDS = ("type.bug", "type.enhancement", "webgpu.true", "webgpu.false")
 # The allowed values of `Repo.impact`.
 IMPACTS = ("native",)
-# The keys of `[defaults]`: the start values of the settings of the assigner.
+# The keys of `[defaults]`: the start values of the settings.
 SETTINGS = (
     "queue_limit",
     "dispatch_hour",
@@ -29,6 +29,8 @@ SETTINGS = (
     "max_session_percent",
     "max_weekly_percent",
     "max_concurrent_runs",
+    "write_labels",
+    "write_label_descriptions",
 )
 # The highest value of the `max_concurrent_runs` setting: the size of the pool of run threads.
 MAX_CONCURRENT_RUNS = 16
@@ -134,7 +136,7 @@ class Reviewer:
 
 @dataclass
 class Web:
-    """The `[web]` config of the web process."""
+    """The `[web]` config of the web UI."""
 
     base_url: str
     github_client_id: str

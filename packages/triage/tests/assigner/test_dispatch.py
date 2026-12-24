@@ -251,6 +251,9 @@ def test_replay_uses_the_stored_shares(db, cfg, add_pr, add_run, now):
     seeds = [d | {"seed": n} for n in range(20)]
     assert any(assigner.replay(x) != assigner.replay(x | {"settings": equal}) for x in seeds)
     assert assigner.replay(d) == json.loads(d["picks"])
+    # The settings of a dispatch from before the GitHub writes.
+    old = {k: v for k, v in json.loads(d["settings"]).items() if not k.startswith("write_")}
+    assert assigner.replay(d | {"settings": json.dumps(old)}) == json.loads(d["picks"])
 
 
 def test_dispatch_stores_the_excluded_prs(db, cfg, add_pr, add_run, now):

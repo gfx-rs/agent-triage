@@ -1,13 +1,13 @@
-"""The GitHub client of the overseer, and the GitHub reads and the one write of the overseer.
+"""The GitHub client of the overseer, its GitHub reads, and `Writer`, which has its GitHub writes.
 
-The one write is `add_labels`. The tools do not get this module. Each query is fixed: GitHub
-data goes only into its variables.
+The tools do not get this module. Each query is fixed: GitHub data goes only into its variables.
 """
 
 import contextlib
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 from collections.abc import Callable
 
@@ -15,6 +15,7 @@ import httpx
 
 from triage_mcp.github import URL, GraphQLError, RateLimited, ReadClient, data
 
+from . import assigner, claude
 from .github_app import AppError
 
 log = logging.getLogger(__name__)
@@ -240,23 +241,82 @@ def of_one_pr(slug: str, number: int, what: str):
 
 
 class Client(ReadClient):
-    """A `ReadClient` that can also run a mutation. It calls `token` for each request."""
+    """A `ReadClient` that calls `token` for each request. Threads can share it."""
 
     def __init__(self, token: Callable[[], str]):
         super().__init__("")
-
-        def sign(request: httpx.Request) -> httpx.Request:
-            request.headers["Authorization"] = f"bearer {token()}"
-            return request
-
-        self.http.auth = sign
+        self.http.auth = _sign(token)
 
     def run(self, query: str, **variables) -> dict:
-        """Run a query or a mutation and return its `data`."""
-        if "mutation" not in query:
-            return super().run(query, **variables)
+        """Run a query and return its `data`. Raise `claude.Stopped` if `claude.STOP` is set, so
+        that a refresh stops at its next read."""
+        if claude.STOP.is_set():
+            raise claude.Stopped
+        return super().run(query, **variables)
+
+
+def _sign(token: Callable[[], str]):
+    """An `httpx` auth that calls `token` for each request."""
+
+    def sign(request: httpx.Request) -> httpx.Request:
+        request.headers["Authorization"] = f"bearer {token()}"
+        return request
+
+    return sign
+
+
+class Writer:
+    """The GitHub writes. It is the only holder of the token that can write.
+
+    Each write has a setting of the database. While the setting is 0, the write raises and asks for
+    no token.
+    """
+
+    def __init__(self, token: Callable[[], str] | None):
+        """`token` gives the token that can write, or is None with no GitHub App: no write is on."""
+        self.token = token
+        self.http = httpx.Client(headers={"User-Agent": "triage-harness"}, timeout=60)
+
+    def on(self, db: sqlite3.Connection, setting: str) -> bool:
+        """True if there is a GitHub App and `setting` is 1."""
+        return self.token is not None and assigner.settings(db)[setting] == 1
+
+    def add_labels(
+        self, db: sqlite3.Connection, client: Client, slug: str, pr_id: str, labels: list[str]
+    ) -> list[str]:
+        """Add the labels that exist in the repository to the PR. Return the labels that do not.
+        The setting is `write_labels`."""
+        ids = label_ids(client, slug, labels)
+        if found := [i for i in ids.values() if i]:
+            self._run(
+                db,
+                "write_labels",
+                "mutation($id: ID!, $labels: [ID!]!) {"
+                " addLabelsToLabelable(input: { labelableId: $id, labelIds: $labels }) {"
+                " clientMutationId } }",
+                id=pr_id,
+                labels=found,
+            )
+        return [label for label, i in ids.items() if not i]
+
+    def describe_label(self, db: sqlite3.Connection, label_id: str, description: str) -> None:
+        """Set the description of a label of a repository. The setting is
+        `write_label_descriptions`."""
+        self._run(
+            db,
+            "write_label_descriptions",
+            "mutation($id: ID!, $description: String!) {"
+            " updateLabel(input: { id: $id, description: $description }) { clientMutationId } }",
+            id=label_id,
+            description=description,
+        )
+
+    def _run(self, db: sqlite3.Connection, setting: str, mutation: str, **variables) -> None:
+        if not self.on(db, setting):
+            raise RuntimeError(f"{setting} is off")
+        body = {"query": mutation, "variables": variables}
         # Do not try a mutation again: it can be done on GitHub.
-        return data(self.http.post(URL, json={"query": query, "variables": variables}))
+        data(self.http.post(URL, json=body, auth=_sign(self.token)))
 
 
 def pull_request(client: Client, slug: str, number: int) -> dict | None:
@@ -407,16 +467,6 @@ def viewer(client: Client) -> str:
     return client.run(VIEWER)["viewer"]["login"]
 
 
-def describe_label(client: Client, label_id: str, description: str) -> None:
-    """Set the description of a label of a repository."""
-    client.run(
-        "mutation($id: ID!, $description: String!) {"
-        " updateLabel(input: { id: $id, description: $description }) { clientMutationId } }",
-        id=label_id,
-        description=description,
-    )
-
-
 PR_LABELS = """
 query($id: ID!) {
   node(id: $id) { ... on PullRequest { labels(first: 100) { nodes { name } } } }
@@ -430,10 +480,10 @@ def pr_labels(client: Client, pr_id: str) -> list[str]:
     return [label["name"] for label in node["labels"]["nodes"]] if node else []
 
 
-def add_labels(client: Client, slug: str, pr_id: str, labels: list[str]) -> list[str]:
-    """Add the labels that exist in the repository to the PR. Return the labels that do not."""
+def label_ids(client: Client, slug: str, labels: list[str]) -> dict[str, str | None]:
+    """Return the node id of each label of `labels`, or None if the repository does not have it."""
     if not labels:
-        return []
+        return {}
     owner, name = slug.split("/")
     aliases = " ".join(f"l{i}: label(name: $n{i}) {{ id }}" for i in range(len(labels)))
     params = "".join(f", $n{i}: String!" for i in range(len(labels)))
@@ -443,13 +493,5 @@ def add_labels(client: Client, slug: str, pr_id: str, labels: list[str]) -> list
     )
     names = {f"n{i}": label for i, label in enumerate(labels)}
     found = client.run(query, owner=owner, name=name, **names)["repository"]
-    ids = [found[f"l{i}"]["id"] for i in range(len(labels)) if found[f"l{i}"]]
-    if ids:
-        client.run(
-            "mutation($id: ID!, $labels: [ID!]!) {"
-            " addLabelsToLabelable(input: { labelableId: $id, labelIds: $labels }) {"
-            " clientMutationId } }",
-            id=pr_id,
-            labels=ids,
-        )
-    return [label for i, label in enumerate(labels) if not found[f"l{i}"]]
+    nodes = [found[f"l{i}"] for i in range(len(labels))]
+    return {label: node and node["id"] for label, node in zip(labels, nodes, strict=True)}

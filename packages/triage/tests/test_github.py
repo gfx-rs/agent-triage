@@ -1,7 +1,10 @@
+import json
+
+import httpx
 import pytest
 
-from conftest import FakeClient
-from triage import github
+from conftest import WRITES, FakeClient, set_writes
+from triage import claude, github
 from triage_mcp.github import GraphQLError
 
 
@@ -110,29 +113,83 @@ def test_merged_counts():
         github.merged_counts(client, "o/r", ["a"] * (github.COUNT_BATCH + 1))
 
 
-def test_add_labels():
-    client = FakeClient({"repository": {"l0": {"id": "L0"}, "l1": None, "l2": {"id": "L2"}}}, {})
-    assert github.add_labels(client, "o/r", "PR_1", ["a", "b", "c"]) == ["b"]
-    (query, variables), (mutation, ids) = client.calls
+def writer(token="write-token"):
+    """A `Writer` whose HTTP is fake, and the list of its requests: the token and the body."""
+    out, sent = github.Writer(token and (lambda: token)), []
+
+    def answer(request):
+        sent.append((request.headers["authorization"], json.loads(request.content)))
+        return httpx.Response(200, json={"data": {"x": 1}})
+
+    out.http = httpx.Client(transport=httpx.MockTransport(answer))
+    return out, sent
+
+
+def test_add_labels(cfg, db):
+    set_writes(db, cfg, "write_labels")
+    hub, sent = writer()
+    client = FakeClient({"repository": {"l0": {"id": "L0"}, "l1": None, "l2": {"id": "L2"}}})
+    assert hub.add_labels(db, client, "o/r", "PR_1", ["a", "b", "c"]) == ["b"]
+    # The read of the ids goes through the client that can only read.
+    [(query, variables)] = client.calls
     assert variables == {"owner": "o", "name": "r", "n0": "a", "n1": "b", "n2": "c"}
-    assert "mutation" not in query and mutation.startswith("mutation")
-    assert ids == {"id": "PR_1", "labels": ["L0", "L2"]}
+    assert "mutation" not in query
+    [(token, body)] = sent
+    assert token == "bearer write-token" and body["query"].startswith("mutation")
+    assert body["variables"] == {"id": "PR_1", "labels": ["L0", "L2"]}
 
     client = FakeClient({"repository": {"l0": None}})
-    assert github.add_labels(client, "o/r", "PR_1", ["a"]) == ["a"]
-    assert len(client.calls) == 1
-
-    client = FakeClient()
-    assert github.add_labels(client, "o/r", "PR_1", []) == []
-    assert client.calls == []
+    assert hub.add_labels(db, client, "o/r", "PR_1", ["a"]) == ["a"]
+    assert hub.add_labels(db, FakeClient(), "o/r", "PR_1", []) == []
+    assert len(sent) == 1
 
 
-def test_describe_label_sets_only_the_description():
-    client = FakeClient({})
-    github.describe_label(client, "L0", "Text.")
-    [(mutation, variables)] = client.calls
-    assert "updateLabel(input: { id: $id, description: $description })" in mutation
-    assert variables == {"id": "L0", "description": "Text."}
+def test_describe_label_sets_only_the_description(cfg, db):
+    set_writes(db, cfg, "write_label_descriptions")
+    hub, sent = writer()
+    hub.describe_label(db, "L0", "Text.")
+    [(_, body)] = sent
+    assert "updateLabel(input: { id: $id, description: $description })" in body["query"]
+    assert body["variables"] == {"id": "L0", "description": "Text."}
+
+
+def test_the_writer_makes_no_token_while_the_setting_is_off(cfg, db):
+    hub, sent = writer()
+    asked = []
+    hub.token = lambda: asked.append("token") or "write-token"
+    writes = {
+        "write_labels": lambda hub: hub.add_labels(
+            db, FakeClient({"repository": {"l0": {"id": "L0"}}}), "o/r", "PR_1", ["a"]
+        ),
+        "write_label_descriptions": lambda hub: hub.describe_label(db, "L0", "Text."),
+    }
+    assert set(writes) == set(WRITES)
+    for setting, write in writes.items():
+        # The other setting does not turn this write on.
+        set_writes(db, cfg, *(set(WRITES) - {setting}))
+        with pytest.raises(RuntimeError, match=f"{setting} is off"):
+            write(hub)
+    assert asked == sent == []
+    set_writes(db, cfg, *WRITES)
+    for write in writes.values():
+        write(hub)
+    assert len(asked) == len(sent) == 2
+    # With no GitHub App, the settings have no effect.
+    hub, sent = writer(None)
+    for setting, write in writes.items():
+        with pytest.raises(RuntimeError, match=f"{setting} is off"):
+            write(hub)
+    assert sent == []
+
+
+def test_the_client_refuses_a_mutation_and_stops():
+    client = github.Client(lambda: "read-token")
+    client.http = None
+    with pytest.raises(ValueError, match="cannot write"):
+        client.run("mutation { x }")
+    claude.STOP.set()
+    with pytest.raises(claude.Stopped):
+        github.viewer(client)
 
 
 def test_pr_labels():

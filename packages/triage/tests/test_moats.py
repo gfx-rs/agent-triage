@@ -3,8 +3,10 @@
 import ast
 import asyncio
 import inspect
+from pathlib import Path
 from types import SimpleNamespace
 
+import triage
 from triage import claude, crates, git
 from triage_mcp import git as mcp_git
 from triage_mcp import server as tools
@@ -42,3 +44,25 @@ def test_git_has_no_command_that_makes_a_working_tree():
         assert not {t for t in texts if isinstance(t, str) and t.split("=")[0] in banned}
     for function in (git.fetch, crates.tree):
         assert "--bare" in inspect.getsource(function)
+
+
+def test_only_the_writer_sends_a_mutation():
+    # Each query is a text constant, so a write in another place shows here.
+    found = []
+    for path in Path(triage.__file__).parent.rglob("*.py"):
+        for top in ast.parse(path.read_text()).body:
+            texts = [n.value for n in ast.walk(top) if isinstance(n, ast.Constant)]
+            if any(isinstance(t, str) and t.lstrip().startswith("mutation") for t in texts):
+                found.append((path.name, getattr(top, "name", None)))
+    assert found == [("github.py", "Writer")]
+
+
+def test_the_web_ui_names_no_model_and_no_writer():
+    allowed = {"assigner", "config", "facts", "github", "github_app", "store"}
+    for path in (Path(triage.__file__).parent / "web").glob("*.py"):
+        text = path.read_text()
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.ImportFrom) and node.level == 2:
+                names = {node.module.split(".")[0]} if node.module else {a.name for a in node.names}
+                assert names <= allowed, path
+        assert "Writer" not in text, path

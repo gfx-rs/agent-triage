@@ -46,8 +46,8 @@ TOOLS = [
     "get_issue_or_pr",
 ]
 ALLOWED = {"StructuredOutput", *(f"mcp__{SERVER}__{t}" for t in TOOLS)}
-# Set to stop each process at once, such as at Ctrl-C. The processes are in their own session, so
-# SIGINT does not get to them.
+# Set to stop each process at once, and never cleared: the overseer ends. The processes are in their
+# own session, so SIGINT does not get to them.
 STOP = threading.Event()
 
 

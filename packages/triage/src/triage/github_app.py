@@ -25,7 +25,7 @@ READ = {
     "pull_requests": "read",
     "statuses": "read",
 }
-# The permissions of `--apply`: to add labels to PRs and to describe labels.
+# The permissions of `github.Writer`: to add labels to PRs and to describe labels.
 WRITE = READ | {"issues": "write", "pull_requests": "write"}
 # The least time that a returned token stays valid: the two attempts of a run, and some more.
 MARGIN = timedelta(minutes=35)
@@ -85,14 +85,12 @@ def sign(client_id: str, key: str) -> str:
     return jwt.encode({"iss": client_id, "iat": now - 60, "exp": now + 300}, key, algorithm="RS256")
 
 
-def tokens(slugs: list[str], apply: bool) -> tuple[AppToken, AppToken] | None:
-    """The tokens of the overseer and of the tools, or None if the environment names no app.
+def tokens(slugs: list[str], key: str | None) -> tuple[AppToken, AppToken] | None:
+    """The token that can only read and the token that can write, or None if there is no app.
 
-    The token of the overseer can write only with `apply`. This removes `TRIAGE_APP_KEY` from the
-    environment, so that no child process gets the key.
+    `key` is the value of `TRIAGE_APP_KEY`, which `cli.main` takes out of the environment.
     """
     client_id, path = os.environ.get("TRIAGE_APP_CLIENT_ID"), os.environ.get("TRIAGE_APP_KEY_FILE")
-    key = os.environ.pop("TRIAGE_APP_KEY", None)
     if not client_id and not path and not key:
         return None
     if not client_id or bool(path) == bool(key):
@@ -107,5 +105,4 @@ def tokens(slugs: list[str], apply: bool) -> tuple[AppToken, AppToken] | None:
         raise SystemExit(f"cannot use the key of the GitHub App: {e}") from e
     if len({slug.split("/")[0] for slug in slugs}) > 1:
         raise SystemExit("a GitHub App needs the repositories of [[repo]] to have one owner")
-    read = AppToken(client_id, key, slugs, READ)
-    return (AppToken(client_id, key, slugs, WRITE) if apply else read), read
+    return AppToken(client_id, key, slugs, READ), AppToken(client_id, key, slugs, WRITE)

@@ -3,6 +3,7 @@
 import base64
 import json
 import re
+import threading
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -10,6 +11,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
+from conftest import WRITES
 from triage import assigner, store
 from triage.config import Config, PathLabel, Repo, Reviewer, Tag, Web
 from triage.web import app as web
@@ -38,6 +40,8 @@ DEFAULTS = {
     "max_session_percent": 80,
     "max_weekly_percent": 90,
     "max_concurrent_runs": 5,
+    "write_labels": 0,
+    "write_label_descriptions": 0,
 }
 
 
@@ -108,11 +112,24 @@ def github():
     return FakeGitHub()
 
 
+class NoGitHub:
+    """A client of the PR facts that cannot reach GitHub."""
+
+    def run(self, query, **variables):
+        raise httpx.ConnectError("down")
+
+
+def create_app(cfg, **options):
+    """The app with no GitHub App and no way to GitHub."""
+    options = {"wake": threading.Event(), "can_write": False} | options
+    return web.create_app(cfg, store.path(cfg), NoGitHub(), **options)
+
+
 @pytest.fixture
 def client(cfg, db, github):
     """A client of the app, with high rate limits so that the tests do not reach them."""
     cfg.web.public_per_ip_per_minute = cfg.web.login_per_ip_per_minute = 10_000
-    app = web.create_app(cfg, store.path(cfg), env=ENV, http=github)
+    app = create_app(cfg, env=ENV, http=github)
     with TestClient(app, base_url="https://testserver") as c:
         yield c
 
@@ -695,7 +712,7 @@ def test_a_repository_not_in_the_config_is_not_listed(client, github, cfg, db):
 
 def test_environment_sets_the_base_url_and_the_client_id(cfg, db, github):
     env = ENV | {"TRIAGE_BASE_URL": "http://127.0.0.1:8000", "TRIAGE_OAUTH_CLIENT_ID": "local"}
-    app = web.create_app(cfg, store.path(cfg), env=env, http=github)
+    app = create_app(cfg, env=env, http=github)
     with TestClient(app, base_url="https://testserver") as client:
         query = log_in(client, github)
         # The cookie is `Secure` only for an https base URL.
@@ -894,7 +911,7 @@ def test_client_key():
 def test_rate_limits(cfg, db, github):
     cfg.web.public_per_ip_per_minute = 3
     cfg.web.login_per_ip_per_minute = 2
-    app = web.create_app(cfg, store.path(cfg), env=ENV, http=github)
+    app = create_app(cfg, env=ENV, http=github)
     with TestClient(app, base_url="https://testserver") as client:
         assert [client.get("/").status_code for _ in range(4)] == [200, 200, 200, 429]
         log_in(client, github)
@@ -938,6 +955,24 @@ def test_settings_validation(client, github, db):
     assert 'name="author_floor" type="number" value="0.5" min="0" max="1" step="any"' in page
     assert 'name="max_weekly_percent" type="number" value="90" min="1" max="100" step="1"' in page
     assert '<label for="s-share_native_enhancement">Native enhancement</label>' in page
+
+
+def test_the_github_writes(client, github, db):
+    log_in(client, github)
+    boxes = [f'<input type="checkbox" name="{key}" value="1"' for key in WRITES]
+    page = client.get("/settings").text
+    # With no GitHub App, no write can be on.
+    assert "No GitHub App" in page and all(f"{box} disabled>" in page for box in boxes)
+    client.app.app.state.can_write = True
+    page = client.get("/settings").text
+    assert "No GitHub App" not in page and all(f"{box}>" in page for box in boxes)
+    assert post(client, "/settings", {"write_labels": "2"}).status_code == 422
+    changed = {"ok": True, "changed": ["write_labels"]}
+    assert post(client, "/settings", {"write_labels": "1"}).json() == changed
+    assert [assigner.settings(db)[key] for key in WRITES] == [1, 0]
+    page = client.get("/settings").text
+    assert f"{boxes[0]} checked>" in page and f"{boxes[1]}>" in page
+    assert post(client, "/settings", {"write_labels": "0"}).json() == changed
 
 
 def test_one_field_saves(client, github, db, cfg):
@@ -1175,9 +1210,6 @@ def test_refresh(client, github, db, cfg, now, monkeypatch):
     log_in(client, github, "alice")
     token = csrf(client)
     pages = ("/queue", f"/pr/{REPO}/1")
-    assert not any("/refresh" in client.get(path).text for path in pages)
-    assert post(client, "/refresh", token=token).status_code == 422
-
     hub = client.app.app.state.github = object()
     failures = [
         web.facts.Outage("x"),
@@ -1494,13 +1526,13 @@ def test_public_view(cfg, client, github, db, dev):
 )
 def test_startup_refusals(cfg, env, message):
     with pytest.raises(SystemExit, match=message):
-        web.create_app(cfg, store.path(cfg), env=env)
+        create_app(cfg, env=env)
 
 
 def dev_client(cfg, login="alice") -> TestClient:
     """A client of the app with dev login, from a LAN peer, with no secret set."""
     cfg.web.public_per_ip_per_minute = 10_000
-    app = web.create_app(cfg, store.path(cfg), env={}, dev_login=login)
+    app = create_app(cfg, env={}, dev_login=login)
     return TestClient(app, base_url="http://192.168.1.20:8000", client=("192.168.1.30", 50000))
 
 
@@ -1525,7 +1557,7 @@ def test_dev_login(cfg, db):
 
 def test_dev_login_startup_refusals(cfg):
     with pytest.raises(SystemExit, match="--dev-login"):
-        web.create_app(cfg, store.path(cfg), env={}, dev_login="mallory")
+        create_app(cfg, env={}, dev_login="mallory")
 
 
 def add_assignment(db, number, reviewer, source="dispatch", state="active") -> int:
@@ -2140,7 +2172,7 @@ def test_assignment_changes(client, github, db):
     log_in(client, github, "Bob")
     token = csrf(client)
     queue = client.get("/queue").text
-    assert "Assigned on GitHub" in queue and "data-act" not in queue
+    assert "Assigned on GitHub" in queue and "/assignment/" not in queue
     db.execute("UPDATE assignment SET state = 'reviewed' WHERE id = ?", (a,))
     page = client.get(f"/pr/{REPO}/1").text
     assert f'data-act="/assignment/{a}/give-back"' in page and "/1/assign" not in page
@@ -2221,9 +2253,14 @@ def test_run_request(client, github, db):
     assert post(client, path, {}, "wrong").status_code == 403
     assert db.execute("SELECT count(*) FROM request").fetchone()[0] == 0
     # A draft and a classified PR take a request; it shows on the PR page and the list.
+    wake = client.app.app.state.wake
+    assert not wake.is_set()
     for n in (1, 2):
         r = post(client, f"/pr/{REPO}/{n}/triage", {}, token)
         assert r.status_code == 200 and r.json() == {"ok": True}
+        # Each request wakes the daemon loop.
+        assert wake.is_set()
+        wake.clear()
     rows = db.execute("SELECT repo, number, actor, at FROM request ORDER BY number").fetchall()
     assert [tuple(x) for x in rows] == [
         (REPO, 1, "Bob", "2026-12-17T12:00:00Z"),
@@ -2251,7 +2288,8 @@ def test_run_request(client, github, db):
         r = post(client, f"/pr/{REPO}/{n}/triage", {}, token)
         assert r.status_code == 422 and message in r.json()["errors"]["run"], n
     assert db.execute("SELECT count(*) FROM request").fetchone()[0] == 2
-    # The web process starts no run.
+    # A refused request wakes nothing, and the web UI starts no run.
+    assert not wake.is_set()
     assert db.execute("SELECT count(*) FROM run").fetchone()[0] == 2
     assert f'data-act="/pr/{REPO}/3/triage"' not in client.get(f"/pr/{REPO}/3").text
     assert "Triage now" not in client.get(f"/pr/{REPO}/4").text
