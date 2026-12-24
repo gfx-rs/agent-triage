@@ -123,6 +123,7 @@ description = "Does not affect WebGPU implementations: not reachable from them, 
 
 # Free tags: labels that the model can choose, by family. A tag can also be a path label.
 # The setting `write_label_descriptions` gives each label on GitHub its description from this file.
+# `added_llm_description` goes after the description in the prompt, and `llm_description` replaces it.
 [[repo.tag]]
 label = "area: api"
 description = "The public API of wgpu or wgpu-types: types, functions, signatures or documented behavior."
@@ -133,7 +134,8 @@ description = "wgpu-core or wgpu-core-remote: validation, resource tracking, com
 
 [[repo.tag]]
 label = "area: cts"
-description = "The WebGPU CTS: its runner, or a failure that it found. Not for a test list update alone."
+description = "The WebGPU CTS: its runner, or a failure that it found."
+added_llm_description = "Not for a test list update alone."
 
 [[repo.tag]]
 label = "area: deno"
@@ -149,7 +151,8 @@ description = "The projects around wgpu, not wgpu itself, such as a link to one 
 
 [[repo.tag]]
 label = "area: examples"
-description = "The examples themselves. Not for edits that only keep them compiling."
+description = "The examples themselves."
+added_llm_description = "Not for edits that only keep them compiling."
 
 [[repo.tag]]
 label = "area: extensions"
@@ -189,7 +192,8 @@ description = "Recovery from device loss, out of memory or a driver error, also 
 
 [[repo.tag]]
 label = "area: tests"
-description = "The test suite or its tools. Not for a change that only adds its own test."
+description = "The test suite or its tools."
+added_llm_description = "Not for a change that only adds its own test."
 
 [[repo.tag]]
 label = "area: validation"
@@ -201,23 +205,28 @@ description = "Making a surface from a window, or swapchain management of a wind
 
 [[repo.tag]]
 label = "backend: dx12"
-description = "Specific to DX12 or DXGI, also in shared code. For the HLSL of naga alone, use `lang: HLSL`."
+description = "Specific to DX12 or DXGI, also in shared code."
+added_llm_description = "For the HLSL of naga alone, use `lang: HLSL`."
 
 [[repo.tag]]
 label = "backend: gles"
-description = "Specific to OpenGL, GLES or WebGL, also in shared code. For GLSL alone, use `lang: GLSL`."
+description = "Specific to OpenGL, GLES or WebGL, also in shared code."
+added_llm_description = "For GLSL alone, use `lang: GLSL`."
 
 [[repo.tag]]
 label = "backend: metal"
-description = "Specific to Metal, also in shared code. For the MSL of naga alone, use `lang: Metal`."
+description = "Specific to Metal, also in shared code."
+added_llm_description = "For the MSL of naga alone, use `lang: Metal`."
 
 [[repo.tag]]
 label = "backend: vulkan"
-description = "Specific to Vulkan, also in shared code. For the SPIR-V of naga alone, use `lang: SPIR-V`."
+description = "Specific to Vulkan, also in shared code."
+added_llm_description = "For the SPIR-V of naga alone, use `lang: SPIR-V`."
 
 [[repo.tag]]
 label = "backend: webgpu"
-description = "wgpu on top of the WebGPU API of a browser. Not the implementation in wgpu-core."
+description = "wgpu on top of the WebGPU API of a browser."
+added_llm_description = "Not the implementation in wgpu-core."
 
 [[repo.tag]]
 label = "feature: 64-bit types"
@@ -285,7 +294,8 @@ description = "Behavior on iOS, iPadOS, tvOS or visionOS only."
 
 [[repo.tag]]
 label = "platform: linux"
-description = "Behavior on Linux only. For Wayland only or X11 only, use that label."
+description = "Behavior on Linux only."
+added_llm_description = "For Wayland only or X11 only, use that label."
 
 [[repo.tag]]
 label = "platform: macos"
@@ -297,7 +307,8 @@ description = "Behavior on OpenHarmony only."
 
 [[repo.tag]]
 label = "platform: wasm"
-description = "wgpu compiled to WebAssembly. Not for `backend: webgpu` alone."
+description = "wgpu compiled to WebAssembly."
+added_llm_description = "Not for `backend: webgpu` alone."
 
 [[repo.tag]]
 label = "platform: wayland"
@@ -305,7 +316,8 @@ description = "Behavior on Wayland only."
 
 [[repo.tag]]
 label = "platform: windows"
-description = "Behavior on Windows only. For DX12 alone, use `backend: dx12`."
+description = "Behavior on Windows only."
+added_llm_description = "For DX12 alone, use `backend: dx12`."
 
 [[repo.tag]]
 label = "platform: x11"
@@ -317,19 +329,23 @@ description = "A crash or a panic."
 
 [[repo.tag]]
 label = "tag: data corruption"
-description = "Buffer, texture or query contents are wrong and no error reports it. Not for shader output."
+description = "Buffer, texture or query contents are wrong and no error reports it."
+added_llm_description = "Not for shader output."
 
 [[repo.tag]]
 label = "external: driver-bug"
-description = "A bug of a GPU driver, or a new workaround for one. Not for the removal of a workaround."
+description = "A bug of a GPU driver, or a new workaround for one."
+added_llm_description = "Not for the removal of a workaround."
 
 [[repo.tag]]
 label = "external: fxc issue"
-description = "A problem of FXC, the old D3D compiler, or a new workaround for one. Not for the removal of one."
+description = "A problem of FXC, the old D3D compiler, or a new workaround for one."
+added_llm_description = "Not for the removal of one."
 
 [[repo.tag]]
 label = "external: upstream"
-description = "A bug of an OS, browser, loader or dependency, or a new workaround. Not GPU drivers, not removals."
+description = "A bug of an OS, browser, loader or dependency, or a new workaround."
+added_llm_description = "Not GPU drivers, not removals."
 
 # Labels that the overseer adds if a changed file matches.
 [[repo.path_label]]

@@ -57,10 +57,10 @@ def system_prompt(cfg: Config, repo: Repo) -> str:
     if not repo.impact:
         parts.append((cfg.root / "config" / "prompt-webgpu.md").read_text().strip())
     if repo.free_tags:
-        tags = "\n".join(f"- `{t.label}`: {t.description}" for t in repo.free_tags)
+        tags = "\n".join(f"- `{t.label}`: {t.prompt}" for t in repo.free_tags)
         parts.append(f"## Labels\n\n{tags}")
     fields = "\n".join(
-        f"- `{t.label}`, when {FIELD_TEXT[t.field]}: {t.description}" for t in repo.tags if t.field
+        f"- `{t.label}`, when {FIELD_TEXT[t.field]}: {t.prompt}" for t in repo.tags if t.field
     )
     parts.append(f"## Classification labels\n\n{fields}")
     if repo.guidance:

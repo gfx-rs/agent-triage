@@ -11,7 +11,7 @@ import pytest
 from conftest import SLUG, add_pr, commit, make_repo, output_value, pr_node, set_writes
 from conftest import git as git_cmd
 from triage import classify, claude, config, docs, git, github, github_app, output, store
-from triage.config import Pin
+from triage.config import Pin, Tag
 from triage_mcp.github import URL, GraphQLError, RateLimited
 from triage_mcp.server import Context, Tree
 
@@ -32,6 +32,8 @@ def test_system_prompt(cfg):
     assert text.endswith("## Repository guidance\n\nLook for unsafe code.")
     bare = classify.system_prompt(cfg, make_repo(tags=make_repo().tags[2:]))
     assert bare.startswith("Triage the PR.\n\nRule of webgpu.\n\n## Classification labels\n\n")
+    told = [Tag(t.label, "D.", t.field, llm_description="For the model.") for t in make_repo().tags]
+    assert classify.system_prompt(cfg, make_repo(tags=told)).count(": For the model.") == 6
     native = classify.system_prompt(cfg, make_repo(tags=make_repo().tags[:4], impact="native"))
     assert native.endswith("- `type: enhancement`, when `type.value` is `enhancement`: Not a fix.")
     assert "webgpu" not in native and native.startswith("Triage the PR.\n\n## Labels")

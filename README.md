@@ -44,7 +44,7 @@ For what config and settings are, see `DESIGN.md`, "Config".
 | `config/prompt.md`                     | The instructions, the output rules, and the meaning of each field.                                      |
 | `config/prompt-webgpu.md`              | The meaning of the `webgpu` field. A repository with `impact` does not get it.                          |
 | `config/guidance/*.md`                 | What to look for in a PR of a repository, and what a serious fix is.                                    |
-| `[[repo.tag]]` in `config/triage.toml` | Each label and its description, for the prompt and for GitHub (`triage labels`).                        |
+| `[[repo.tag]]` in `config/triage.toml` | Each label, its description for GitHub (`triage labels`), and its text in the prompt.                   |
 | `[[repo.path_label]]`                  | Labels that a changed path adds. The model can add a tag that no path shows.                            |
 | `impact` in `[[repo]]`                 | `"native"`: each PR of the repository is native, and the model gets no `webgpu` field.                  |
 | `[[reviewer]]`                         | The maintainers, their GitHub account IDs, write access and start time zone.                            |

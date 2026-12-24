@@ -139,6 +139,16 @@ def test_refuses_a_description_that_github_refuses(tmp_path):
         load(tmp_path, REPO + FIELD_TAGS + tag.format("D" * 101))
 
 
+def test_the_prompt_description_of_a_tag(tmp_path):
+    tag = '[[repo.tag]]\nlabel = "a"\ndescription = "D."\n'
+    added, own = 'added_llm_description = "Not E."\n', f'llm_description = "{"L" * 101}"\n'
+    for keys, prompt in [("", "D."), (added, "D. Not E."), (own, "L" * 101)]:
+        [found] = load(tmp_path, REPO + FIELD_TAGS + tag + keys).repos[0].free_tags
+        assert (found.description, found.prompt) == ("D.", prompt)
+    with pytest.raises(SystemExit, match="has both"):
+        load(tmp_path, REPO + FIELD_TAGS + tag + added + own)
+
+
 @pytest.mark.parametrize("name", ["base", "head", "other"])
 def test_tree_names_are_unique(tmp_path, name):
     path = write_config(

@@ -58,11 +58,22 @@ class Tag:
 
     label: str
     description: str
-    """Also the description of the label on GitHub, if the tag is not virtual."""
+    """The description for people. It is on GitHub too, if the tag is not virtual."""
     field: str | None = None
     """One of `FIELDS` for a field tag, or None for a free tag."""
     virtual: bool = False
     """True if the label never goes to GitHub."""
+    llm_description: str | None = None
+    """Replaces `description` in the system prompt."""
+    added_llm_description: str | None = None
+    """Goes after `description` in the system prompt."""
+
+    @property
+    def prompt(self) -> str:
+        """The description in the system prompt."""
+        if self.llm_description:
+            return self.llm_description
+        return " ".join(filter(None, (self.description, self.added_llm_description)))
 
 
 @dataclass
@@ -211,6 +222,10 @@ def _check_repo(repo: Repo) -> None:
     if long := [t.label for t in repo.tags if len(t.description) > DESCRIPTION_CHARS]:
         raise SystemExit(
             f"{repo.slug}: the description of {long[0]!r} is over {DESCRIPTION_CHARS} characters"
+        )
+    if both := [t.label for t in repo.tags if t.llm_description and t.added_llm_description]:
+        raise SystemExit(
+            f"{repo.slug}: {both[0]!r} has both llm_description and added_llm_description"
         )
     if {label_key(t.label) for t in repo.tags if t.virtual} & set(paths):
         raise SystemExit(f"{repo.slug}: a path label is the label of a virtual tag")

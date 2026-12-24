@@ -745,9 +745,12 @@ Validation:
 ### Labels
 
 Each `[[repo.tag]]` has `label` and `description`, and can have `field` and `virtual = true`. The
-description goes into the system prompt word for word, and with the setting
-`write_label_descriptions` on, a poll sets it on GitHub. So it is for issues and PRs, and has at
-most 100 characters, the limit of GitHub.
+`description` is for people: with the setting `write_label_descriptions` on, a poll sets it on
+GitHub. It has at most 100 characters, the limit of GitHub. The system prompt has the same text,
+unless the tag has one of these keys, which have no limit and never go to GitHub:
+
+- `added_llm_description`: the prompt has the `description`, a space and this text.
+- `llm_description`: the prompt has only this text.
 
 - A tag with no `field` is a free tag: the model may choose it in `tags`. A free tag can also be
   the label of a `[[repo.path_label]]`: the model adds such a label only when no path shows it,
@@ -789,7 +792,8 @@ label of the same field, and each label that the PR has. With an injection verdi
 labels go. The overseer never removes a label.
 
 The config refuses a label of `FORBIDDEN_LABELS` in a tag or path label, two tags with the same
-label, a description over 100 characters, and a path label that is the label of a virtual tag.
+label, a `description` over 100 characters, a tag with both `llm_description` and
+`added_llm_description`, and a path label that is the label of a virtual tag.
 
 ## PR facts
 
