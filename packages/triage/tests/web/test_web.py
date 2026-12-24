@@ -494,9 +494,7 @@ def test_public_pr_is_an_allowlist(db, cfg):
         "author_merged",
         "state",
         "draft",
-        "size",
-        "size_test",
-        "size_generated",
+        "lines",
         "ready_at",
         "updated_at",
         "reviewers",
@@ -602,12 +600,15 @@ def test_each_confidence_shows(client, github, db):
 def test_related_items_show_the_state_of_a_closed_pr(client, db):
     add_pr(db, 1)
     add_run(db, 1, described=True)
-    item = f'<span class="muted">blocked by</span> <a class="pr-ref" href="{{}}">{REPO}#9</a>'
+    ref = f'<span class="pr-ref">{REPO}#9</span>'
     body = client.get(f"/pr/{REPO}/1").text
-    assert item.format(f"https://github.com/{REPO}/issues/9") + ' <span class="confidence ' in body
+    # An issue or a PR with no page here has only the link to GitHub.
+    url = f"https://github.com/{REPO}/issues/9"
+    assert f'blocked by</span> {ref}&nbsp;<a class="github" href="{url}"' in body
     add_pr(db, 9, state="merged")
     body = client.get(f"/pr/{REPO}/1").text
-    assert item.format(f"/pr/{REPO}/9") + ' <span class="badge">merged</span>' in body
+    link = f'<a class="pr-link" href="/pr/{REPO}/9">{ref}</a>&nbsp;<a class="github" '
+    assert f"blocked by</span> {link}" in body and '<span class="badge">merged</span>' in body
 
 
 def test_label_origins_on_the_maintainer_page(client, github, db):
@@ -1682,7 +1683,7 @@ def test_first_review_and_re_review(client, github, db):
     page = client.get("/queue").text
     for name, items in want.items():
         part = page.split(f"<h2>{name} ")[1].split("</ul>")[0]
-        assert re.findall(r'class="pr-ref" href="/pr/o/r/(\d)"', part) == items, name
+        assert re.findall(r'class="pr-link" href="/pr/o/r/(\d)"', part) == items, name
     alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
     # The two newest are over the limit of 3, in whichever group they are.
     slots = re.findall(r'class="slot( over)?" href="/pr/o/r/(\d)"|"muted">([RF][^<]+)</', alice)
@@ -1882,7 +1883,7 @@ def test_priority_tiles(client, db, cfg):
 
 
 def test_short():
-    values = {0.06508: "0.065", 0.5: "0.5", 1: "1", 1.234: "1.2", 9.96: "10", 123.4: "123"}
+    values = {0.06508: "0.07", 1: "1.00", 1.1: "1.10", 123.4: "123.40"}
     assert {v: web.short(v) for v in values} == values
 
 
@@ -2313,7 +2314,9 @@ def test_runs_page(client, github, db):
     states = ["running", "failed", "failed", "ok", "ok", "failed"]
     assert got == [(state, f"run {6 - i}") for i, state in enumerate(states)]
     assert f"<summary>{MARK}first line</summary>" in page and "second line" in page
-    assert f'href="/pr/{REPO}/1">{REPO}#1</a> <a class="pr-title"' in page
+    assert (
+        f'href="/pr/{REPO}/1"><span class="pr-ref">{REPO}#1</span> <span class="pr-title"' in page
+    )
     assert "10 in<br>0 out" in page and "model, medium" in page
 
 
@@ -2370,11 +2373,8 @@ def test_assignment_changes(client, github, db):
     assert r.json() == {"ok": True}
     actors = db.execute("SELECT DISTINCT actor FROM audit WHERE kind = 'assignment'").fetchall()
     assert [x[0] for x in actors] == ["Bob"]
-    audit = client.get("/audit").text
-    assert (
-        f'href="/pr/{REPO}/1">{REPO}#1</a> · {user("dan")} <span class="muted">(assignment {a})'
-        in audit
-    )
+    audit = re.sub("<[^>]+>", "", client.get("/audit").text)
+    assert f"{REPO}#1&nbsp; · dan (assignment {a})" in audit
     # The PR has no open assignment: the page offers "Assign to", with the login first chosen.
     page = client.get(f"/pr/{REPO}/1").text
     assert f'data-act="/pr/{REPO}/1/assign"' in page and "<option selected>Bob</option>" in page
@@ -2517,20 +2517,35 @@ def test_dismiss_injection(client, github, db):
 
 
 def test_lines_by_class(client, github, db):
-    # A PR with no facts read since the columns came has only the source lines.
-    add_pr(db, 1, size=7, size_test=20, size_generated=300)
+    # A PR with no facts read since the columns came has only the sum of the source lines.
+    add_pr(db, 1, size=7, size_test=20, size_generated=0)
+    db.execute("UPDATE pr SET additions = 5, additions_test = 20, additions_generated = 0")
     add_pr(db, 2, size=8)
     for n in (1, 2):
         add_run(db, n)
-    assert "7 source, 20 test, 300 generated lines" in client.get(f"/pr/{REPO}/1").text
-    assert "· 8 source lines" in client.get(f"/pr/{REPO}/2").text
-    cells = re.findall(
-        r'data-label="(Source|Test|Generated)" class="num">(\d*)<', client.get("/").text
-    )
+
+    def text(html: str) -> str:
+        return re.sub("<[^>]+>", "", html)
+
+    assert "· source +5 −2 · test +20 −0 · ready" in text(client.get(f"/pr/{REPO}/1").text)
+    assert "· source 8 · ready" in text(client.get(f"/pr/{REPO}/2").text)
+    cell = r'data-label="(Source|Test|Generated)" class="num" data-sort="(\d*)">(.*?)</td>'
+    cells = [(name, key, text(x)) for name, key, x in re.findall(cell, client.get("/").text)]
     assert sorted(cells) == sorted(
-        [("Source", "7"), ("Test", "20"), ("Generated", "300")]
-        + [("Source", "8"), ("Test", ""), ("Generated", "")]
+        [("Source", "7", "+5 −2"), ("Test", "20", "+20 −0"), ("Generated", "0", "0")]
+        + [("Source", "8", "8"), ("Test", "", ""), ("Generated", "", "")]
     )
+
+
+def test_only_the_logo_links_to_a_pr_on_github(client, github, db):
+    seed_private(db)
+    add_assignment(db, 1, "alice")
+    log_in(client, github)
+    for path in ("/", f"/pr/{REPO}/1", "/queue", "/runs", "/security", "/run/1"):
+        links = re.findall(
+            r'<a [^>]*href="https://github.com/[^>]*>(.*?)</a>', client.get(path).text
+        )
+        assert links and not any(links), path
 
 
 def test_label_table_matches_github_labels_as_label_key():

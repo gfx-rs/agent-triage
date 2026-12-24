@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS pr (
   size INTEGER NOT NULL,           -- changed lines of the source files
   size_test INTEGER,               -- and of the test files; NULL until a facts read
   size_generated INTEGER,          -- and of the generated files
+  additions INTEGER,               -- the added lines of `size`; NULL until a facts read
+  additions_test INTEGER,          -- and of `size_test`
+  additions_generated INTEGER,     -- and of `size_generated`
   state TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
   draft INTEGER NOT NULL,          -- 0 or 1
   ready_at TEXT NOT NULL,
@@ -163,7 +166,13 @@ def init(db: sqlite3.Connection) -> None:
     db.executescript(SCHEMA)
     with write(db):
         columns = {c["name"] for c in db.execute("PRAGMA table_info(pr)")}
-        for name in ("size_test", "size_generated"):
+        for name in (
+            "size_test",
+            "size_generated",
+            "additions",
+            "additions_test",
+            "additions_generated",
+        ):
             if name not in columns:
                 db.execute(f"ALTER TABLE pr ADD COLUMN {name} INTEGER")
 

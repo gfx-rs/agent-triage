@@ -24,6 +24,9 @@ COLUMNS = (
     "size",
     "size_test",
     "size_generated",
+    "additions",
+    "additions_test",
+    "additions_generated",
     "state",
     "draft",
     "ready_at",
@@ -129,8 +132,11 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
     ]
     files = (node["files"] or {"nodes": []})["nodes"]
     size = {"source": 0, "test": 0, "generated": 0}
+    additions = dict(size)
     for f in files:
-        size[document.file_class(repo, f["path"])] += f["additions"] + f["deletions"]
+        file_class = document.file_class(repo, f["path"])
+        size[file_class] += f["additions"] + f["deletions"]
+        additions[file_class] += f["additions"]
     ready = node["ready"]["nodes"]
     values = {
         "repo": repo.slug,
@@ -144,6 +150,9 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
         "size": size["source"],
         "size_test": size["test"],
         "size_generated": size["generated"],
+        "additions": additions["source"],
+        "additions_test": additions["test"],
+        "additions_generated": additions["generated"],
         "state": node["state"].lower(),
         "draft": int(node["isDraft"]),
         "ready_at": ready[-1]["createdAt"] if ready else node["createdAt"],
@@ -253,7 +262,7 @@ def _refresh_repo(
 ) -> tuple[int, int]:
     """Refresh the `pr` rows of one repository. Return the count of PR reads and of failed ones."""
     slug = repo.slug
-    query = "SELECT number, node_id, state, updated_at, size_test FROM pr WHERE repo = ?"
+    query = "SELECT number, node_id, state, updated_at, additions FROM pr WHERE repo = ?"
     rows = {r["number"]: r for r in db.execute(query, (slug,))}
     listed = github.open_prs(client, slug)
     stale = [
@@ -262,7 +271,7 @@ def _refresh_repo(
         if (old := rows.get(item["number"])) is None
         or old["updated_at"] != item["updatedAt"]
         or old["state"] != "open"
-        or old["size_test"] is None
+        or old["additions"] is None
     ]
     nodes = _batched(
         slug,

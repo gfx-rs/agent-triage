@@ -28,11 +28,17 @@ def test_connect(cfg, db):
 
 def test_init_adds_the_later_columns_to_an_old_pr_table(db):
     add_pr(db)
-    for name in ("size_test", "size_generated"):
+    for name in (
+        "size_test",
+        "size_generated",
+        "additions",
+        "additions_test",
+        "additions_generated",
+    ):
         db.execute(f"ALTER TABLE pr DROP COLUMN {name}")
     store.init(db)
     row = pr_row(db)
-    assert row["size_test"] is None and row["size_generated"] is None
+    assert row["size_test"] is None and row["additions"] is None
 
 
 def test_write_rolls_back(db):

@@ -874,7 +874,8 @@ Definitions:
   `Bot` actor or the login is in `bots`; else `contributor`.
 - `size`: the sum of additions and deletions of the files that match no `test_paths` and no
   `generated_paths`: the source files. `size_test` and `size_generated` are the sums of the other two
-  classes. The priority uses only `size`. A refresh also reads each open PR with no `size_test`.
+  classes. `additions`, `additions_test` and `additions_generated` are the additions in each. The
+  priority uses only `size`. A refresh also reads each open PR with no `additions`.
 - `ready_at`: the time of the last `ReadyForReviewEvent`, or the creation time if there is none.
 - `human`: true for a label or an assignee if the newest event that set it, and for a review request
   if its event, has a `User` actor that is not the login of the overseer's token (GraphQL
@@ -906,7 +907,7 @@ limits are in memory.
   check-in replaces it.
 - The classification of a PR is its newest `ok` run, on any head.
 - Each table is made with `CREATE TABLE IF NOT EXISTS`, so a changed table does not change in an old
-  database. `store.init` adds the later columns `size_test` and `size_generated` of `pr`, and
+  database. `store.init` adds the later columns `size_*` and `additions*` of `pr`, and
   `triage.assigner.init` the later columns `theme`, `schedule`, `resumed_at` and `apply_to_github`
   (0) of `reviewer` and `other_reviewer` of `assignment`. There is no other migration: after another
   change of a table, delete `var/triage.sqlite`. The PR facts come back at the next poll, but the
@@ -1236,8 +1237,8 @@ Referrer-Policy: same-origin
 ```
 
 Each login, but not of a bot, has its avatar, which the browser gets from
-`https://avatars.githubusercontent.com/<login>`. The service does not read it. A link to
-`https://github.com/` has the logo of GitHub.
+`https://avatars.githubusercontent.com/<login>`. The service does not read it. The number and the
+title of a PR link to its page here. Only the logo of GitHub after them links to GitHub.
 
 ### Public view
 
@@ -1363,6 +1364,7 @@ of both, and the "Refresh" button.
 | `POST /public-view/stop`                           | all        | Turns it off.                                                                                                                                                        |
 | `GET /static/style.css`                            | all        | The CSS.                                                                                                                                                             |
 | `GET /static/app.js`                               | all        | The script of each page.                                                                                                                                             |
+| `GET /static/*.svg`                                | all        | The logos: `wgpu` (the site), `wgpu-ai` (each model summary) and `github` (a link to GitHub).                                                                        |
 
 ### Settings
 

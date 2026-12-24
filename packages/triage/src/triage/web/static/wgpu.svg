@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="60 -101 880 880">
+<defs>
+<linearGradient id="r" x1="0" y1="36" x2="0" y2="568" gradientUnits="userSpaceOnUse"><stop stop-color="#e02400"/><stop offset=".5" stop-color="#ef7100"/><stop offset="1" stop-color="#ffbc00"/></linearGradient>
+<linearGradient id="y" x1="0" y1="248" x2="0" y2="568" gradientUnits="userSpaceOnUse"><stop stop-color="#f6d33a"/><stop offset="1" stop-color="#ffd55f"/></linearGradient>
+<linearGradient id="g" x1="0" y1="142" x2="0" y2="380" gradientUnits="userSpaceOnUse"><stop stop-color="#92e12a"/><stop offset="1" stop-color="#7a8a49"/></linearGradient>
+<linearGradient id="c" x1="0" y1="248" x2="0" y2="568" gradientUnits="userSpaceOnUse"><stop stop-color="#99def2"/><stop offset="1" stop-color="#84d1f8"/></linearGradient>
+<linearGradient id="b" x1="0" y1="36" x2="0" y2="568" gradientUnits="userSpaceOnUse"><stop stop-color="#2264ea"/><stop offset=".5" stop-color="#2a91ef"/><stop offset="1" stop-color="#33bff4"/></linearGradient>
+</defs>
+<circle cx="500" cy="339" r="422" fill="#fff" stroke="#c3ccd5" stroke-width="28"/>
+<path fill="url(#r)" d="M287 36 420 248 180 568z"/>
+<path fill="url(#b)" d="M713 36 580 248 820 568z"/>
+<path fill="url(#y)" d="M420 248 500 380 393 568H180z"/>
+<path fill="url(#c)" d="M580 248 500 380 607 568H820z"/>
+<path fill="url(#g)" d="M500 142 580 248 500 380 420 248z"/>
+</svg>

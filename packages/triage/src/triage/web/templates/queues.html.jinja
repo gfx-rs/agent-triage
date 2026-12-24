@@ -16,7 +16,7 @@
 <form action="/queues/reviewers" class="settings">
 <div class="scroll">
 <table class="reviewer-fields">
-<thead><tr><th>Reviewer</th><th>Queue limit</th><th>Time zone</th><th>Refill</th><th>Paused</th><th>Apply assignments to GitHub{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</th></tr></thead>
+<thead><tr><th>Reviewer</th><th>Queue limit</th><th>Time zone</th><th>Refill</th><th>Paused</th><th>Apply to GitHub{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</th></tr></thead>
 <tbody>
 {% for r in reviewers %}
 <tr>

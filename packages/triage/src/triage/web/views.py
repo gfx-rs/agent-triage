@@ -203,6 +203,17 @@ def github_url(repo: str, number: int) -> str | None:
     return f"https://github.com/{repo}/pull/{int(number)}"
 
 
+def changed_lines(pr) -> dict[str, dict]:
+    """The changed lines of a PR by the class of the file: `size`, `added` and `removed`, each None
+    if no facts read gave it."""
+    out = {}
+    for name, suffix in (("Source", ""), ("Test", "_test"), ("Generated", "_generated")):
+        size, added = pr[f"size{suffix}"], pr[f"additions{suffix}"]
+        removed = None if added is None else size - added
+        out[name] = {"size": size, "added": added, "removed": removed}
+    return out
+
+
 def _enum(value, allowed: tuple) -> str:
     return value if value in allowed else "unknown"
 
@@ -396,9 +407,7 @@ def public_pr(
         "author_merged": None if pr["author_merged"] is None else int(pr["author_merged"]),
         "state": str(pr["state"]),
         "draft": bool(pr["draft"]),
-        "size": int(pr["size"]),
-        "size_test": None if pr["size_test"] is None else int(pr["size_test"]),
-        "size_generated": None if pr["size_generated"] is None else int(pr["size_generated"]),
+        "lines": changed_lines(pr),
         "ready_at": str(pr["ready_at"]),
         "updated_at": str(pr["updated_at"]),
         "reviewers": [],
@@ -1098,9 +1107,7 @@ def queue(db, login: str) -> list[dict]:
                 "title": pr["title"] if pr else "",
                 "author": pr["author"] if pr else "",
                 "author_class": pr["author_class"] if pr else "",
-                "size": pr["size"] if pr else None,
-                "size_test": pr["size_test"] if pr else None,
-                "size_generated": pr["size_generated"] if pr else None,
+                "lines": changed_lines(pr) if pr else None,
                 "draft": bool(pr["draft"]) if pr else False,
                 "partner": partner and partner["reviewer"],
                 "other_reviews": other_reviews(pr, [a]) if pr else [],

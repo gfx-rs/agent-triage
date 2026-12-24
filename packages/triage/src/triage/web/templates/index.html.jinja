@@ -24,7 +24,7 @@
 <tr role="row" data-state="{{ p.phase }}">
 <td role="cell" class="head title">{{ pr_link(p.repo, p.number, p.title) }}{% if p.labels %}<div>{{ chips(p.labels, colors.get(p.repo, {})) }}</div>{% endif %}</td>
 <td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}{% if p.text and p.text.authorship %}<div class="muted">{{ p.text.authorship }}</div>{% endif %}</td>
-{{ line_cells(p) }}
+{{ line_cells(p.lines) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
 <td role="cell" data-label="Review">{% set shown = p.reviewers if maintainer else [] %}{% set phase = phase_badge(p.phase, shown) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in shown %}<div>{{ reviewer(a.login) }} {{ review_badges(a) }}</div>{% endfor %}</td>
 <td role="cell" data-label="Weight" class="num" data-sort="{{ p.weight }}">{{ rounded(p.weight) }}</td>
@@ -50,7 +50,7 @@
 <tr role="row">
 <td role="cell" class="head title">{{ pr_link(p.repo, p.number, p.title) }}{% if p.draft %} <span class="muted">(draft)</span>{% endif %}</td>
 <td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}</td>
-{{ line_cells(p) }}
+{{ line_cells(p.lines) }}
 {% if maintainer %}{% set r = reasons[(p.repo, p.number)] %}
 <td role="cell" data-label="State">{{ r.text }}{% if r.run %} <span class="muted">({{ run_link(r.run.id) }})</span>{% if r.run.status == "failed" %}<div class="muted">{{ error_text(r.run.error) }}</div>{% endif %}{% endif %}</td>
 <td role="cell" data-label="Run">{% if r.text != "running" %}{{ run_request(p.repo, p.number, requests.get((p.repo, p.number))) }}{% endif %}</td>

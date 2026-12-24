@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import pr_link, run_link, inputs_line, empty, user %}
+{% from "macros.html.jinja" import pr_link, run_link, inputs_line, empty, rounded, user %}
 {% block title %}Dispatch {{ dispatch.id }}{% endblock %}
 {% block main %}
 <h1>Dispatch {{ dispatch.id }}</h1>
@@ -41,8 +41,8 @@
 <td role="cell" data-label="Category">{{ e.category }}</td>
 <td role="cell" data-label="Run">{{ run_link(e.run_id) }}</td>
 <td role="cell" data-label="Key" data-sort="{{ e.key }}" class="num">{{ e.key | num }}</td>
-<td role="cell" data-label="Weight" data-sort="{{ e.weight }}" class="num"><b>{{ e.weight | num }}</b></td>
-{% for name in dispatch.pool[0].factors %}<td role="cell" data-label="{{ name | capitalize }} factor" class="num">{{ e.factors[name] | num }}</td>{% endfor %}
+<td role="cell" data-label="Weight" data-sort="{{ e.weight }}" class="num"><b>{{ rounded(e.weight) }}</b></td>
+{% for name in dispatch.pool[0].factors %}<td role="cell" data-label="{{ name | capitalize }} factor" class="num">{{ rounded(e.factors[name]) }}</td>{% endfor %}
 <td role="cell" data-label="Inputs" class="muted">{{ inputs_line(e.inputs) }}</td>
 </tr>
 {% endfor %}

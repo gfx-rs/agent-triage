@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import pr_link, run_link, usd, status_badge, empty, model_said, label_table, dismissal, user with context %}
+{% from "macros.html.jinja" import item_link, pr_link, run_link, usd, status_badge, empty, model_said, label_table, dismissal, user with context %}
 {% block title %}Run {{ run.id }}{% endblock %}
 
 {# A button that copies the text of the element with id `target`. #}
@@ -30,7 +30,7 @@
 
 {# The MCP side of a tool call: the size of the result and the issues and PRs it gave. #}
 {% macro call_info(c) -%}
-<span class="muted">Server: {{ "{:,}".format(c.chars or 0) }} characters{% if c.get("items") %}, gave{% for i in c["items"] %} {% if i.href %}<a class="pr-ref" href="{{ i.href }}">{{ i.repo }}#{{ i.number }}</a>{% else %}{{ i.repo }}#{{ i.number }}{% endif %}{% endfor %}{% endif %}</span>
+<span class="muted">Server: {{ "{:,}".format(c.chars or 0) }} characters{% if c.get("items") %}, gave{% for i in c["items"] %} {{ item_link(i) }}{% endfor %}{% endif %}</span>
 {%- endmacro %}
 
 {% block main %}

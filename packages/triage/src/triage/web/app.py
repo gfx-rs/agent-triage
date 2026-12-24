@@ -234,8 +234,8 @@ def number(value) -> str:
 
 
 def short(value: float) -> str:
-    """A weight or a factor with 2 digits, and with each digit before the point."""
-    return f"{value:.2g}" if value < 10 else f"{value:.0f}"
+    """A weight or a factor with 2 decimals."""
+    return f"{value:.2f}"
 
 
 @jinja2.pass_context

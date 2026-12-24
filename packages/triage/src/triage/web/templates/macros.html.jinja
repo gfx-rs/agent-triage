@@ -1,8 +1,18 @@
 {# Shared parts of pages. #}
 
-{# A PR: its number goes to its page here, its title to GitHub. #}
+{# The logo of GitHub (style.css) as the link to an issue or a PR there. #}
+{% macro github_link(repo, number, url=None) -%}
+<a class="github" href="{{ url or github_url(repo, number) }}" title="GitHub" aria-label="{{ repo }}#{{ number }} on GitHub"></a>
+{%- endmacro %}
+
+{# A PR: its number and its title go to its page here, the logo to GitHub. #}
 {% macro pr_link(repo, number, title="") -%}
-<a class="pr-ref" href="/pr/{{ repo }}/{{ number }}">{{ repo }}#{{ number }}</a>{% if title %} <a class="pr-title" href="{{ github_url(repo, number) }}">{{ title }}</a>{% endif %}
+<a class="pr-link" href="/pr/{{ repo }}/{{ number }}"><span class="pr-ref">{{ repo }}#{{ number }}</span>{% if title %} <span class="pr-title">{{ title }}</span>{% endif %}</a>&nbsp;{{ github_link(repo, number) }}
+{%- endmacro %}
+
+{# An issue or a PR with the `href` of `views.pr_href`: its page here, its page on GitHub or None. #}
+{% macro item_link(x) -%}
+{% if x.href and x.href.startswith("/") %}{{ pr_link(x.repo, x.number) }}{% else %}<span class="pr-ref">{{ x.repo }}#{{ x.number }}</span>{% if x.href %}&nbsp;{{ github_link(x.repo, x.number, x.href) }}{% endif %}{% endif %}
 {%- endmacro %}
 
 {# A GitHub user, with its avatar. A bot has none: its login can be the login of another user. The
@@ -89,16 +99,20 @@ context`. #}
 {% if request %}<span class="muted">Requested by {{ user(request.actor) }} at {{ request.at | when }}</span>{% else %}<div class="act"><button type="button" class="btn small" data-act="/pr/{{ repo }}/{{ number }}/triage">Triage now</button><span class="act-error" role="alert"></span></div>{% endif %}
 {%- endmacro %}
 
-{# The changed lines of a PR by the class of the file. A closed PR can have only the source lines. #}
-{% macro lines(p) -%}
-{{ p.size }} source{% if p.size_test is not none %}, {{ p.size_test }} test, {{ p.size_generated }} generated{% endif %} lines
+{# An entry of `views.changed_lines` as added and removed lines, or their sum if not known. #}
+{% macro diff(x) -%}
+{% if x.added is none or not x.size %}{{ x.size if x.size is not none }}{% else %}<span class="diff"><span class="added">+{{ x.added }}</span> <span class="removed">−{{ x.removed }}</span></span>{% endif %}
 {%- endmacro %}
 
-{# The changed lines of a PR as the cells of the columns Source, Test and Generated. #}
-{% macro line_cells(p) -%}
-<td role="cell" data-label="Source" class="num">{{ p.size }}</td>
-<td role="cell" data-label="Test" class="num">{{ p.size_test if p.size_test is not none }}</td>
-<td role="cell" data-label="Generated" class="num">{{ p.size_generated if p.size_generated is not none }}</td>
+{# The `views.changed_lines` of a PR on one line, with only the classes that have some. #}
+{% macro lines(by_class) -%}
+{% for name, x in by_class.items() if x.size or (name == "Source" and x.size is not none) %}{{ " · " if not loop.first }}{{ name | lower }} {{ diff(x) }}{% endfor %}
+{%- endmacro %}
+
+{# The `views.changed_lines` of a PR as the cells of the columns Source, Test and Generated. #}
+{% macro line_cells(by_class) -%}
+{% for name, x in by_class.items() %}<td role="cell" data-label="{{ name }}" class="num" data-sort="{{ x.size if x.size is not none }}">{{ diff(x) }}</td>
+{% endfor %}
 {%- endmacro %}
 
 {# A row of `views.dismissals`, with no PR. Import it `with context`. #}
@@ -342,7 +356,7 @@ set. #}
 {% macro related_list(items) %}
 <ul class="findings">
 {% for r in items %}
-<li><span class="muted">{{ r.relation | replace("_", " ") }}</span> {% if r.href %}<a class="pr-ref" href="{{ r.href }}">{{ r.repo }}#{{ r.number }}</a>{% else %}<span class="pr-ref">{{ r.repo }}#{{ r.number }}</span>{% endif %}{% if r.state %} <span class="badge">{{ r.state }}</span>{% endif %}{{ sure(r.confidence) }} {{ r.reason }}</li>
+<li><span class="muted">{{ r.relation | replace("_", " ") }}</span> {{ item_link(r) }}{% if r.state %} <span class="badge">{{ r.state }}</span>{% endif %}{{ sure(r.confidence) }} {{ r.reason }}</li>
 {% endfor %}
 </ul>
 {% endmacro %}
