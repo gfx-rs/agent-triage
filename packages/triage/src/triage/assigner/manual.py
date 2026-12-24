@@ -47,17 +47,21 @@ def give_back(
 def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
     """Keep an assignment that has an `other_reviewer`, and its partner if it has one too.
 
-    `active_since` becomes `now`, so the review does not count and the assignment uses a slot again.
+    `active_since` becomes the time of that review, so it does not count and the assignment uses a
+    slot again. A later review of the reviewer counts, also if the PR facts do not have it yet.
     """
     at = store.ts(now)
     with store.write(db):
         a = _open(db, assignment_id)
         if not a["other_reviewer"]:
             raise ValueError(f"assignment {assignment_id} has no review of someone else")
-        reason = f"kept by {actor} after the review of {a['other_reviewer']}"
+        other = a["other_reviewer"]
+        reviews = json.loads(find_pr_row(db, a["repo"], a["number"])["reviews"])
+        since = max(x["at"] for x in reviews if x["by"].lower() == other.lower())
+        reason = f"kept by {actor} after the review of {other}"
         for x in (a, a["partner_id"] and assignment(db, a["partner_id"])):
             if x and x["other_reviewer"]:
-                change(db, x, {"active_since": at, "other_reviewer": None}, reason, at, actor)
+                change(db, x, {"active_since": since, "other_reviewer": None}, reason, at, actor)
 
 
 def unblock(db: sqlite3.Connection, repo: str, number: int, login: str, actor: str, now) -> None:

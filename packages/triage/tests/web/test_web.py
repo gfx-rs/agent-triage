@@ -1066,6 +1066,7 @@ def test_audit_values():
     assert web.fields('{"queue_limit": 3.0, "timezone": "UTC", "paused": false}') == (
         "queue_limit: 3\ntimezone: UTC\npaused: false"
     )
+    assert web.fields('{"weight": 0.92201}') == "weight: 0.92"
     assert web.fields("400.0") == "400" and web.fields("0.5") == "0.5" and web.fields("x") == "x"
     rows = [{"old": None, "new": "1", "reason": None}, {"old": "2", "new": "3", "reason": ""}]
     assert views.audit_columns(rows) == ["old", "new"]

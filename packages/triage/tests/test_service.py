@@ -154,17 +154,22 @@ def test_an_error_of_a_push_ends_neither_the_push_loop_nor_the_server(
 
     monkeypatch.setattr(push, "push", fail)
     loop = functools.partial(service.run_push, cfg, "client", "writer", wake)
+    wake.set()
     service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
     assert pushes == [("client", "writer", 1)] * 2
     assert "the push of the assignments stopped" in caplog.text and "boom" in caplog.text
 
 
-def test_the_stop_ends_the_sleep_of_the_push_loop(cfg, app, monkeypatch):
+def test_the_push_loop_makes_no_push_before_a_wake(cfg, app, monkeypatch):
     wake, pushes = threading.Event(), []
-    monkeypatch.setattr(push, "push", lambda *args: pushes.append(1) or stop(app))
+    monkeypatch.setattr(push, "push", lambda *args: pushes.append(1))
     loop = functools.partial(service.run_push, cfg, None, None, wake)
+    timer = threading.Timer(0, stop, [app])
+    timer.start()
+    # The wake of the stop ends the loop with no push.
     service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
-    assert pushes == [1] and "push" not in {t.name for t in threading.enumerate()}
+    timer.join()
+    assert pushes == [] and "push" not in {t.name for t in threading.enumerate()}
 
 
 def test_web_only_has_no_thread(app):

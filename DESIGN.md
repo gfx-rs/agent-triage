@@ -167,11 +167,10 @@ of `triage` is in parentheses.
   with dev login.
 - If the answer to an assignee or review request write is lost, the next push finds the value on
   GitHub and stores it as not added by the bot. So the bot never removes it.
-- The push knows that a person set a value of the bot again only from the PR facts. If the assignment
-  ends before the next facts refresh, the bot removes the value of the person.
 - With `simulate_no_assignments` false, an assignee that the bot added keeps the PR out of the pool.
   If the switch of the reviewer goes off before the assignment ends, the assignee stays until a
-  person removes it.
+  person removes it or the switch goes on again.
+- An error of a push is only in the log. No page shows it.
 - The secrets leave the environment that child processes inherit. The system can still show the
   environment at the start of the service (`/proc/<pid>/environ`) to other processes of the same
   user.
@@ -202,7 +201,7 @@ of `triage` is in parentheses.
   review request comes from these events too.
 - A poll stop error (for example a network error) after a run started ends that run as `failed`,
   and it counts toward `max_failures`.
-- No schema migration but one (see "Storage").
+- No schema migration but added columns (see "Storage").
 - A `reviewed` assignment stays until the PR closes, or until the author asks for a new review.
 - Mirrors only grow. The overseer never deletes `refs/pr/<n>`.
 - The overseer reads the whole output of `git diff` into memory. Files over 4 MiB are binary, but a
@@ -233,10 +232,10 @@ run.
 
 - The loop sleeps on an event, `wake`. "Triage now" sets it, so the next poll starts at once. A wake
   during a poll starts one more poll after it.
-- The push loop makes a push (see "GitHub writes"), then sleeps `poll_minutes` or until its event,
-  `wake_push`. The daemon loop sets this event after its assigner steps, and the web UI after each
-  POST that succeeds. So a push does not wait for the model runs. A wake during a push starts one
-  more push after it.
+- The push loop sleeps until its event, `wake_push`, then makes a push (see "GitHub writes"). The
+  daemon loop sets this event after each assigner sync, and the web UI after each POST that
+  succeeds. So a push does not wait for the model runs, and the start of the service makes none. A
+  wake during a push starts one more push after it.
 - SIGINT, SIGTERM or SIGHUP stops the server. As the server stops, `claude.STOP`, `wake` and
   `wake_push` are set, and the main thread joins the two loops. Then it sets the `running` runs to
   `interrupted`. Nothing clears `claude.STOP`, so a stop at any moment holds.
@@ -268,25 +267,24 @@ and `/settings`, `/me` and `/queues` show them disabled. An app is never a revie
 do not count its labels, assignees and review requests as human.
 
 A push (`triage.push.push`) makes GitHub follow the assignments of the reviewers whose switch is on.
-`triage.assigner.github_changes` compares the open assignments that are not `human` with the
-`on_github` rows, for each open PR of the config:
+For each open PR of the config, `triage.assigner.github_changes` compares the open assignments that
+are not `human` with the `on_github` rows:
 
 - Assignee: each such assignment needs one. The push adds it if there is no row.
 - Review request: each such assignment that is `active` needs one. The push makes it if there is no
-  row, or if the row is older than `active_since`. While `other_reviewer` is set, it makes none.
-- A draft gets no addition.
+  row. While `other_reviewer` is set, it makes none.
+- A draft, or a login that is not in `[[reviewer]]`, gets no addition.
 - A row that no assignment needs goes. If the bot added the value, and no person set it again after
-  that (by the PR facts), the push removes it from GitHub first.
+  that, the push removes it from GitHub first.
 
 An `on_github` row has `added` 1 if the bot added the value, else 0: the value was there before, or
 GitHub refused it. The bot never removes a value with `added` 0. A person who removes an assignee or
-a review request of the bot wins: the row stays, so the bot does not add it again. Only an
-`active_since` after the row, such as after "Keep" or a new review request for the co-reviewer,
-makes the bot request the review again. A reviewer whose switch is off gets no write, also no
-removal, and the rows stay. A closed or merged PR gets no write.
+a review request of the bot wins: the row stays, so the bot does not add it again. A reviewer whose
+switch is off gets no write, also no removal, and the rows stay. A closed or merged PR gets no
+write.
 
-For each PR with a change, the push reads the state, the assignees and the requested reviewers from
-GitHub with the client that can only read. It makes no write if the PR is not open, for an addition
+For each PR with a change, the push reads the state, the assignees, the requested reviewers and who
+set each of them from GitHub with the client that can only read. It makes no write if the PR is not open, for an addition
 to a draft, and for a value that is already as needed. It changes a row only after GitHub answered.
 A 422, or an answer that does not show the change, is a refusal: one warning in the log, and no
 other try. The `Writer` never sends a write again by itself.
@@ -321,6 +319,8 @@ One poll:
 
 Before step 1, the daemon refreshes the doc store if it is `docs_hours` or more old (see "Doc
 store"). A failure is logged and does not stop the loop.
+
+The daemon also runs `triage.assigner.sync` after step 1. A failure of it counts as one of step 1.
 
 The daemon runs the assigner steps (`triage.assigner.sync`, then
 `triage.assigner.scheduled_dispatches`) after steps 2 and 3. As these can take hours, it refreshes
@@ -797,6 +797,8 @@ unless the tag has one of these keys, which have no limit and never go to GitHub
 - `added_llm_description`: the prompt has the `description`, a space and this text.
 - `llm_description`: the prompt has only this text.
 
+The tags of the model:
+
 - A tag with no `field` is a free tag: the model may choose it in `tags`. A free tag can also be
   the label of a `[[repo.path_label]]`: the model adds such a label only when no path shows it,
   such as `backend: vulkan` for a change in `wgpu-core` that only fixes Vulkan. The model drops a
@@ -1091,9 +1093,10 @@ GitHub: the next push does ("GitHub writes").
   `co` assignment, its partner waits for a new co-reviewer. Else its partner ends as `partner`, and
   the PR goes back to the pool.
 - `keep(db, id, actor, now)`: "Keep" sets the `active_since` of an assignment with an
-  `other_reviewer` to the time of the change and clears `other_reviewer`, also of its partner if it
-  has one. The review no longer counts, and the assignment uses a slot again. A later review of
-  someone else sets `other_reviewer` again.
+  `other_reviewer` to the time of the review of that person and clears `other_reviewer`, also of its
+  partner if it has one. The review does not count, and the assignment uses a slot again. A later
+  review counts, also if the PR facts do not have it yet. If it is of someone else, it sets
+  `other_reviewer` again.
 - `unblock(db, repo, number, login, actor, now)`: the `given_back` assignments of `login` on the PR
   become `returned`, with the audit reason `block cleared by <actor>`.
 - `dismiss_injection(db, run_id, actor, now)` ("Not an injection"): add a `dismissal` row for the
@@ -1145,7 +1148,8 @@ before it:
 4. `active` and not `human`: `other_reviewer` becomes the reviewer with the newest review after
    `active_since`, of any state, among those with `write = true` that did not write the PR and have
    no open assignment on it. It becomes null if there is none. A review before the newest review
-   request of a person for the reviewer of the assignment does not count. Rule 2 also clears it.
+   request of a person for the reviewer of the assignment, or for its partner, does not count. Rule 2
+   also clears it.
 5. `active`, not `human`, no `other_reviewer`, not a draft, `expire_days` above 0, and
    `active_since` and `ready_at` more than `expire_days` days ago: end it (`expired`).
 

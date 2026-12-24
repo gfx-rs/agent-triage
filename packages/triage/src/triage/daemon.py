@@ -444,9 +444,10 @@ def daemon(
     wake: threading.Event,
     wake_push: threading.Event,
 ) -> None:
-    """Loop: the docs if `docs.stale`, the Claude usage, refresh, the GitHub writes, the due runs,
-    the usage again, refresh, the assigner steps, set `wake_push`, then sleep until `wake` is set or
-    `poll_minutes` are over. When `claude.STOP` is set, return or raise `claude.Stopped`.
+    """Loop: the docs if `docs.stale`, the Claude usage, refresh, the assigner sync, the label
+    writes, the due runs, the usage again, refresh, the assigner steps, then sleep until `wake` is
+    set or `poll_minutes` are over. Set `wake_push` after the sync and after the assigner steps.
+    When `claude.STOP` is set, return or raise `claude.Stopped`.
 
     The assigner steps run only if no refresh raised. The scheduled dispatches wait
     while a `first` run is due, so that they see the full pool.
@@ -485,6 +486,8 @@ def daemon(
                 # No run is in flight here. A run can stay `running` if the write of its end failed.
                 interrupt(db)
                 facts.refresh(db, cfg, client, store.now())
+                assigner.sync(db, cfg, store.now())
+                wake_push.set()
             if "PRs" not in failed:
                 # The error can hold the output of the CLI: a repr, and no traceback.
                 with step("runs", "the runs stopped", trace=False):

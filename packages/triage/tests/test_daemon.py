@@ -703,7 +703,7 @@ def test_a_wake_ends_the_sleep(cfg, db, fakes):
     daemon.daemon(db, cfg, None, "t", OFF, Wake(), wake_push)
     assert fakes.runs == [(1, "manual")]
     assert sleeps == [cfg.poll_minutes * 60] * 2
-    # The assigner steps wake the push.
+    # The assigner sync wakes the push.
     assert wake_push.is_set()
     assert db.execute("SELECT step FROM daemon").fetchone()[0] == "stopped"
 
@@ -802,11 +802,13 @@ def test_daemon_loop(cfg, db, monkeypatch):
     # assigner. The Claude usage is read before and after the runs, with the error of the previous
     # read.
     assert calls == [
-        *["init", "docs", "usage", "refresh", "runs", "usage"],
+        *["init", "docs", "usage", "refresh", "sync", "runs", "usage"],
         *["refresh", "sync", "dispatches", "sleep"],
         *["usage", "refresh", "sleep"],
-        *["docs", "usage", "refresh", "runs", "usage", "refresh", "sync", "dispatches", "sleep"],
-        *["usage", "refresh", "runs", "usage", "refresh", "sync", "dispatches", "sleep"],
+        *["docs", "usage", "refresh", "sync", "runs", "usage"],
+        *["refresh", "sync", "dispatches", "sleep"],
+        *["usage", "refresh", "sync", "runs", "usage"],
+        *["refresh", "sync", "dispatches", "sleep"],
     ]
     assert usage_errors == [None] + ["codexbar is not on PATH"] * 6
 

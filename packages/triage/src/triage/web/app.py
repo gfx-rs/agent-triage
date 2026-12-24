@@ -169,7 +169,8 @@ def as_json(value, **options) -> str:
 
 def fields(value) -> str:
     """JSON text, or a dict or list, as plain text: an object as a `key: value` line for each key,
-    a whole number with no `.0`, text with no quotes. Text that is not JSON stays as it is.
+    a whole number with no `.0`, a `weight` with 2 decimals, text with no quotes. Text that is not
+    JSON stays as it is.
     """
     if not isinstance(value, dict | list):
         try:
@@ -183,6 +184,9 @@ def fields(value) -> str:
         return v if isinstance(v, str) else as_json(v, separators=(", ", ": "))
 
     if isinstance(value, dict):
+        weight = value.get("weight")
+        if weight is not None:
+            value = value | {"weight": short(weight)}
         return "\n".join(f"{k}: {one(v)}" for k, v in value.items())
     return one(value)
 

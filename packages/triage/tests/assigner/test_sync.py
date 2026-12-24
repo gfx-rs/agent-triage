@@ -304,7 +304,7 @@ def test_rule_6_returns_dispatch_then_co_lowest_weight_first(db, cfg, add_pr, ad
     assert reason(db, low_new) == [
         f"rule 6: alice is over the limit 3 after human assignment {human_id};"
         " dispatch before co, then lowest category share, then lowest current weight;"
-        " dispatch, weight 0.5625"
+        " dispatch, weight 0.56"
     ]
     returned = db.execute(
         "SELECT subject FROM audit WHERE reason LIKE 'rule 6: alice is over%' ORDER BY id"

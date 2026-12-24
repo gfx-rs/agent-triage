@@ -172,13 +172,21 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 """
 
-# The assignees and the requested reviewers of a PR.
+# The assignees and the requested reviewers of a PR, and who set them.
 PEOPLE = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     state isDraft
     assignees(first: 100) { nodes { login } }
     reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
+    assigned: timelineItems(itemTypes: [ASSIGNED_EVENT], last: 100) { nodes {
+      ... on AssignedEvent { actor { __typename } user: assignee { ... on User { login } } }
+    } }
+    requested: timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 100) { nodes {
+      ... on ReviewRequestedEvent {
+        actor { __typename } user: requestedReviewer { ... on User { login } }
+      }
+    } }
   } }
 }
 """
@@ -443,18 +451,24 @@ def pr_state(client: Client, slug: str, number: int) -> str:
 
 
 def people(client: Client, slug: str, number: int) -> dict | None:
-    """Return `{draft, assignee, review_request}` of a PR, the last two as sets of logins in lower
-    case, or None if the PR is not open."""
+    """Return `{draft, assignee, review_request}` of a PR, or None if it is not open. The last two
+    map each login, in lower case, to whether a person set it last, and not an app."""
     owner, name = slug.split("/")
     pr = client.run(PEOPLE, owner=owner, name=name, number=number)["repository"]["pullRequest"]
     if pr is None or pr["state"] != "OPEN":
         return None
-    asked = [n["requestedReviewer"] or {} for n in pr["reviewRequests"]["nodes"]]
+
+    def by_person(users: list, events: list) -> dict[str, bool]:
+        # A team and a deleted user have no login.
+        last = {(e["user"] or {}).get("login", "").lower(): e["actor"] or {} for e in events if e}
+        logins = [user["login"].lower() for user in users if user and "login" in user]
+        return {x: last.get(x, {}).get("__typename") == "User" for x in logins}
+
+    asked = [n["requestedReviewer"] for n in pr["reviewRequests"]["nodes"]]
     return {
         "draft": pr["isDraft"],
-        "assignee": {user["login"].lower() for user in pr["assignees"]["nodes"]},
-        # A team has no login.
-        "review_request": {user["login"].lower() for user in asked if "login" in user},
+        "assignee": by_person(pr["assignees"]["nodes"], pr["assigned"]["nodes"]),
+        "review_request": by_person(asked, pr["requested"]["nodes"]),
     }
 
 

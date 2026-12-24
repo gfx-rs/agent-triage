@@ -187,7 +187,7 @@ def test_the_writer_makes_no_token_while_the_switch_of_the_person_is_off(cfg, db
     # The settings and the switch of another person do not turn the write on.
     assigner.set_reviewer(db, cfg, "Dan", apply_to_github=True, actor="eve")
     changes = [
-        assigner.Change("o/r", 1, "eve", kind, add, ours=True)
+        assigner.Change("o/r", 1, "eve", kind, add, added=True)
         for kind in github.Writer.PERSON
         for add in (True, False)
     ]

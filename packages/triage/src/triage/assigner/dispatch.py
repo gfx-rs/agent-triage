@@ -208,7 +208,7 @@ def dispatch(
                 continue
             e = by_pr[pick["repo"], pick["number"]]
             weight = e["weight"]
-            reason = f"dispatch {dispatch_id} ({kind}): {e['category']}, weight {weight:.4g}"
+            reason = f"dispatch {dispatch_id} ({kind}): {e['category']}, weight {weight:.2f}"
             if not me["write"] and pick["co_reviewer"] is None:
                 reason += "; no write reviewer has a free slot, so it waits for a co-reviewer"
             cols = {"dispatch_id": dispatch_id, "weight": weight}

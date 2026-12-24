@@ -86,7 +86,8 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
             reason = f"rule 3: review request for {who} at {since} after review at {after}"
             change(db, a, {"state": state, "active_since": since}, reason, at)
     if state == "active" and a["source"] != "human":
-        after = max(since, asked.get(me, ("",))[0])
+        # A request for one of a pair is a request for both.
+        after = max(since, *(asked.get(x, ("",))[0] for x in (me, partner)))
         other_at, other = _other_review(db, cfg, pr, reviewed, after)
         if other != a["other_reviewer"]:
             if other:
@@ -191,7 +192,7 @@ def _return_over_limit(db, cfg, login: str, human_id: int, s: dict, now, at: str
         reason = (
             f"rule 6: {login} is over the limit {limit} after human assignment {human_id};"
             f" dispatch before co, then lowest category share, then lowest current weight;"
-            f" {a['source']}, weight {weight:.4g}"
+            f" {a['source']}, weight {weight:.2f}"
         )
         end(db, a, "returned", reason, at)
 

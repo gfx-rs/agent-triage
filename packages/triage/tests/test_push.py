@@ -22,6 +22,8 @@ class Hub:
 
     def __init__(self):
         self.people = {}
+        # The logins that a person set, not the bot, by kind.
+        self.by_person = {"assignee": set(), "review_request": set()}
         self.state, self.draft = "OPEN", False
         self.sent, self.reads, self.tokens = [], [], 0
         self.refused, self.dropped, self.broken = set(), set(), {}
@@ -40,6 +42,14 @@ class Hub:
         self.reads.append(number)
         now = self.of(number)
         asked = [{"requestedReviewer": {"login": x}} for x in now["review_request"]]
+
+        def events(kind):
+            bot, person = {"__typename": "Bot"}, {"__typename": "User"}
+            # Each value has an event of the bot, then those of a person.
+            nodes = [{"actor": bot, "user": {"login": x}} for x in now[kind]]
+            nodes += [{"actor": person, "user": {"login": x}} for x in self.by_person[kind]]
+            return {"nodes": [*nodes, {"actor": None, "user": None}]}
+
         pr = {
             "state": self.state,
             "isDraft": self.draft,
@@ -48,6 +58,8 @@ class Hub:
             "reviewRequests": {
                 "nodes": [*asked, {"requestedReviewer": {}}, {"requestedReviewer": None}]
             },
+            "assigned": events("assignee"),
+            "requested": events("review_request"),
         }
         return {"repository": {"pullRequest": pr}}
 
@@ -208,9 +220,8 @@ def test_a_person_who_sets_it_again_owns_it(cfg, db, hub, go, assign, clock):
     add_pr(db)
     a = assign("eve")
     go()
-    at = clock()
-    assignee = {"login": "Eve", "by": "x", "at": store.ts(at), "human": True}
-    facts(db, assignees=[assignee], requests=[request("Eve", at)])
+    # Only GitHub knows it: the facts of the database can be older.
+    hub.by_person = {"assignee": {"Eve"}, "review_request": {"Eve"}}
     assigner.give_back(db, a, "eve", clock())
     assert go() == [] and rows(db) == []
     assert hub.people[1] == {"assignee": {"eve"}, "review_request": {"eve"}}
@@ -259,21 +270,49 @@ def test_a_request_of_the_bot_brings_nothing_back(cfg, db, hub, go, assign, cloc
     assert go() == [(1, "POST", "assignee", "eve")]
 
 
-def test_a_new_active_since_asks_again_and_keeps_the_owner(cfg, db, hub, go, assign, clock):
+def test_keep_makes_no_new_request(cfg, db, hub, go, assign, clock):
     add_pr(db)
     a = assign("eve")
     go()
-    query = "UPDATE assignment SET other_reviewer = 'bob' WHERE id = ?"
-    db.execute(query, (a,))
+    facts(db, reviews=[review("bob", clock())])
+    assigner.sync(db, cfg, clock())
+    # `eve` reviews, which ends her request, and presses "Keep" before the next facts refresh.
+    own = review("eve", clock())
     hub.people[1]["review_request"].clear()
+    assigner.keep(db, a, "eve", clock())
     assert go() == []
-    assigner.keep(db, a, "eve", clock())
-    assert go() == [(1, "POST", "review_request", "eve")]
-    # The request of the bot is still there: no write, and it stays that of the bot.
-    db.execute(query, (a,))
-    assigner.keep(db, a, "eve", clock())
-    assert go() == [] and rows(db)[1] == ("eve", "review_request", 1)
-    assert go() == [] and len(hub.reads) == 3
+    facts(db, reviews=[review("bob", NOW), own])
+    assigner.sync(db, cfg, clock())
+    assert [r["state"] for r in assigner.queue(db, "eve")] == ["reviewed"]
+    assert go() == [] and rows(db) == [("eve", "assignee", 1)]
+
+
+def test_a_change_during_a_push_counts(cfg, db, hub, go, assign, clock):
+    add_pr(db)
+    add_pr(db, 2)
+    assign("eve")
+    b = assign("eve", 2)
+    read = hub.run
+
+    def run(query, **variables):
+        if variables["number"] == 1:
+            assigner.give_back(db, b, "eve", clock())
+        return read(query, **variables)
+
+    hub.run = run
+    assert go() == both("POST", "eve") and hub.reads == [1]
+
+
+def test_a_reviewer_who_left_the_config_gets_only_removals(cfg, db, hub, go, assign):
+    add_pr(db)
+    add_pr(db, 2)
+    assign("bob")
+    go()
+    assign("bob", 2)
+    cfg.reviewers = [r for r in cfg.reviewers if r.login != "bob"]
+    assert go() == []
+    assigner.sync(db, cfg, store.now())
+    assert go() == both("DELETE", "bob") and rows(db) == []
 
 
 def test_no_request_while_someone_else_reviewed_the_pr(cfg, db, hub, go, assign):

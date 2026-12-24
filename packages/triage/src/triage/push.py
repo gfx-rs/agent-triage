@@ -1,10 +1,9 @@
 """The push of the assignments to GitHub. See DESIGN.md, "GitHub writes"."""
 
-import itertools
 import logging
 import sqlite3
 
-from . import assigner, github
+from . import assigner, github, store
 from .config import Config
 
 log = logging.getLogger(__name__)
@@ -18,21 +17,25 @@ def push(db: sqlite3.Connection, cfg: Config, client: github.Client, writer: git
     """
     if writer.token is None:
         return
-    changes = assigner.github_changes(db, cfg)
-    for (repo, number), group in itertools.groupby(changes, lambda c: (c.repo, c.number)):
+    for pr in store.open_prs(db, cfg):
+        repo, number = pr["repo"], pr["number"]
+        if not (changes := assigner.github_changes(db, cfg, pr)):
+            continue
         with github.of_one_pr(repo, number, "assignment write"):
             now = github.people(client, repo, number)
             if now is None:
                 continue
-            for c in group:
+            for c in changes:
                 if c.add and now["draft"]:
                     continue
-                added = c.ours
-                if c.add != (c.reviewer.lower() in now[c.kind]) and (c.add or c.ours):
-                    added = writer.set_person(db, c)
+                by_person = now[c.kind].get(c.reviewer.lower())
+                # A value that is there stays if the bot needs it, or if it is not of the bot.
+                write = by_person is None if c.add else c.added and by_person is False
+                done = write and writer.set_person(db, c)
+                if write:
                     text = (repo, number, "add" if c.add else "remove", c.kind, c.reviewer)
-                    if added:
+                    if done:
                         log.info("%s#%d: %s %s %s", *text)
                     else:
                         log.warning("%s#%d: GitHub refused to %s %s %s", *text)
-                assigner.store_change(db, c, added)
+                assigner.store_change(db, c, done)

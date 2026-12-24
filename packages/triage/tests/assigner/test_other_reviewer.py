@@ -180,7 +180,8 @@ def test_keep(db, cfg, add_pr, now):
     assigner.sync(db, cfg, now)
     assigner.keep(db, a, "dan", now)
     assert rows(db) == [("alice", "active", None)] and active(db, cfg) == 1
-    assert since(db) == ["2026-12-17T12:00:00Z"]
+    # The time of the review of Bob: a later review of alice counts.
+    assert since(db) == [review("Bob")["at"]]
     assert reasons(db)[-1] == "kept by dan after the review of Bob"
     assigner.sync(db, cfg, now)
     assert rows(db) == [("alice", "active", None)]
@@ -249,7 +250,15 @@ def test_a_pair(db, cfg, add_pr, now):
         db.execute("UPDATE assignment SET active_since = ?, other_reviewer = 'Bob'", (SINCE,))
         assigner.keep(db, a, "x", now)
         assert rows(db) == [("dan", "active", None), ("alice", "active", None)]
-        assert since(db) == ["2026-12-17T12:00:00Z"] * 2
+        assert since(db) == [review("Bob")["at"]] * 2
+
+
+def test_a_request_for_one_of_a_pair_counts_for_both(db, cfg, add_pr, now):
+    asked = {"by": "x", "reviewer": "dan", "at": "2026-12-17T00:00:00Z", "human": True}
+    add_pr(1, reviews=[review("Bob")], requests=[asked])
+    pair(db)
+    assigner.sync(db, cfg, now)
+    assert rows(db) == [("dan", "active", None), ("alice", "active", None)]
 
 
 def test_a_transfer_of_the_co_review_clears_the_pair(db, cfg, add_pr, now):
@@ -284,7 +293,7 @@ def test_a_pair_with_a_review_of_the_main(db, cfg, add_pr, now):
     assert rows(db) == [("dan", "reviewed", None), ("alice", "active", "Bob")]
     assigner.keep(db, co, "alice", now)
     assert rows(db) == [("dan", "reviewed", None), ("alice", "active", None)]
-    assert since(db) == [SINCE, "2026-12-17T12:00:00Z"]
+    assert since(db) == [SINCE, "2026-12-14T00:00:00Z"]
 
 
 @pytest.mark.parametrize("reviewed", [True, False])

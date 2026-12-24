@@ -52,19 +52,21 @@ def run_loop(
 def run_push(
     cfg: Config, client: github.Client, writer: github.Writer, wake: threading.Event
 ) -> None:
-    """Loop on its own database connection: push, then sleep until `wake` is set or `poll_minutes`
-    are over. An error of a push is logged. Return when `claude.STOP` is set."""
+    """Loop on its own database connection: sleep until `wake` is set, then push. An error of a push
+    is logged. Return when `claude.STOP` is set."""
     with contextlib.closing(store.connect(store.path(cfg))) as db:
-        while not claude.STOP.is_set():
+        while True:
+            wake.wait()
+            # Before the push reads the database, so that no later wake is lost.
+            wake.clear()
+            if claude.STOP.is_set():
+                return
             try:
                 push.push(db, cfg, client, writer)
             except claude.Stopped:
                 return
             except Exception:
                 log.exception("the push of the assignments stopped")
-            wake.wait(cfg.poll_minutes * 60)
-            # Before the push reads the database, so that no later wake is lost.
-            wake.clear()
 
 
 def serve(
