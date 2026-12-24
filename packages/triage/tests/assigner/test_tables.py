@@ -21,6 +21,7 @@ def test_init_inserts_missing_values_and_never_overwrites(db, cfg):
         "paused": False,
         "theme": "system",
         "schedule": "daily",
+        "apply_to_github": False,
     }
 
     assigner.set_settings(db, {"size_half": 100}, "alice")
@@ -109,6 +110,11 @@ def test_an_old_database_gets_the_github_writes_off(db, cfg):
     assigner.init(db, cfg)
     s = assigner.settings(db)
     assert (s["write_labels"], s["write_label_descriptions"]) == (0, 0)
+    db.execute("ALTER TABLE reviewer DROP COLUMN apply_to_github")
+    db.execute("DROP TABLE on_github")
+    assigner.init(db, cfg)
+    assert [r["apply_to_github"] for r in assigner.reviewers(db, cfg)] == [False] * 3
+    assert db.execute("SELECT * FROM on_github").fetchall() == []
 
 
 def test_limits_match_the_checks():
@@ -169,6 +175,7 @@ def test_reviewers_and_set_reviewer(db, cfg):
         "theme": "system",
         "schedule": "daily",
         "resumed_at": "",
+        "apply_to_github": False,
         "write": True,
         "active": 1,
         "free": 2,
@@ -193,6 +200,7 @@ def test_reviewers_and_set_reviewer(db, cfg):
         "paused": False,
         "theme": "system",
         "schedule": "daily",
+        "apply_to_github": False,
     }
     for login, limit, tz in [
         ("zed", 3, "UTC"),
@@ -222,6 +230,7 @@ def test_set_reviewer_changes_only_the_given_fields(db, cfg):
             "paused": False,
             "theme": "system",
             "schedule": "daily",
+            "apply_to_github": False,
         },
         {
             "queue_limit": 3,
@@ -229,6 +238,7 @@ def test_set_reviewer_changes_only_the_given_fields(db, cfg):
             "paused": True,
             "theme": "system",
             "schedule": "daily",
+            "apply_to_github": False,
         },
     ]
     # No change writes no audit row; a value that is not valid changes nothing.
@@ -243,11 +253,12 @@ def test_init_adds_the_later_columns_to_an_old_reviewer_table(db, cfg):
     db.execute("ALTER TABLE reviewer DROP COLUMN theme")
     db.execute("ALTER TABLE reviewer DROP COLUMN schedule")
     db.execute("ALTER TABLE reviewer DROP COLUMN resumed_at")
+    db.execute("ALTER TABLE reviewer DROP COLUMN apply_to_github")
     before = [tuple(r) for r in db.execute("SELECT * FROM reviewer")]
     for _ in range(2):
         assigner.init(db, cfg)
         rows = [tuple(r) for r in db.execute("SELECT * FROM reviewer")]
-        assert rows == [(*r, "system", "daily", "") for r in before]
+        assert rows == [(*r, "system", "daily", "", 0) for r in before]
 
 
 def test_init_adds_the_later_column_to_an_old_assignment_table(db, cfg):

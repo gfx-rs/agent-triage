@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS pr (
   assignees TEXT NOT NULL,         -- [{"login", "by", "at", "human"}]
   reviews TEXT NOT NULL,           -- [{"by", "at", "state", "head"}], oldest first; no
                                    -- PENDING and no review that only answers threads
-  requests TEXT NOT NULL,          -- [{"by", "reviewer", "at"}], user reviewers only, oldest first
+  requests TEXT NOT NULL,          -- [{"by", "reviewer", "at", "human"}], user reviewers only,
+                                   -- oldest first
   files TEXT NOT NULL,             -- ["path"], each changed file of the PR
   updated_at TEXT NOT NULL,        -- updatedAt of GitHub
   seen_at TEXT NOT NULL,           -- the poll that last read the facts

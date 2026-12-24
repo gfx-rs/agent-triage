@@ -16,7 +16,7 @@ import httpx
 from triage_mcp.github import URL, GraphQLError, RateLimited, ReadClient, data
 
 from . import assigner, claude
-from .github_app import AppError
+from .github_app import API, AppError
 
 log = logging.getLogger(__name__)
 
@@ -172,6 +172,17 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 """
 
+# The assignees and the requested reviewers of a PR.
+PEOPLE = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    state isDraft
+    assignees(first: 100) { nodes { login } }
+    reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
+  } }
+}
+"""
+
 # The most PRs of one `STATES` request: the limit of `nodes`.
 STATE_BATCH = 100
 
@@ -268,9 +279,15 @@ def _sign(token: Callable[[], str]):
 class Writer:
     """The GitHub writes. It is the only holder of the token that can write.
 
-    Each write has a setting of the database. While the setting is 0, the write raises and asks for
-    no token.
+    Each write has a setting of the database, or the switch of a reviewer. While it is 0, the write
+    raises and asks for no token.
     """
+
+    # For each kind of `assigner.Change`: the path, the key of the body and the key of the answer.
+    PERSON = {
+        "assignee": ("issues/{}/assignees", "assignees", "assignees"),
+        "review_request": ("pulls/{}/requested_reviewers", "reviewers", "requested_reviewers"),
+    }
 
     def __init__(self, token: Callable[[], str] | None):
         """`token` gives the token that can write, or is None with no GitHub App: no write is on."""
@@ -310,6 +327,27 @@ class Writer:
             id=label_id,
             description=description,
         )
+
+    def set_person(self, db: sqlite3.Connection, change: assigner.Change) -> bool:
+        """Add or remove an assignee or a review request. Return False if GitHub refused it: with a
+        422, or with an answer that does not show the change. The switch is `apply_to_github` of
+        the reviewer."""
+        login = change.reviewer
+        if self.token is None or not assigner.applies_to_github(db, login):
+            raise RuntimeError(f"apply_to_github of {login} is off")
+        path, key, found = self.PERSON[change.kind]
+        # Do not try the request again: it can be done on GitHub.
+        resp = self.http.request(
+            "POST" if change.add else "DELETE",
+            f"{API}/repos/{change.repo}/{path.format(change.number)}",
+            json={key: [login]},
+            auth=_sign(self.token),
+        )
+        if resp.status_code == 422:
+            return False
+        resp.raise_for_status()
+        there = login.lower() in {user["login"].lower() for user in resp.json()[found]}
+        return there == change.add
 
     def _run(self, db: sqlite3.Connection, setting: str, mutation: str, **variables) -> None:
         if not self.on(db, setting):
@@ -402,6 +440,22 @@ def pr_state(client: Client, slug: str, number: int) -> str:
     owner, name = slug.split("/")
     pr = client.run(STATE, owner=owner, name=name, number=number)["repository"]["pullRequest"]
     return pr["state"].lower() if pr else "closed"
+
+
+def people(client: Client, slug: str, number: int) -> dict | None:
+    """Return `{draft, assignee, review_request}` of a PR, the last two as sets of logins in lower
+    case, or None if the PR is not open."""
+    owner, name = slug.split("/")
+    pr = client.run(PEOPLE, owner=owner, name=name, number=number)["repository"]["pullRequest"]
+    if pr is None or pr["state"] != "OPEN":
+        return None
+    asked = [n["requestedReviewer"] or {} for n in pr["reviewRequests"]["nodes"]]
+    return {
+        "draft": pr["isDraft"],
+        "assignee": {user["login"].lower() for user in pr["assignees"]["nodes"]},
+        # A team has no login.
+        "review_request": {user["login"].lower() for user in asked if "login" in user},
+    }
 
 
 def pr_states(client: Client, ids: list[str]) -> list[str]:

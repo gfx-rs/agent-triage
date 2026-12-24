@@ -96,8 +96,8 @@ def _labels(cfg, client) -> None:
 
 
 def _serve(cfg, client, read_token, writer, env, args) -> None:
-    """Serve the web UI and, without `--web-only`, run the daemon loop."""
-    wake = threading.Event()
+    """Serve the web UI and, without `--web-only`, run the daemon loop and the push loop."""
+    wake, wake_push = threading.Event(), threading.Event()
     app = create_app(
         cfg,
         store.path(cfg),
@@ -105,10 +105,17 @@ def _serve(cfg, client, read_token, writer, env, args) -> None:
         env=env,
         dev_login=args.dev_login,
         wake=wake,
+        wake_push=wake_push,
         can_write=writer.token is not None,
     )
-    loop = functools.partial(service.run_loop, cfg, client, read_token, writer, wake)
-    service.serve(app, args.host, args.port, wake, None if args.web_only else loop)
+    loops = {
+        "daemon": functools.partial(
+            service.run_loop, cfg, client, read_token, writer, wake, wake_push
+        ),
+        "push": functools.partial(service.run_push, cfg, client, writer, wake_push),
+    }
+    wakes = (wake, wake_push)
+    service.serve(app, args.host, args.port, wakes, {} if args.web_only else loops)
 
 
 def _dry_run(cfg, client, args) -> None:
@@ -152,7 +159,9 @@ def main(argv: list[str] | None = None) -> None:
         metavar="LOGIN",
         help="log in each request as LOGIN, a reviewer; no OAuth, for local development",
     )
-    serve.add_argument("--web-only", action="store_true", help="no loop and no model run")
+    serve.add_argument(
+        "--web-only", action="store_true", help="no loop, no model run and no GitHub write"
+    )
     poll = sub.add_parser("poll", help="refresh the PR facts and make the due runs, once")
     poll.add_argument(
         "--max-runs", type=_runs, metavar="N", help="make at most N runs in this poll"

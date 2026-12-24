@@ -442,10 +442,11 @@ def daemon(
     read_token: Callable[[], str],
     writer: github.Writer,
     wake: threading.Event,
+    wake_push: threading.Event,
 ) -> None:
     """Loop: the docs if `docs.stale`, the Claude usage, refresh, the GitHub writes, the due runs,
-    the usage again, refresh, the assigner steps, then sleep until `wake` is set or `poll_minutes`
-    are over. When `claude.STOP` is set, return or raise `claude.Stopped`.
+    the usage again, refresh, the assigner steps, set `wake_push`, then sleep until `wake` is set or
+    `poll_minutes` are over. When `claude.STOP` is set, return or raise `claude.Stopped`.
 
     The assigner steps run only if no refresh raised. The scheduled dispatches wait
     while a `first` run is due, so that they see the full pool.
@@ -496,6 +497,7 @@ def daemon(
                     assigner.sync(db, cfg, now)
                     if all(trigger != "first" for _, trigger in due(db, cfg, now)):
                         assigner.scheduled_dispatches(db, cfg, now)
+                wake_push.set()
             log.info("daemon: sleep %d min", cfg.poll_minutes)
             check_in("sleep", failed)
             wake.wait(cfg.poll_minutes * 60)

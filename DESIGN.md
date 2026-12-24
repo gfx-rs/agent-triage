@@ -8,9 +8,9 @@ The model reads the PR with read-only tools and returns tags, short reasons and 
 a code review. Most of its output is public. It cannot run code, write a file, write to GitHub,
 assign a reviewer or set a priority.
 
-At the start, nothing writes to GitHub: a maintainer turns on each write in the settings. Each
-classification, weight factor and dispatch is stored with its inputs, so a maintainer can see why a
-result happened.
+At the start, nothing writes to GitHub: a maintainer turns on the label writes in the settings, and
+the assignment writes for each reviewer. Each classification, weight factor and dispatch is stored
+with its inputs, so a maintainer can see why a result happened.
 
 This file is the contract between the code (`packages/`), the prompt and guidance (`config/`) and
 the config (`config/triage.toml`). Keep them in step with it. `README.md` lists what a maintainer can
@@ -37,8 +37,8 @@ The folder `agent-triage/` of the wgpu repository is a uv workspace.
 | `var/`                    | Not in git: `triage.sqlite`, `docs/`, `git/` (mirrors), `lock`.                                               |
 
 `triage/` is `packages/triage/src/triage/`. `triage` depends on `triage_mcp` and `agent_docs`, the
-package in `../agent-docs` that fetches the docs. In the overseer, only the CLI, the daemon and
-`triage.github` (for the settings) import `triage.assigner`.
+package in `../agent-docs` that fetches the docs. In the overseer, only the CLI, the daemon, the
+push and `triage.github` (for the settings and the switches) import `triage.assigner`.
 
 ## Threat model
 
@@ -112,6 +112,9 @@ of `triage` is in parentheses.
 | Write allowlist of `send_labels` ("Labels")                                                                                      | `triage.classify.send_labels`                         | `test_classify::test_send_labels_sends_only_labels_of_the_config`                                                                                                                                                                                                                                                                 |
 | The config refuses forbidden labels and label clashes ("Labels")                                                                 | `triage.config`                                       | `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_label_clashes`                                                                                                                                                                                                                                           |
 | GitHub writes only through `github.Writer`, which asks for its token only while the setting of the write is on ("GitHub writes") | `triage.github.Writer`                                | (triage) `test_moats::test_only_the_writer_sends_a_mutation`, `test_github::test_the_writer_makes_no_token_while_the_setting_is_off`, `test_daemon::test_apply_stored`, `test_daemon::test_describe_labels`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing`                            |
+| Assignees and review requests need the switch of the reviewer: while it is off, no write and no token ("GitHub writes")          | `triage.github.Writer`, `triage.assigner`             | (triage) `test_moats::test_only_the_writer_sends_a_rest_write`, `test_github::test_the_writer_makes_no_token_while_the_switch_of_the_person_is_off`, `test_push::test_a_switch_that_is_off_writes_nothing`, `test_push::test_the_writer_reads_the_switch_just_before_each_write`                                                  |
+| The bot removes only an assignee or a review request that it added, and does not undo a removal by a person ("GitHub writes")    | `triage.assigner`, `triage.push`                      | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once`                                                                                                                           |
+| A review request of the bot does not count as one of a person ("Sync")                                                           | `triage.facts.row`, `triage.assigner`                 | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules`                                                                                                                                                           |
 | Each GitHub write is off at the start, also in an old database ("Settings")                                                      | `config/triage.toml`, `triage.assigner.init`          | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off`                                                                                                                                                                                                                      |
 | No child process gets the login secrets or the key of the GitHub App in its environment ("Processes")                            | `triage.cli.main`                                     | `test_cli::test_no_child_process_gets_a_secret`                                                                                                                                                                                                                                                                                   |
 | Run budget and `max_concurrent_runs` ("Runs")                                                                                    | `triage.daemon`                                       | `test_daemon::test_budget_stops_retry_and_head_runs`, `test_daemon::test_first_runs_have_no_budget_and_max_runs_stops`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_budget_counts_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`           |
@@ -156,11 +159,19 @@ of `triage` is in parentheses.
   GitHub App and the Claude login. Only `sandbox-exec`/`bwrap` or a separate Unix user closes this.
 - The web UI is in the process that holds all secrets. Code execution in the web part, which gets
   requests from the internet, reaches the key of the GitHub App, and with it a token that writes
-  labels whatever the settings say. It also reaches the Claude login, the start of a model run, the
-  login secrets, and the database with all private text, including the security field. The rows
-  above about the web UI and the `Writer` limit what the code does by itself, not an attacker who
-  runs code in the process.
-- A maintainer session can turn on the GitHub writes. So can each request with dev login.
+  labels, assignees and review requests whatever the settings say. It also reaches the Claude login,
+  the start of a model run, the login secrets, and the database with all private text, including the
+  security field. The rows above about the web UI and the `Writer` limit what the code does by
+  itself, not an attacker who runs code in the process.
+- A maintainer session can turn on the GitHub writes, also for another reviewer. So can each request
+  with dev login.
+- If the answer to an assignee or review request write is lost, the next push finds the value on
+  GitHub and stores it as not added by the bot. So the bot never removes it.
+- The push knows that a person set a value of the bot again only from the PR facts. If the assignment
+  ends before the next facts refresh, the bot removes the value of the person.
+- With `simulate_no_assignments` false, an assignee that the bot added keeps the PR out of the pool.
+  If the switch of the reviewer goes off before the assignment ends, the assignee stays until a
+  person removes it.
 - The secrets leave the environment that child processes inherit. The system can still show the
   environment at the start of the service (`/proc/<pid>/environ`) to other processes of the same
   user.
@@ -187,8 +198,8 @@ of `triage` is in parentheses.
   the prompt keeps security words and problems of the base branch out of them. PR text can steer
   them, and the page shows them with no check by a maintainer.
 - The overseer reads the last 100 timeline events of each kind that it uses. A PR with more loses
-  the older events, such as an old review request. The `human` flag of a label or an assignee comes
-  from these events too.
+  the older events, such as an old review request. The `human` flag of a label, an assignee or a
+  review request comes from these events too.
 - A poll stop error (for example a network error) after a run started ends that run as `failed`,
   and it counts toward `max_failures`.
 - No schema migration but one (see "Storage").
@@ -216,38 +227,69 @@ that no child process inherits them.
 ### Service
 
 `triage serve` is one process (`triage.service`): uvicorn serves the web UI in the main thread, and
-the daemon loop (`triage.daemon`) runs in one background thread with its own database connection.
-The MCP server stays a process of its own for each model run.
+the daemon loop (`triage.daemon`) and the push loop (`triage.push`) run in one background thread
+each, with its own database connection. The MCP server stays a process of its own for each model
+run.
 
 - The loop sleeps on an event, `wake`. "Triage now" sets it, so the next poll starts at once. A wake
   during a poll starts one more poll after it.
-- SIGINT, SIGTERM or SIGHUP stops the server. As the server stops, `claude.STOP` and `wake` are set,
-  and the main thread joins the loop. Then it sets the `running` runs to `interrupted`. Nothing
-  clears `claude.STOP`, so a stop at any moment holds.
+- The push loop makes a push (see "GitHub writes"), then sleeps `poll_minutes` or until its event,
+  `wake_push`. The daemon loop sets this event after its assigner steps, and the web UI after each
+  POST that succeeds. So a push does not wait for the model runs. A wake during a push starts one
+  more push after it.
+- SIGINT, SIGTERM or SIGHUP stops the server. As the server stops, `claude.STOP`, `wake` and
+  `wake_push` are set, and the main thread joins the two loops. Then it sets the `running` runs to
+  `interrupted`. Nothing clears `claude.STOP`, so a stop at any moment holds.
 - `claude.STOP` stops the `claude` processes in flight, each GitHub read at its next request, and
-  the loop. The main thread also ends the worker processes of a doc build. The stop waits for the
-  rest: a GitHub request, a usage read, or a git fetch that the signal did not reach.
-- An error that ends the loop is logged. The server goes on, and the header of the maintainer pages
-  warns that the daemon stopped.
+  the two loops. The main thread also ends the worker processes of a doc build. The stop waits for
+  the rest: a GitHub request, a usage read, or a git fetch that the signal did not reach.
+- An error that ends the daemon loop is logged. The server goes on, and the header of the maintainer
+  pages warns that the daemon stopped. An error of a push is logged, and the push loop goes on.
 - `--web-only` starts no loop. The pages, the buttons and "Refresh" work, but a requested run waits
-  for a `serve` or a `poll`.
+  for a `serve` or a `poll`, and an assignment goes to GitHub at the next `serve`.
 
 ### GitHub writes
 
-There are two writes, both in `triage.github.Writer`, and each has a setting that is 0 (off) at the
-start:
+All writes are in `triage.github.Writer`, and each is off at the start. The writes of labels have a
+setting. The writes of assignees and review requests have a switch for each reviewer, "Apply
+assignments to GitHub" (`reviewer.apply_to_github`):
 
-| Setting                    | Write                                                                                           |
-| -------------------------- | ----------------------------------------------------------------------------------------------- |
-| `write_labels`             | `add_labels`: adds the labels of a run to its PR, at the end of the run or in step 2 of a poll. |
-| `write_label_descriptions` | `describe_label`: sets the description of a label of a `[[repo.tag]]`, in step 2 of a poll.     |
+| Setting or switch               | Write                                                                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `write_labels`                  | `add_labels`: adds the labels of a run to its PR, at the end of the run or in step 2 of a poll.                                |
+| `write_label_descriptions`      | `describe_label`: sets the description of a label of a `[[repo.tag]]`, in step 2 of a poll.                                    |
+| `apply_to_github` of a reviewer | `set_person`: adds or removes the reviewer as an assignee, or makes or removes the review request for the reviewer, in a push. |
 
-There is no label removal, comment, close, approval or assignee change. The `Writer` reads the
-setting from the database just before each write, so a change applies with no restart. While the
-setting is off, it raises and asks for no token. While `write_labels` is off, each run stores the
-labels that it would add. The writes need a GitHub App. With none, the settings have no effect, and
-`/settings` shows them disabled. An app is never a reviewer, so the PR facts do not count its labels
-as human.
+There is no label removal, comment, close or approval. The `Writer` reads the setting or the switch
+from the database just before each write, so a change applies with no restart. While it is off, the
+`Writer` raises and asks for no token. While `write_labels` is off, each run stores the labels that
+it would add. The writes need a GitHub App. With none, the settings and the switches have no effect,
+and `/settings`, `/me` and `/queues` show them disabled. An app is never a reviewer, so the PR facts
+do not count its labels, assignees and review requests as human.
+
+A push (`triage.push.push`) makes GitHub follow the assignments of the reviewers whose switch is on.
+`triage.assigner.github_changes` compares the open assignments that are not `human` with the
+`on_github` rows, for each open PR of the config:
+
+- Assignee: each such assignment needs one. The push adds it if there is no row.
+- Review request: each such assignment that is `active` needs one. The push makes it if there is no
+  row, or if the row is older than `active_since`. While `other_reviewer` is set, it makes none.
+- A draft gets no addition.
+- A row that no assignment needs goes. If the bot added the value, and no person set it again after
+  that (by the PR facts), the push removes it from GitHub first.
+
+An `on_github` row has `added` 1 if the bot added the value, else 0: the value was there before, or
+GitHub refused it. The bot never removes a value with `added` 0. A person who removes an assignee or
+a review request of the bot wins: the row stays, so the bot does not add it again. Only an
+`active_since` after the row, such as after "Keep" or a new review request for the co-reviewer,
+makes the bot request the review again. A reviewer whose switch is off gets no write, also no
+removal, and the rows stay. A closed or merged PR gets no write.
+
+For each PR with a change, the push reads the state, the assignees and the requested reviewers from
+GitHub with the client that can only read. It makes no write if the PR is not open, for an addition
+to a draft, and for a value that is already as needed. It changes a row only after GitHub answered.
+A 422, or an answer that does not show the change, is a refusal: one warning in the log, and no
+other try. The `Writer` never sends a write again by itself.
 
 ### Stop of the other commands
 
@@ -262,7 +304,7 @@ of the daemon for the row of a run whose end could not be written.
 
 | Command                                                        | Function                                                                                                                                                                |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `serve [--host H] [--port N] [--dev-login LOGIN] [--web-only]` | The service: the web UI, and a loop of a poll, the assigner steps and a sleep. `--web-only` has no loop and makes no model run.                                         |
+| `serve [--host H] [--port N] [--dev-login LOGIN] [--web-only]` | The service: the web UI, and a loop of a poll, the assigner steps and a sleep. `--web-only` has no loop, and makes no model run and no GitHub write.                    |
 | `poll [--max-runs N] [--max-concurrent-runs N]`                | One poll, and no assigner step. `--max-runs N` (0 or more) makes at most N runs of any trigger. `--max-concurrent-runs N` (1 to 16) replaces the setting for this poll. |
 | `run <owner/name> <n> [--dry-run]`                             | Refreshes one PR's facts and makes one `manual` run on it, with no due or budget check.                                                                                 |
 | `labels`                                                       | Prints each label whose description on GitHub is not the one of the config. It takes no lock.                                                                           |
@@ -271,7 +313,7 @@ of the daemon for the row of a run whose end could not be written.
 One poll:
 
 1. Refresh the PR facts of each repository (see "PR facts").
-2. The GitHub writes that are on, with no model run. `write_label_descriptions`: `describe_label`
+2. The writes of labels that are on, with no model run. `write_label_descriptions`: `describe_label`
    sets each label description that is not the one of the config. `write_labels`: for each open PR
    whose newest `ok` run is on the current head and has `labels.applied` false, `add_labels` adds
    its `labels.new` (see "Labels").
@@ -360,10 +402,13 @@ runs, the count of each end state. The daemon logs each sleep.
 - A `ClaudeError` of the CLI itself (such as a lost login, an `init` event that does not match, or
   an error result with the subtype `success`) stores a failed run with the error prefix `cli: ` and
   stops the poll.
-- An error of one PR in the facts refresh or in step 2 is logged, and the poll goes on to the next
-  PR. The same goes for the label descriptions of one repository. When a batch read of the refresh
-  fails, the refresh reads each of its PRs alone. If at least 3 PR reads of a repository fail and
-  more than half of them, the refresh raises `facts.Outage`, which stops the poll.
+- An error that stops a poll also stops a push. The push loop logs it, and the next push tries
+  again.
+- An error of one PR in the facts refresh, in step 2 or in a push is logged, and the poll or the
+  push goes on to the next PR. The same goes for the label descriptions of one repository. When a
+  batch read of the refresh fails, the refresh reads each of its PRs alone. If at least 3 PR reads
+  of a repository fail and more than half of them, the refresh raises `facts.Outage`, which stops
+  the poll.
 - Each other error stores a failed run of the PR. For example: a GraphQL error, an HTTP 5xx (after
   three tries of a 502, 503 or 504), a git error or timeout, a task error of the CLI (a timeout, the
   output size limit, an error result of another subtype, a prompt that is too long, a call of a tool
@@ -831,9 +876,10 @@ Definitions:
   `generated_paths`: the source files. `size_test` and `size_generated` are the sums of the other two
   classes. The priority uses only `size`. A refresh also reads each open PR with no `size_test`.
 - `ready_at`: the time of the last `ReadyForReviewEvent`, or the creation time if there is none.
-- `human`: true for a label or an assignee if the newest event that set it has a `User` actor that
-  is not the login of the overseer's token (GraphQL `viewer`), or if there is no such event. If the
-  viewer is in `[[reviewer]]`, its events count as human too.
+- `human`: true for a label or an assignee if the newest event that set it, and for a review request
+  if its event, has a `User` actor that is not the login of the overseer's token (GraphQL
+  `viewer`), or if there is no such event. If the viewer is in `[[reviewer]]`, its events count as
+  human too. A stored review request with no `human` is of a person.
 - `reviews`: no pending review, and no review that only answers threads: GitHub makes a `COMMENTED`
   review for each inline reply. `head` is the commit that the review is of.
 - Login comparisons ignore case everywhere.
@@ -854,16 +900,17 @@ limits are in memory.
 - `pr`, `label` and `refresh` rows follow GitHub at each refresh. A `request` row lives until its
   run ends or its PR is not open. `setting` and `reviewer` rows change only through
   `triage.assigner.init` and the web UI, each change with an `audit` row. An `assignment` row
-  changes only by the rules of "Assignment", each change with an `audit` row.
+  changes only by the rules of "Assignment", each change with an `audit` row. `on_github` rows
+  change only in a push.
 - `usage` has at most one row; each good read replaces it. `daemon` has at most one row; each
   check-in replaces it.
 - The classification of a PR is its newest `ok` run, on any head.
 - Each table is made with `CREATE TABLE IF NOT EXISTS`, so a changed table does not change in an old
   database. `store.init` adds the later columns `size_test` and `size_generated` of `pr`, and
-  `triage.assigner.init` the later columns `theme`, `schedule` and `resumed_at` of `reviewer` and
-  `other_reviewer` of `assignment`. There is no other migration: after another change of a table,
-  delete `var/triage.sqlite`. The PR facts come back at the next poll, but the run history, the
-  settings, the assignments, the dispatches and the audit log are lost.
+  `triage.assigner.init` the later columns `theme`, `schedule`, `resumed_at` and `apply_to_github`
+  (0) of `reviewer` and `other_reviewer` of `assignment`. There is no other migration: after another
+  change of a table, delete `var/triage.sqlite`. The PR facts come back at the next poll, but the
+  run history, the settings, the assignments, the dispatches and the audit log are lost.
 
 `triage.assigner.init` inserts each missing setting and each missing reviewer from the config, with
 an `audit` row (actor `config`). It never overwrites a database value. A new reviewer row gets the
@@ -931,7 +978,8 @@ A PR is in the pool if each of these is true, checked in this order:
 - It has no assignment that is not `ended`.
 - `simulate_no_assignments` is true, or the PR has no GitHub assignee.
 - It does not wait on its author: no reviewer of `[[reviewer]]` has a newest review, less the
-  `COMMENTED` ones, with state `CHANGES_REQUESTED` and no review request for that reviewer after it.
+  `COMMENTED` ones, with state `CHANGES_REQUESTED` and no review request of a person for that
+  reviewer after it.
 - It is of a maintainer, or the share of its category is above 0.
 
 Failing CI and merge conflicts do not take a PR out of the pool. A PR whose newest run failed uses
@@ -1035,7 +1083,7 @@ several picks, a PR's chance to be in the dispatch is not in proportion to its w
 A maintainer can change any assignment that is not `ended` and not `human` from the web UI. Each
 function runs in one `BEGIN IMMEDIATE` transaction, writes an `audit` row with the maintainer's
 login for each change, and refuses with a message, with no change, if a rule fails. None writes to
-GitHub.
+GitHub: the next push does ("GitHub writes").
 
 - `give_back(db, id, actor, now, block=False)`: "Return" ends the assignment as `returned`;
   with `block`, "Return and block" ends it as `given_back`, which blocks the reviewer. For a
@@ -1089,13 +1137,14 @@ before it:
 2. `active`, and the reviewer has a review after `active_since`: `reviewed`. A review of the
    co-reviewer also counts for its partner, so it clears both. A review of the partner, who has no
    write access, clears only its own assignment.
-3. `reviewed`, and a review request for the reviewer is after the newest review that rule 2 counts:
-   `active`, and `active_since` is the time of the request. If the co-reviewer has a review after
-   `active_since`, a request for one of the two brings both back. This never ends another
-   assignment of the reviewer. A reviewer over the limit gets no more PRs until under it.
+3. `reviewed`, and a review request of a person for the reviewer is after the newest review that
+   rule 2 counts: `active`, and `active_since` is the time of the request. If the co-reviewer has a
+   review after `active_since`, a request for one of the two brings both back. This never ends
+   another assignment of the reviewer. A reviewer over the limit gets no more PRs until under it.
 4. `active` and not `human`: `other_reviewer` becomes the reviewer with the newest review after
    `active_since`, of any state, among those with `write = true` that did not write the PR and have
-   no open assignment on it. It becomes null if there is none. Rule 2 also clears it.
+   no open assignment on it. It becomes null if there is none. A review before the newest review
+   request of a person for the reviewer of the assignment does not count. Rule 2 also clears it.
 5. `active`, not `human`, no `other_reviewer`, not a draft, `expire_days` above 0, and
    `active_since` and `ready_at` more than `expire_days` days ago: end it (`expired`).
 
@@ -1296,12 +1345,12 @@ of both, and the "Refresh" button.
 | `POST /assignment/{id}/move`                       | maintainer | `triage.assigner.move` of the assignment to the `reviewer` of the body.                                                                                              |
 | `POST /refresh`                                    | maintainer | `facts.refresh`, then the assigner sync. The button is on `/queue` and each PR page.                                                                                 |
 | `GET /status`                                      | maintainer | The system state, the daemon and its jobs, the Claude subscription use, the usage limits and the storage.                                                            |
-| `GET /queues`                                      | maintainer | The queue of each reviewer, with a link to it, and their limit, time zone, refill days and pause.                                                                    |
+| `GET /queues`                                      | maintainer | The queue of each reviewer, with a link to it, and their limit, time zone, refill days, pause and "Apply assignments to GitHub".                                     |
 | `POST /queues/fill-all`                            | maintainer | The assigner sync, then a `fill` dispatch for each reviewer that is not paused, in the `dispatch_order`, by the logged-in maintainer.                                |
 | `POST /queues/clear-all`                           | maintainer | `clear`: end all assignments except the `human` ones. The button asks for a second click.                                                                            |
 | `POST /queues/reviewers`                           | maintainer | The fields of any reviewer: the body maps `login.field` to a value, with the fields of `/me` but not `theme`.                                                        |
 | `POST /queues/{login}/fill`                        | maintainer | A `fill` dispatch for a reviewer that is not paused, by the logged-in maintainer.                                                                                    |
-| `GET /me`, `POST /me`                              | maintainer | Own `queue_limit` (0 to 50), `timezone` (an IANA name), `schedule`, `paused` (`"0"` or `"1"`) and `theme` (`system`, `light` or `dark`).                             |
+| `GET /me`, `POST /me`                              | maintainer | Own `queue_limit` (0 to 50), `timezone` (an IANA name), `schedule`, `paused` and `apply_to_github` (`"0"` or `"1"`) and `theme` (`system`, `light` or `dark`).       |
 | `GET /settings`, `POST /settings`                  | maintainer | Each setting, with a chart of the shares, and the chart and the formula of each factor. The GitHub writes are checkboxes; with no GitHub App, they are disabled.     |
 | `GET /audit`                                       | maintainer | The newest 500 audit rows.                                                                                                                                           |
 | `GET /dispatches`, `GET /dispatches/{id}`          | maintainer | The newest 500 dispatches; one dispatch with all its stored data and its replay result.                                                                              |
@@ -1350,8 +1399,9 @@ in `var/triage.sqlite`: maintainers change them in the web UI, and the audit log
 The settings are the keys of `[defaults]` (`config.SETTINGS`: the category shares, the factor
 settings, `queue_limit`, `dispatch_hour`, `expire_days`, `max_session_percent`,
 `max_weekly_percent`, `max_concurrent_runs`, `write_labels` and `write_label_descriptions`) and each
-reviewer's queue limit, time zone, schedule, pause and theme. `[defaults]` and `[[reviewer]]` give
-their start values; a schedule starts as `daily` and a theme as `system`. A page with no maintainer
+reviewer's queue limit, time zone, schedule, pause, theme and "Apply assignments to GitHub".
+`[defaults]` and `[[reviewer]]` give their start values; a schedule starts as `daily`, a theme as
+`system`, and "Apply assignments to GitHub" as off. A page with no maintainer
 (the public view) and the 404 of an unknown path use `system`. `README.md`, "What you can change",
 maps each file to what it controls, and `README.md`, "Run it", lists the environment variables.
 
@@ -1387,7 +1437,6 @@ positive integer, an unknown time zone, a `[defaults]` that does not have exactl
 
 ## Not built
 
-- The GitHub assignee write. When writes are on, the bot will set the assignee field.
 - Routing rules: which reviewer gets which kind of PR. They are not decided. The proposal: a rule in
   the config gives a label or a path to one or more owners, such as `feature: raytracing`. A PR that
   matches goes to its owners before the draw, in their queue limit. After some days with no owner,

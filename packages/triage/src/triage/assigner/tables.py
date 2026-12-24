@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS reviewer (
   paused INTEGER NOT NULL DEFAULT 0,
   theme TEXT NOT NULL DEFAULT 'system',   -- of `THEMES`
   schedule TEXT NOT NULL DEFAULT 'daily',  -- of `SCHEDULES`
-  resumed_at TEXT NOT NULL DEFAULT ''     -- the end of the last pause or `never` schedule, or ''
+  resumed_at TEXT NOT NULL DEFAULT '',    -- the end of the last pause or `never` schedule, or ''
+  apply_to_github INTEGER NOT NULL DEFAULT 0  -- 1: the bot writes their assignments to GitHub
 );
 
 CREATE TABLE IF NOT EXISTS dispatch (
@@ -67,6 +68,17 @@ CREATE TABLE IF NOT EXISTS assignment (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS assignment_open ON assignment (repo, number, reviewer)
   WHERE state != 'ended';
+
+CREATE TABLE IF NOT EXISTS on_github (
+  repo TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  reviewer TEXT NOT NULL COLLATE NOCASE,
+  kind TEXT NOT NULL CHECK (kind IN ('assignee', 'review_request')),
+  at TEXT NOT NULL,                -- when the push stored the row
+  added INTEGER NOT NULL,          -- 1: the bot added it; 0: it was there before, or GitHub
+                                   -- refused it, so the bot never removes it
+  PRIMARY KEY (repo, number, reviewer, kind)
+);
 
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY,
@@ -158,11 +170,14 @@ def init(db: sqlite3.Connection, cfg) -> None:
     with store.write(db):
         # `SCHEMA` does not change a table that exists.
         columns = {c["name"] for c in db.execute("PRAGMA table_info(reviewer)")}
-        for name, default in (("theme", "system"), ("schedule", "daily"), ("resumed_at", "")):
+        for name, sql_type in (
+            ("theme", "TEXT NOT NULL DEFAULT 'system'"),
+            ("schedule", "TEXT NOT NULL DEFAULT 'daily'"),
+            ("resumed_at", "TEXT NOT NULL DEFAULT ''"),
+            ("apply_to_github", "INTEGER NOT NULL DEFAULT 0"),
+        ):
             if name not in columns:
-                db.execute(
-                    f"ALTER TABLE reviewer ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'"
-                )
+                db.execute(f"ALTER TABLE reviewer ADD COLUMN {name} {sql_type}")
         columns = {c["name"] for c in db.execute("PRAGMA table_info(assignment)")}
         if "other_reviewer" not in columns:
             db.execute("ALTER TABLE assignment ADD COLUMN other_reviewer TEXT")
@@ -190,6 +205,7 @@ def init(db: sqlite3.Connection, cfg) -> None:
                 "paused": False,
                 "theme": "system",
                 "schedule": "daily",
+                "apply_to_github": False,
             }
             audit(db, at, "config", "reviewer", r.login, None, new)
 
@@ -273,6 +289,7 @@ def reviewers(db: sqlite3.Connection, cfg) -> list[dict]:
                 "theme": row["theme"],
                 "schedule": row["schedule"],
                 "resumed_at": row["resumed_at"],
+                "apply_to_github": bool(row["apply_to_github"]),
                 "write": r.write,
                 "active": n,
                 "free": row["queue_limit"] - n,
@@ -305,6 +322,7 @@ def set_reviewer(
     paused: bool | None = None,
     theme: str | None = None,
     schedule: str | None = None,
+    apply_to_github: bool | None = None,
 ) -> None:
     """Change the fields of the database row of a reviewer that are not None.
 
@@ -327,13 +345,14 @@ def set_reviewer(
         "paused": paused,
         "theme": theme,
         "schedule": schedule,
+        "apply_to_github": apply_to_github,
     }
     with store.write(db):
         row = find_reviewer_row(db, login)
         old = {k: row[k] for k in changes}
-        old["paused"] = bool(row["paused"])
         new = old | {k: v for k, v in changes.items() if v is not None}
-        new["paused"] = bool(new["paused"])
+        for key in ("paused", "apply_to_github"):
+            old[key], new[key] = bool(old[key]), bool(new[key])
         if old == new:
             return
         cols = dict(new)

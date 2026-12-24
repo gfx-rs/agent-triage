@@ -61,6 +61,18 @@ def test_rule_2_review_after_active_since(db, cfg, add_pr, now):
     )
 
 
+def test_rule_3_ignores_a_request_of_the_bot(db, cfg, add_pr, now):
+    review = {"by": "alice", "at": "2026-12-13T00:00:00Z", "state": "COMMENTED"}
+    ask = {"by": "bot", "reviewer": "alice", "at": "2026-12-14T00:00:00Z", "human": False}
+    add_pr(1, reviews=[review], requests=[ask])
+    a = assign(db, 1, state="reviewed")
+    assigner.sync(db, cfg, now)
+    assert get(db, a)["state"] == "reviewed"
+    add_pr(1, reviews=[review], requests=[ask | {"human": True}])
+    assigner.sync(db, cfg, now)
+    assert get(db, a)["state"] == "active"
+
+
 def test_rule_3_re_request_reactivates_and_ends_nothing(db, cfg, add_pr, now):
     review = {"by": "alice", "at": "2026-12-13T00:00:00Z", "state": "COMMENTED"}
     early = {"by": "carol", "reviewer": "alice", "at": "2026-12-12T06:00:00Z"}

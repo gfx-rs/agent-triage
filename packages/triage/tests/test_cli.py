@@ -188,21 +188,27 @@ def test_no_child_process_gets_a_secret(cfg, calls, monkeypatch):
 def test_serve(cfg, calls, monkeypatch, web_only):
     monkeypatch.setattr(service, "serve", lambda *args: calls.append(args))
     monkeypatch.setattr(service, "run_loop", lambda *args: calls.append(args))
+    monkeypatch.setattr(service, "run_push", lambda *args: calls.append(args))
     argv = ["serve", "--dev-login", "EVE", "--host", "0.0.0.0", "--port", "1"]
     cli.main(argv + ["--web-only"] * web_only)
-    [(app, host, port, wake, loop)] = calls
+    [(app, host, port, (wake, wake_push), loops)] = calls
     assert (host, port) == ("0.0.0.0", 1)
     state = app.app.state
     # With no GitHub App, the reads of the web UI go through the client of the loop.
     assert (state.dev_login, state.github, state.can_write) == ("eve", "client read-token", False)
-    assert state.wake is wake
+    assert state.wake is wake and state.wake_push is wake_push
+    # Only the two loops get the `Writer`.
+    assert not any(hasattr(value, "token") for value in state._state.values())
     if web_only:
-        assert loop is None
+        assert loops == {}
         return
-    loop()
-    _, client, token, writer, loop_wake = calls[1]
+    assert list(loops) == ["daemon", "push"]
+    for loop in loops.values():
+        loop()
+    _, client, token, writer, *events = calls[1]
     assert (client, token(), writer.token) == ("client read-token", "read-token", None)
-    assert loop_wake is wake
+    assert events == [wake, wake_push]
+    assert calls[2] == (cfg, client, writer, wake_push)
 
 
 def test_no_variable_turns_dev_login_on(calls, monkeypatch):

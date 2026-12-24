@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from conftest import WRITES, FakeClient, set_writes
-from triage import claude, github
+from triage import assigner, claude, github
 from triage_mcp.github import GraphQLError
 
 
@@ -180,6 +180,29 @@ def test_the_writer_makes_no_token_while_the_setting_is_off(cfg, db):
         with pytest.raises(RuntimeError, match=f"{setting} is off"):
             write(hub)
     assert sent == []
+
+
+def test_the_writer_makes_no_token_while_the_switch_of_the_person_is_off(cfg, db):
+    set_writes(db, cfg, *WRITES)
+    # The settings and the switch of another person do not turn the write on.
+    assigner.set_reviewer(db, cfg, "Dan", apply_to_github=True, actor="eve")
+    changes = [
+        assigner.Change("o/r", 1, "eve", kind, add, ours=True)
+        for kind in github.Writer.PERSON
+        for add in (True, False)
+    ]
+    hub, sent = writer()
+    asked = []
+    hub.token = lambda: asked.append("token") or "write-token"
+    for change in changes:
+        with pytest.raises(RuntimeError, match="apply_to_github of eve is off"):
+            hub.set_person(db, change)
+    assigner.set_reviewer(db, cfg, "eve", apply_to_github=True, actor="eve")
+    hub.token = None
+    for change in changes:
+        with pytest.raises(RuntimeError, match="apply_to_github of eve is off"):
+            hub.set_person(db, change)
+    assert asked == sent == []
 
 
 def test_the_client_refuses_a_mutation_and_stops():

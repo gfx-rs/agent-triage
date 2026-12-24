@@ -55,8 +55,10 @@ def test_pool_rules(db, cfg, add_pr, add_run, now):
         "the share of its category is 0",
         "no PR facts",
     ]
-    # A later request for the reviewer ends the wait.
+    # A later request of a person for the reviewer ends the wait. One of the bot does not.
     later = {"by": "carol", "reviewer": "Alice", "at": "2026-12-13T00:00:00Z"}
+    add_pr(7, reviews=[review], requests=[later | {"human": False}])
+    assert reason(db, cfg, 7, now).startswith("waits on its author")
     add_pr(7, reviews=[review], requests=[later])
     assert reason(db, cfg, 7, now) is None
     assert [e["number"] for e in assigner.pool(db, cfg, now)] == [7, 8]

@@ -30,6 +30,12 @@
 </div>
 </fieldset>
 <fieldset class="card">
+<legend>GitHub writes{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</legend>
+<div class="field check">
+<label><input type="checkbox" name="apply_to_github" value="1"{% if me.apply_to_github %} checked{% endif %}{% if not can_write %} disabled{% endif %}> Apply assignments to GitHub</label>
+</div>
+</fieldset>
+<fieldset class="card">
 <legend>Appearance</legend>
 <div class="field">
 <label for="theme">Theme</label>

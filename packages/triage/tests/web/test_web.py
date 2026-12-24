@@ -121,7 +121,11 @@ class NoGitHub:
 
 def create_app(cfg, **options):
     """The app with no GitHub App and no way to GitHub."""
-    options = {"wake": threading.Event(), "can_write": False} | options
+    options = {
+        "wake": threading.Event(),
+        "wake_push": threading.Event(),
+        "can_write": False,
+    } | options
     return web.create_app(cfg, store.path(cfg), NoGitHub(), **options)
 
 
@@ -980,6 +984,41 @@ def test_the_github_writes(client, github, db):
     assert post(client, "/settings", {"write_labels": "0"}).json() == changed
 
 
+def test_the_switch_of_each_reviewer(client, github, db, cfg):
+    log_in(client, github, "bob")
+    boxes = {
+        "/me": '<input type="checkbox" name="apply_to_github" value="1"',
+        "/queues": '<input name="Bob.apply_to_github" type="checkbox" value="1"',
+    }
+    for path, box in boxes.items():
+        page = client.get(path).text
+        assert "No GitHub App" in page and f"{box} disabled" in page, path
+    client.app.app.state.can_write = True
+    assert post(client, "/me", {"apply_to_github": "1"}).json() == {"ok": True}
+    on = [r["login"] for r in assigner.reviewers(db, cfg) if r["apply_to_github"]]
+    assert on == ["Bob"]
+    for path, box in boxes.items():
+        page = client.get(path).text
+        assert "No GitHub App" not in page and f"{box} checked" in page, path
+        assert "disabled" not in page.split(box)[1].split(">")[0], path
+
+
+def test_each_post_that_succeeds_wakes_the_push(client, github, db):
+    log_in(client, github)
+    token = csrf(client)
+    wake = client.app.app.state.wake_push
+    wake.clear()
+    client.get("/me")
+    for body, headers in (({"queue_limit": "51"}, token), ({"queue_limit": "5"}, "wrong")):
+        assert post(client, "/me", body, headers).status_code in (403, 422)
+    assert not wake.is_set()
+    add_pr(db, 1)
+    for path, body in ((f"/pr/{REPO}/1/assign", {"reviewer": "alice"}), ("/queue/fill", {})):
+        assert post(client, path, body, token).status_code == 200
+        assert wake.is_set(), path
+        wake.clear()
+
+
 def test_one_field_saves(client, github, db, cfg):
     log_in(client, github, "bob")
     token = csrf(client)
@@ -1180,6 +1219,7 @@ def test_reviewer_fields_of_someone_else(client, github, db, cfg):
     row = "SELECT * FROM reviewer WHERE login = 'Bob'"
     before = dict(db.execute(row).fetchone())
     changes = {"queue_limit": "7", "timezone": "UTC", "schedule": "weekly", "paused": "1"}
+    changes["apply_to_github"] = "1"
     for field, value in changes.items():
         assert post(client, "/queues/reviewers", {f"Bob.{field}": value}, token).status_code == 200
     page = client.get("/queues").text.split('name="Bob.timezone"')[1].split("</tr>")[0]
@@ -1188,11 +1228,12 @@ def test_reviewer_fields_of_someone_else(client, github, db, cfg):
     assert 'name="Bob.paused" type="checkbox" value="1" checked' in page
     bob = dict(db.execute(row).fetchone())
     new = {"queue_limit": 7, "timezone": "UTC", "schedule": "weekly", "paused": 1}
+    new["apply_to_github"] = 1
     assert bob == before | new
     audit = db.execute(
         "SELECT actor, subject FROM audit WHERE kind = 'reviewer' AND actor != 'config'"
     ).fetchall()
-    assert [tuple(r) for r in audit] == [("alice", "Bob")] * 4
+    assert [tuple(r) for r in audit] == [("alice", "Bob")] * 5
     for key, value, message in [
         ("bob.queue_limit", "2.5", "Queue limit must be an integer"),
         ("bob.queue_limit", "51", "integer 0 to 50"),
@@ -1200,6 +1241,7 @@ def test_reviewer_fields_of_someone_else(client, github, db, cfg):
         ("bob.timezone", "Mars/Base", "Mars/Base is not an IANA time zone"),
         ("bob.schedule", "hourly", "Refill must be one of daily"),
         ("bob.paused", "yes", "Paused must be 0 or 1"),
+        ("bob.apply_to_github", "yes", "Apply assignments to GitHub must be 0 or 1"),
         ("bob.theme", "dark", "theme is not a field"),
         ("bob", "3", "bob is not a field"),
         ("eve.queue_limit", "3", "eve is not a reviewer"),
@@ -1924,7 +1966,10 @@ def test_live_regions_are_on_maintainer_pages_only(client, github, db):
 def test_the_audit_page_shows_each_field_of_a_reviewer(client, github, db):
     log_in(client, github)
     assert post(client, "/me", {"paused": "1"}).json() == {"ok": True}
-    assert "paused: true\ntheme: system\nschedule: daily</span></td>" in client.get("/audit").text
+    assert (
+        "paused: true\ntheme: system\nschedule: daily\napply_to_github: false</span></td>"
+        in client.get("/audit").text
+    )
 
 
 def test_each_page_has_the_time_of_its_data(client, github, db):

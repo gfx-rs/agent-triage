@@ -63,6 +63,8 @@ def test_row(cfg):
     requested = [
         {"createdAt": "9", "actor": user("alice"), "requestedReviewer": user("dan")},
         {"createdAt": "10", "actor": None, "requestedReviewer": {"__typename": "Team"}},
+        {"createdAt": "11", "actor": user(VIEWER), "requestedReviewer": user("eve")},
+        {"createdAt": "12", "actor": user("ci", "Bot"), "requestedReviewer": user("eve")},
     ]
     reviews = [
         review("dan", "CHANGES_REQUESTED", "11"),
@@ -111,7 +113,11 @@ def test_row(cfg):
             {"by": "dan", "at": "14", "state": "COMMENTED", "head": "c"},
             {"by": "dan", "at": "15", "state": "APPROVED", "head": "c"},
         ],
-        "requests": [{"by": "alice", "reviewer": "dan", "at": "9"}],
+        "requests": [
+            {"by": "alice", "reviewer": "dan", "at": "9", "human": True},
+            {"by": VIEWER, "reviewer": "eve", "at": "11", "human": False},
+            {"by": "ci", "reviewer": "eve", "at": "12", "human": False},
+        ],
     }
     assert json.loads(row["files"]) == ["core/a.rs", "tests/a.rs", "Cargo.lock", "b.rs"]
     assert (row["size_test"], row["size_generated"]) == (100, 100)

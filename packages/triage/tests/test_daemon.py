@@ -699,9 +699,12 @@ def test_a_wake_ends_the_sleep(cfg, db, fakes):
             timer.join()
 
     # The first wake makes the requested run, and the second one, after a stop, ends the loop.
-    daemon.daemon(db, cfg, None, "t", OFF, Wake())
+    wake_push = threading.Event()
+    daemon.daemon(db, cfg, None, "t", OFF, Wake(), wake_push)
     assert fakes.runs == [(1, "manual")]
     assert sleeps == [cfg.poll_minutes * 60] * 2
+    # The assigner steps wake the push.
+    assert wake_push.is_set()
     assert db.execute("SELECT step FROM daemon").fetchone()[0] == "stopped"
 
 
@@ -719,7 +722,7 @@ def test_the_daemon_ends_a_run_whose_end_was_not_written(cfg, db, fakes, monkeyp
         raise Stop
 
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep))
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
     assert store.runs(db, SLUG, 1)[0]["error"] == "interrupted"
 
 
@@ -785,7 +788,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
         sleep(seconds)
 
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep_and_look))
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep_and_look), threading.Event())
     # A failed step shows until it ends with no error.
     assert asleep == [
         ("sleep", cfg.poll_minutes, '["docs"]'),
@@ -829,7 +832,7 @@ def test_the_dispatches_wait_for_the_first_runs(cfg, db, fakes, monkeypatch):
 
     # The retry of #2 stays due. It does not hold the dispatches.
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep))
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
     assert calls == ["sleep", "dispatches", "sleep"]
 
 
@@ -850,7 +853,7 @@ def test_daemon_sleeps_when_the_budget_blocks_the_next_run(cfg, db, fakes, monke
 
     # The first runs have no budget. The retry run of #3 is due, but the budget blocks it.
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep))
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
     assert fakes.runs == [(1, "first"), (2, "first")]
     assert [(pr["number"], t) for pr, t in daemon.due(db, cfg, NOW)] == [
         (1, "retry"),
@@ -877,7 +880,7 @@ def test_each_run_handed_out_is_a_check_in(cfg, db, fakes, monkeypatch):
         raise Stop
 
     with pytest.raises(Stop):
-        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep))
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
     assert steps == ["PRs", "runs", "runs", "runs", "dispatches", "sleep", None]
 
 

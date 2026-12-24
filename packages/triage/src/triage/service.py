@@ -1,4 +1,5 @@
-"""The service: the web UI in the main thread and the daemon loop in one background thread.
+"""The service: the web UI in the main thread, and the daemon loop and the push loop in one
+background thread each.
 
 See DESIGN.md, "Processes".
 """
@@ -8,11 +9,11 @@ import logging
 import multiprocessing
 import signal
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 
 import uvicorn
 
-from . import claude, daemon, github, store
+from . import claude, daemon, github, push, store
 from .config import Config
 
 log = logging.getLogger(__name__)
@@ -36,26 +37,50 @@ def run_loop(
     read_token: Callable[[], str],
     writer: github.Writer,
     wake: threading.Event,
+    wake_push: threading.Event,
 ) -> None:
     """Run the daemon loop on its own database connection. An error that ends it is logged."""
     try:
         with contextlib.closing(store.connect(store.path(cfg))) as db:
-            daemon.daemon(db, cfg, client, read_token, writer, wake)
+            daemon.daemon(db, cfg, client, read_token, writer, wake, wake_push)
     except claude.Stopped:
         pass
     except BaseException:
         log.exception("an error ended the daemon loop")
 
 
-def serve(
-    app, host: str, port: int, wake: threading.Event, loop: Callable[[], None] | None
+def run_push(
+    cfg: Config, client: github.Client, writer: github.Writer, wake: threading.Event
 ) -> None:
-    """Serve `app`, with `loop` in a background thread if it is not None, until SIGINT, SIGTERM or
-    SIGHUP. Then set `claude.STOP` and `wake`, and join the thread."""
+    """Loop on its own database connection: push, then sleep until `wake` is set or `poll_minutes`
+    are over. An error of a push is logged. Return when `claude.STOP` is set."""
+    with contextlib.closing(store.connect(store.path(cfg))) as db:
+        while not claude.STOP.is_set():
+            try:
+                push.push(db, cfg, client, writer)
+            except claude.Stopped:
+                return
+            except Exception:
+                log.exception("the push of the assignments stopped")
+            wake.wait(cfg.poll_minutes * 60)
+            # Before the push reads the database, so that no later wake is lost.
+            wake.clear()
+
+
+def serve(
+    app,
+    host: str,
+    port: int,
+    wakes: Collection[threading.Event],
+    loops: Mapping[str, Callable[[], None]],
+) -> None:
+    """Serve `app`, with each of `loops` in a background thread of its name, until SIGINT, SIGTERM
+    or SIGHUP. Then set `claude.STOP` and each of `wakes`, and join the threads."""
 
     def stop() -> None:
         claude.STOP.set()
-        wake.set()
+        for wake in wakes:
+            wake.set()
 
     config = uvicorn.Config(
         app, host=host, port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1"
@@ -64,17 +89,18 @@ def serve(
     # uvicorn handles the other two. With `nohup`, SIGHUP stays ignored.
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
         signal.signal(signal.SIGHUP, server.handle_exit)
-    thread = threading.Thread(target=loop, name="daemon") if loop else None
+    threads = [threading.Thread(target=loop, name=name) for name, loop in loops.items()]
     try:
-        if thread:
+        for thread in threads:
             thread.start()
         # uvicorn raises the signal again when the server has stopped.
         with contextlib.suppress(KeyboardInterrupt):
             server.run()
     finally:
         stop()
-        while thread and thread.is_alive():
-            # The workers of a doc build do not see `claude.STOP`.
-            for worker in multiprocessing.active_children():
-                worker.terminate()
-            thread.join(0.5)
+        for thread in threads:
+            while thread.is_alive():
+                # The workers of a doc build do not see `claude.STOP`.
+                for worker in multiprocessing.active_children():
+                    worker.terminate()
+                thread.join(0.5)

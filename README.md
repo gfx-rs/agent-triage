@@ -5,7 +5,8 @@ PR that is ready for review and classifies it: bug or enhancement, WebGPU or nat
 wgpu-native PR is native), free tags, a security flag. A fixed formula turns that and the PR facts
 into a weight, and a weighted random dispatch gives PRs to reviewers. The LLM also reviews the code,
 for the public PR page. The model cannot write, assign or set a priority. At the start,
-nothing writes to GitHub: a maintainer turns on each write in the settings.
+nothing writes to GitHub: a maintainer turns on the label writes in the settings, and the assignment
+writes for each reviewer.
 
 `DESIGN.md` is the full contract. This file is the short tour.
 
@@ -51,7 +52,7 @@ For what config and settings are, see `DESIGN.md`, "Config".
 | Top-level keys                         | The run budget, retries, model, effort and token limits.                                                |
 | `[defaults]`                           | The start values of the settings.                                                                       |
 | Web UI, `/settings`                    | The settings: priority, queue limit, dispatch hour, expiry, usage limits, parallel runs, GitHub writes. |
-| Web UI, `/me`                          | Your own queue limit, time zone, refill days, pause and theme.                                          |
+| Web UI, `/me`                          | Your own queue limit, time zone, refill days, pause, theme and "Apply assignments to GitHub".           |
 | Web UI, `/queues`                      | The same for each reviewer, but not the theme; fill or clear all queues.                                |
 
 ## Why it is safe
@@ -69,12 +70,14 @@ The design assumes that a PR author steers the model. These hold even then:
   `GH_READ_TOKEN`), through a 0600 file. The `claude` process gets no token, no built-in tools and
   no settings. With no app and no `GH_READ_TOKEN`, the MCP server gets your own token, which can
   possibly write.
-- There are two GitHub writes, each with a setting that is off at the start. One sets the
-  descriptions of the labels of the config. The other adds labels to PRs: only labels of the config,
-  never a virtual label, never a label that changes a CI guard or the merge
-  (`config.FORBIDDEN_LABELS`), and only the path labels while the run has an injection verdict. One
-  object (`github.Writer`) makes both, only with a GitHub App, and asks for a token that can write
-  only while the setting is on.
+- Each GitHub write is off at the start. Two have a setting: one sets the descriptions of the labels
+  of the config, and one adds labels to PRs: only labels of the config, never a virtual label, never
+  a label that changes a CI guard or the merge (`config.FORBIDDEN_LABELS`), and only the path labels
+  while the run has an injection verdict. The others have a switch for each reviewer, "Apply
+  assignments to GitHub": they add and remove the reviewer as an assignee, and make and remove the
+  review request. The bot removes only what it added. One object (`github.Writer`) makes all writes,
+  only with a GitHub App, and asks for a token that can write only while the setting or the switch
+  is on.
 - No child process inherits the login secrets or the key of the GitHub App.
 - Private fields stay private: the injection, security and serious-fix fields, and the transcript, are
   on maintainer pages only.
@@ -109,8 +112,9 @@ uv run triage serve --port 8000                   # the service: the web UI on 1
 
 Only one `serve`, `poll` or `run` can run at a time. Ctrl-C stops the service and its model runs.
 
-To write to GitHub, set up a GitHub App (below), then turn on each write at `/settings`, "GitHub
-writes". A change applies at the next write, with no restart. Deployment is not set up.
+To write to GitHub, set up a GitHub App (below). Then turn on the label writes at `/settings`,
+"GitHub writes", and "Apply assignments to GitHub" of a reviewer at `/me` or `/queues`. A change
+applies at the next write, with no restart. Deployment is not set up.
 
 The daemon loop of the service refreshes the specs once a day (`docs_hours`).
 [`../agent-docs`](../agent-docs) has the list of the specs and fetches them.
@@ -173,11 +177,11 @@ For the login of the web UI, generate a client secret and set the variables of "
 uv run triage serve --web-only --dev-login <your login>
 ```
 
-Then open `http://127.0.0.1:8000/`. `--web-only` leaves out the daemon loop, so the service makes no
-model run; without it, you get the whole service. The login must be in `[[reviewer]]`. Dev login
-skips the login app and its secrets, and logs in each request as that login: each request that
-reaches the port is a maintainer. The pages show the PRs of `var/triage.sqlite`: with an empty one,
-press "Refresh" on `/queue`, or run `poll` first.
+Then open `http://127.0.0.1:8000/`. `--web-only` leaves out the two loops, so the service makes no
+model run and no GitHub write; without it, you get the whole service. The login must be in
+`[[reviewer]]`. Dev login skips the login app and its secrets, and logs in each request as that
+login: each request that reaches the port is a maintainer. The pages show the PRs of
+`var/triage.sqlite`: with an empty one, press "Refresh" on `/queue`, or run `poll` first.
 
 `/` lists each open PR: the classified PRs by category and weight, then the others, with the time
 when the PR list was last read. "Triage now" on a PR asks for a run of it in any state, and
@@ -218,14 +222,15 @@ enhancement 1/6. In a category, a PR has a chance in proportion to its weight:
 
 The shares are settings. A wgpu-native PR is native from the config.
 
-Each reviewer has one queue for both repositories, with a limit. On the refill days
-of the reviewer, and when the reviewer presses "One more" or "Fill", a dispatch picks PRs from the
-pool. A reviewer with no write access gets a co-reviewer with write access on each pick. Each dispatch stores its seed and pool, so it can
-be replayed. On `/queue` and on a PR page, a maintainer can return a PR to the pool, return it and
-block its reviewer from it (until a maintainer clears the block on the PR page), reassign it, or
-assign a PR. If another maintainer reviews the PR first, its reviewer transfers it to them or keeps
-it. `/queue/<login>` is the queue of another maintainer. See `DESIGN.md`, "Priority", "Pool" and
-"Assignment".
+Each reviewer has one queue for both repositories, with a limit. On the refill days of the reviewer,
+and when the reviewer presses "One more" or "Fill", a dispatch picks PRs from the pool. A reviewer
+with no write access gets a co-reviewer with write access on each pick. Each dispatch stores its
+seed and pool, so it can be replayed. On `/queue` and on a PR page, a maintainer can return a PR to
+the pool, return it and block its reviewer from it (until a maintainer clears the block on the PR
+page), reassign it, or assign a PR. If another maintainer reviews the PR first, its reviewer
+transfers it to them or keeps it. For a reviewer with "Apply assignments to GitHub" on, the assignee
+and the review request on GitHub follow the assignments. `/queue/<login>` is the queue of another
+maintainer. See `DESIGN.md`, "Priority", "Pool" and "Assignment".
 
 ## Checks
 

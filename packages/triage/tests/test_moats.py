@@ -57,6 +57,18 @@ def test_only_the_writer_sends_a_mutation():
     assert found == [("github.py", "Writer")]
 
 
+def test_only_the_writer_sends_a_rest_write():
+    # The app gets its tokens and the web UI makes its login with a POST too.
+    found = set()
+    for path in Path(triage.__file__).parent.rglob("*.py"):
+        for top in ast.parse(path.read_text()).body:
+            calls = [n.func for n in ast.walk(top) if isinstance(n, ast.Call)]
+            names = {f.attr for f in calls if isinstance(f, ast.Attribute)}
+            if names & {"post", "put", "patch", "delete", "request", "send", "build_request"}:
+                found.add((path.name, getattr(top, "name", None)))
+    assert found == {("github.py", "Writer"), ("github_app.py", "AppToken"), ("auth.py", "http")}
+
+
 def test_the_web_ui_names_no_model_and_no_writer():
     allowed = {"assigner", "config", "facts", "github", "github_app", "store"}
     for path in (Path(triage.__file__).parent / "web").glob("*.py"):

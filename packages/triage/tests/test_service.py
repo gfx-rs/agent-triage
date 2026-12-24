@@ -1,5 +1,6 @@
-"""Tests of the service: the server in the main thread, the daemon loop, and the stop of both."""
+"""Tests of the service: the server in the main thread, the two loops, and the stop of all."""
 
+import functools
 import json
 import multiprocessing
 import os
@@ -10,7 +11,20 @@ import time
 import pytest
 
 from conftest import SLUG, add_pr
-from triage import classify, claude, cli, config, daemon, docs, facts, github, service, store, usage
+from triage import (
+    classify,
+    claude,
+    cli,
+    config,
+    daemon,
+    docs,
+    facts,
+    github,
+    push,
+    service,
+    store,
+    usage,
+)
 
 # The longest wait of a test. A broken build fails at it and does not hang.
 WAIT = 10
@@ -60,7 +74,8 @@ def test_a_signal_stops_the_server_and_the_runs(cfg, db, app, monkeypatch, name)
     monkeypatch.setattr(docs, "stale", lambda cfg, now: False)
     monkeypatch.setattr(usage, "update", lambda db, last: None)
     monkeypatch.setattr(facts, "refresh", lambda *args: None)
-    threads = []
+    threads, pushes = [], []
+    monkeypatch.setattr(push, "push", lambda *args: pushes.append(threading.current_thread()))
 
     def run(db, cfg, client, token, writer, slug, number, trigger):
         threads.append(threading.current_thread())
@@ -74,7 +89,7 @@ def test_a_signal_stops_the_server_and_the_runs(cfg, db, app, monkeypatch, name)
     monkeypatch.setattr(classify, "run", run)
     cli.main(["serve", "--port", "0", "--dev-login", "eve"])
     assert len(threads) == 1 and not threads[0].is_alive()
-    assert "daemon" not in {t.name for t in threading.enumerate()}
+    assert pushes and pushes[0].name == "push" and not pushes[0].is_alive()
     [made] = store.runs(db, SLUG, 1)
     assert (made["status"], made["error"]) == ("failed", "interrupted")
     row = db.execute("SELECT step, due FROM daemon").fetchone()
@@ -94,12 +109,12 @@ def test_an_error_of_the_loop_is_logged_and_the_server_goes_on(
     wake, after = threading.Event(), []
 
     def loop():
-        service.run_loop(cfg, None, None, github.Writer(None), wake)
+        service.run_loop(cfg, None, None, github.Writer(None), wake, threading.Event())
         # The server ends only at the signal.
         after.append(claude.STOP.is_set())
         stop(app)
 
-    service.serve(app, "127.0.0.1", 0, wake, loop)
+    service.serve(app, "127.0.0.1", 0, [wake], {"daemon": loop})
     assert after == [False] and claude.STOP.is_set() and wake.is_set()
     assert "an error ended the daemon loop" in caplog.text and "boom" in caplog.text
     # The header of the pages warns of a daemon that stopped.
@@ -117,13 +132,44 @@ def test_the_stop_ends_the_workers_of_a_doc_build(app):
         worker.join()
         codes.append(worker.exitcode)
 
-    service.serve(app, "127.0.0.1", 0, threading.Event(), loop)
+    service.serve(app, "127.0.0.1", 0, [], {"daemon": loop})
     assert codes == [-signal.SIGTERM]
+
+
+def test_an_error_of_a_push_ends_neither_the_push_loop_nor_the_server(
+    cfg, app, monkeypatch, caplog
+):
+    wake, pushes = threading.Event(), []
+
+    def fail(db, cfg, client, writer):
+        pushes.append((client, writer, db.execute("SELECT 1").fetchone()[0]))
+        if len(pushes) == 1:
+            # The wake comes before the sleep: the loop goes on at once.
+            wake.set()
+            raise RuntimeError("boom")
+        # A stop in a push ends the loop.
+        stop(app)
+        assert claude.STOP.wait(WAIT)
+        raise claude.Stopped
+
+    monkeypatch.setattr(push, "push", fail)
+    loop = functools.partial(service.run_push, cfg, "client", "writer", wake)
+    service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
+    assert pushes == [("client", "writer", 1)] * 2
+    assert "the push of the assignments stopped" in caplog.text and "boom" in caplog.text
+
+
+def test_the_stop_ends_the_sleep_of_the_push_loop(cfg, app, monkeypatch):
+    wake, pushes = threading.Event(), []
+    monkeypatch.setattr(push, "push", lambda *args: pushes.append(1) or stop(app))
+    loop = functools.partial(service.run_push, cfg, None, None, wake)
+    service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
+    assert pushes == [1] and "push" not in {t.name for t in threading.enumerate()}
 
 
 def test_web_only_has_no_thread(app):
     timer = threading.Timer(0, stop, [app])
     timer.start()
-    service.serve(app, "127.0.0.1", 0, threading.Event(), None)
+    service.serve(app, "127.0.0.1", 0, [], {})
     timer.join()
     assert claude.STOP.is_set()

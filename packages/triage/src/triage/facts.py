@@ -118,7 +118,12 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
         if r["state"] != "PENDING" and not _only_replies(r)
     ]
     requests = [
-        {"by": login(e["actor"]), "reviewer": e["requestedReviewer"]["login"], "at": e["createdAt"]}
+        {
+            "by": login(e["actor"]),
+            "reviewer": e["requestedReviewer"]["login"],
+            "at": e["createdAt"],
+            "human": _human(e, viewer),
+        }
         for e in node["requested"]["nodes"]
         if e and (e["requestedReviewer"] or {}).get("__typename") == "User"
     ]

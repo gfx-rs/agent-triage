@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from .. import store
-from .pool import rank
+from .pool import human_requests, rank
 from .priority import priority
 from .tables import (
     IN_A_SLOT,
@@ -63,9 +63,10 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
     if pr["state"] in ("closed", "merged"):
         end(db, a, pr["state"], f"rule 1: PR is {pr['state']}", at)
         return
-    # The newest review of each login, and the newest request for it: the time and the login.
+    # The newest review of each login, and the newest request of a person for it: the time and the
+    # login.
     reviewed = {x["by"].lower(): (x["at"], x["by"]) for x in json.loads(pr["reviews"])}
-    asked = {q["reviewer"].lower(): (q["at"], q["reviewer"]) for q in json.loads(pr["requests"])}
+    asked = {q["reviewer"].lower(): (q["at"], q["reviewer"]) for q in human_requests(pr)}
     me = a["reviewer"].lower()
     partner = a["partner_id"] and assignment(db, a["partner_id"])["reviewer"].lower()
     co = me if a["source"] == "co" else partner
@@ -85,7 +86,8 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
             reason = f"rule 3: review request for {who} at {since} after review at {after}"
             change(db, a, {"state": state, "active_since": since}, reason, at)
     if state == "active" and a["source"] != "human":
-        other_at, other = _other_review(db, cfg, pr, reviewed, since)
+        after = max(since, asked.get(me, ("",))[0])
+        other_at, other = _other_review(db, cfg, pr, reviewed, after)
         if other != a["other_reviewer"]:
             if other:
                 reason = f"rule 4: review of {other} at {other_at}, who has no assignment of the PR"

@@ -82,6 +82,7 @@ LABELS = {
     "paused": "Paused",
     "theme": "Theme",
     "schedule": "Refill",
+    "apply_to_github": "Apply assignments to GitHub",
 }
 # The name of each value of `assigner.SCHEDULES`.
 SCHEDULE_NAMES = {

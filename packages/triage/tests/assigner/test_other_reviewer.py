@@ -217,6 +217,27 @@ def test_a_transfer_after_a_new_request_is_active(db, cfg, add_pr, now):
     assert rows(db) == [("Bob", "active", None)] and since(db) == [ask["at"]]
 
 
+def test_a_later_request_for_the_reviewer_ends_the_choice(db, cfg, add_pr, now):
+    """A person who asks the reviewer after the review of Bob still wants that review."""
+    ask = {"by": "carol", "reviewer": "ALICE", "at": "2026-12-14T00:00:00Z", "human": True}
+    assign(db)
+    for requests, other in (
+        ([], "Bob"),
+        ([ask | {"human": False}], "Bob"),
+        ([ask | {"at": SINCE}], "Bob"),
+        ([ask | {"reviewer": "eve"}], "Bob"),
+        ([ask], None),
+    ):
+        add_pr(1, reviews=[review("Bob")], requests=requests)
+        assigner.sync(db, cfg, now)
+        assert rows(db) == [("alice", "active", other)], requests
+    assert since(db) == [SINCE] and active(db, cfg) == 1
+    # A review after the request counts.
+    add_pr(1, reviews=[review("Bob", "2026-12-15T00:00:00Z")], requests=[ask])
+    assigner.sync(db, cfg, now)
+    assert rows(db) == [("alice", "active", "Bob")]
+
+
 def test_a_pair(db, cfg, add_pr, now):
     add_pr(1, reviews=[review("Bob")])
     main, co = pair(db)

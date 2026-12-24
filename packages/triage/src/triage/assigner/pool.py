@@ -22,14 +22,20 @@ def rank(db: sqlite3.Connection, pr) -> int:
     return before + 1
 
 
+def human_requests(pr) -> list[dict]:
+    """The review requests of the PR that a person made, oldest first. An entry with no `human` flag
+    is of a person."""
+    return [q for q in json.loads(pr["requests"]) if q.get("human", True)]
+
+
 def waits_on_author(pr, cfg) -> str | None:
     """Why the PR waits on its author, or None.
 
     It waits if the newest review of a reviewer, less the `COMMENTED` ones, requests changes and no
-    later request asks that reviewer again.
+    later request of a person asks that reviewer again.
     """
     reviews = json.loads(pr["reviews"])
-    requests = json.loads(pr["requests"])
+    requests = human_requests(pr)
     for r in cfg.reviewers:
         login = r.login.lower()
         own = [x for x in reviews if x["by"].lower() == login and x["state"] != "COMMENTED"]

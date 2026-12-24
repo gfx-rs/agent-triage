@@ -372,6 +372,8 @@ def guard(handler, who: str):
                 db.close()
 
         response = await run_in_threadpool(call)
+        if request.method == "POST" and response.status_code == 200:
+            state.wake_push.set()
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -602,7 +604,7 @@ def reviewers_post(page: Page) -> Response:
 
 
 # The fields of a reviewer that each maintainer can change.
-REVIEWER_FIELDS = ("queue_limit", "timezone", "schedule", "paused")
+REVIEWER_FIELDS = ("queue_limit", "timezone", "schedule", "paused", "apply_to_github")
 
 
 def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str]:
@@ -619,16 +621,15 @@ def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str
             errors["queue_limit"] = str(e)
     if "timezone" in body and body["timezone"] not in zoneinfo.available_timezones():
         errors["timezone"] = f"{body['timezone']} is not an IANA time zone"
-    if body.get("paused", "0") not in ("0", "1"):
-        errors["paused"] = "paused must be 0 or 1"
+    switches = [key for key in ("paused", "apply_to_github") if key in body]
+    errors |= {key: f"{key} must be 0 or 1" for key in switches if body[key] not in ("0", "1")}
     if body.get("theme", "system") not in assigner.THEMES:
         errors["theme"] = "theme must be system, light or dark"
     if body.get("schedule", "daily") not in assigner.SCHEDULES:
         errors["schedule"] = f"schedule must be one of {', '.join(assigner.SCHEDULES)}"
     if errors:
         return errors
-    if "paused" in body:
-        body["paused"] = body["paused"] == "1"
+    body |= {key: body[key] == "1" for key in switches}
     try:
         assigner.set_reviewer(page.db, page.cfg, login, actor=page.maintainer, **body)
     except ValueError as e:
@@ -666,6 +667,7 @@ def queues(page: Page) -> Response:
         limit=assigner.limit("queue_limit"),
         timezones=views.timezones(),
         schedules=views.SCHEDULE_NAMES,
+        can_write=page.request.app.state.can_write,
     )
 
 
@@ -690,6 +692,7 @@ def me(page: Page) -> Response:
         timezones=views.timezones(),
         themes=assigner.THEMES,
         schedules=views.SCHEDULE_NAMES,
+        can_write=page.request.app.state.can_write,
     )
 
 
@@ -893,6 +896,7 @@ def create_app(
     *,
     env: Mapping[str, str],
     wake: threading.Event,
+    wake_push: threading.Event,
     can_write: bool,
     http=auth.http,
     dev_login: str | None = None,
@@ -902,8 +906,8 @@ def create_app(
     `TRIAGE_BASE_URL` and `TRIAGE_OAUTH_CLIENT_ID` replace `web.base_url` and
     `web.github_client_id` of the config. `http` sends the two OAuth requests; tests replace it.
     With `dev_login`, a login in `[[reviewer]]`, the app needs no secret and has no OAuth routes.
-    `client` reads the PR facts. `wake` wakes the daemon loop. `can_write` tells `/settings` that
-    there is a GitHub App.
+    `client` reads the PR facts. `wake` wakes the daemon loop, and `wake_push` the push loop.
+    `can_write` tells the pages that there is a GitHub App.
     """
     if dev_login is not None:
         reviewer = cfg.reviewer(dev_login)
@@ -948,6 +952,7 @@ def create_app(
     app.state.http = http
     app.state.github = client
     app.state.wake = wake
+    app.state.wake_push = wake_push
     app.state.can_write = can_write
     app.state.client_secret = client_secret
     app.state.dev_login = dev_login
