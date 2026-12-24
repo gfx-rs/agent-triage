@@ -42,8 +42,9 @@ Run these in `agent-triage/`.
 - `triage.web` starts no model run and gets no `Writer`: it can only request a run, with a `request`
   row and a wake of the loop, and wake the push. Of the overseer, it imports only `facts`, `github`
   and `github_app`.
-- Public pages get PR data only through `triage.web.views.public_pr`. The injection, security and
-  serious-fix fields, and the transcript, go on maintainer pages only.
+- Public pages get PR data only through `triage.web.views.public_pr`, and queues only through
+  `public_boards`. The injection, security and serious-fix fields, and the transcript, go on
+  maintainer pages only.
 - Each new safety moat gets a row in DESIGN.md, "Safety moats", and a test.
 
 ## Web UI

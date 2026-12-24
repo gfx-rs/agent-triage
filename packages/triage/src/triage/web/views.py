@@ -1,9 +1,9 @@
 """The data of each page, read from the database with plain SQL and `triage.assigner`.
 
 `public_pr` makes the only view of a PR that a public page gets, with `public_review`,
-`public_text`, `public_labels` and `priority_view`. The result of another function can hold private
-model text. The functions read `run.output` and `run.labels` with defaults, as rows from older code
-can lack newer keys.
+`public_text`, `public_labels` and `priority_view`, and `public_boards` the only view of a queue.
+The result of another function can hold private model text. The functions read `run.output` and
+`run.labels` with defaults, as rows from older code can lack newer keys.
 """
 
 import contextlib
@@ -1182,29 +1182,36 @@ def next_dispatch(db, reviewer: dict, hour: int, now: datetime) -> dict | None:
     return {"due": False, "at": at, "hours": (at - now).total_seconds() / 3600}
 
 
-def board(db, reviewer: dict, now: datetime, hour: int) -> dict:
-    """A reviewer with its `queue_groups`: `slots` has the groups that use a slot, and `groups` has
-    all. `over` marks the newest assignments in slots, over the limit, and `empty` is the count of
-    the free slots. Also its last dispatch and its next scheduled dispatch. `waits` marks an
-    assignment that waits for a co-reviewer.
+def fill_slots(reviewer: dict, items: list[dict]) -> dict:
+    """The `queue_groups` of the `queue` of a reviewer: `groups` has all, and `slots` the ones that
+    use a slot. `active` is the count of the PRs in slots, and `empty` of the free slots. `over`
+    marks the newest assignments in slots, over the limit, and `waits` an assignment that waits for
+    a co-reviewer.
     """
-    items = queue(db, reviewer["login"])
     for a in items:
-        a["waits"] = waits(a, reviewer["write"])
+        a |= {"over": False, "waits": waits(a, reviewer["write"])}
     groups = queue_groups(items)
     slots = {name: groups[name] for name in IN_SLOTS}
     active = sorted((a for group in slots.values() for a in group), key=lambda a: a["id"])
     limit = reviewer["queue_limit"]
     for i, a in enumerate(active):
         a["over"] = i >= limit
+    return {
+        "groups": groups,
+        "slots": slots,
+        "active": len(active),
+        "empty": max(0, limit - len(active)),
+    }
+
+
+def board(db, reviewer: dict, now: datetime, hour: int) -> dict:
+    """A reviewer with its `fill_slots`, its last dispatch and its next scheduled dispatch."""
     last = db.execute(
         "SELECT id, at, kind, picks FROM dispatch WHERE reviewer = ? ORDER BY id DESC LIMIT 1",
         (reviewer["login"],),
     ).fetchone()
     return reviewer | {
-        "groups": groups,
-        "slots": slots,
-        "empty": max(0, limit - len(active)),
+        **fill_slots(reviewer, queue(db, reviewer["login"])),
         "last_dispatch": last and dict(last) | {"picks": len(json.loads(last["picks"]))},
         "next_dispatch": next_dispatch(db, reviewer, hour, now),
         "local": now.astimezone(ZoneInfo(reviewer["timezone"])),
@@ -1215,6 +1222,34 @@ def boards(db, cfg: Config, now: datetime) -> list[dict]:
     """The `board` of each reviewer of the config."""
     hour = int(assigner.settings(db)["dispatch_hour"])
     return [board(db, r, now, hour) for r in assigner.reviewers(db, cfg)]
+
+
+# The fields of a reviewer and of an assignment on the public queues.
+PUBLIC_REVIEWER = ("login", "write", "paused", "queue_limit")
+PUBLIC_ASSIGNMENT = ("repo", "number", "title", "over")
+
+
+def public_boards(db, cfg: Config, now: datetime) -> list[dict]:
+    """The `fill_slots` of each reviewer of the config, with public fields only.
+
+    A PR whose `public_pr` names no reviewer is not in them, and no count includes it.
+    """
+    classified, others = index(db, cfg, assigner.settings(db), now)
+    shown = {(v["repo"], v["number"]) for v in classified + others if v["reviewers"]}
+    out = []
+    for r in assigner.reviewers(db, cfg):
+        items = [a for a in queue(db, r["login"]) if (a["repo"], a["number"]) in shown]
+        filled = fill_slots(r, items)
+        groups = {
+            name: [{k: a[k] for k in PUBLIC_ASSIGNMENT} for a in group]
+            for name, group in filled["groups"].items()
+        }
+        out.append(
+            {k: r[k] for k in PUBLIC_REVIEWER}
+            | {k: filled[k] for k in ("active", "empty")}
+            | {"groups": groups, "slots": {name: groups[name] for name in IN_SLOTS}}
+        )
+    return out
 
 
 def system(db, cfg: Config, now: datetime) -> dict:

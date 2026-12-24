@@ -21,9 +21,9 @@ actors `daemon` and `config` of the audit log are not users. #}
 {% if author_class == "bot" or login in ("daemon", "config") %}{{ login }}{% elif login %}<span class="login"><img src="https://avatars.githubusercontent.com/{{ login | urlencode }}?s=64" alt="">{{ login }}</span>{% endif %}
 {%- endmacro %}
 
-{# A reviewer of the config, with a link to its queue. For maintainer pages only. #}
+{# A reviewer of the config, with a link to its queue for a maintainer. Import it `with context`. #}
 {% macro reviewer(login) -%}
-<a class="reviewer" href="/queue/{{ login }}">{{ user(login) }}</a>
+{% if maintainer %}<a class="reviewer" href="/queue/{{ login }}">{{ user(login) }}</a>{% else %}{{ user(login) }}{% endif %}
 {%- endmacro %}
 
 {% macro run_link(id) -%}
@@ -216,9 +216,9 @@ keeps its size at each width. A point shows on hover. #}
 {# The name of each source of an assignment. #}
 {% set KIND = {"dispatch": "dispatch", "co": "co-review", "manual": "manual", "human": "GitHub"} %}
 
-{% macro slot(a) -%}
+{% macro slot(a, tone="") -%}
 {% set name %}{{ a.repo }}#{{ a.number }} {{ a.title }}{{ ", over the limit" if a.over }}{{ ", no co-reviewer yet" if a.waits }}{% endset -%}
-<a class="slot{{ " over" if a.over }}{{ " waits" if a.waits }}" href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ name }}" aria-label="{{ name }}">{{ a.number }}</a>
+<a class="slot{{ tone }}{{ " over" if a.over }}{{ " waits" if a.waits }}" href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ name }}" aria-label="{{ name }}">{{ a.number }}</a>
 {%- endmacro %}
 
 {# The buttons that return an assignment to the pool or give it to a reviewer. An assignment with an
@@ -286,16 +286,19 @@ keeps its size at each width. A point shows on hover. #}
 {% if r.status %}{{ review_badge(r.status) }}{% endif %}{% if r.new_commits %} <span class="badge info">New commits</span>{% endif %}
 {%- endmacro %}
 
-{# A reviewer's slots against the limit, its state marks and its dispatches. The clock and the next dispatch
-are in the time zone of the reviewer. With `fill`, a button fills the reviewer's queue. Import it
-`with context`: `when` reads the zone of the page. #}
-{% macro board(r, fill=False) %}
+{# The class of the slots of each group that uses no slot of the limit. #}
+{% set OUTSIDE = {"Approved": " out ok", "Waiting for author": " out warn"} %}
+
+{# A reviewer's slots against the limit, its other PRs and its state marks. A maintainer also gets the
+clock and the next dispatch in the time zone of the reviewer, the last dispatch and the fill button.
+Import it `with context`: `when` reads the zone of the page. #}
+{% macro board(r) %}
 <div class="board{% if r.paused %} paused{% endif %}">
 <div class="who">
 <b>{{ reviewer(r.login) }}</b>
 {% if r.paused %}<span class="badge warn">paused</span>{% endif %}
 {% if not r.write %}<span class="badge">no write access</span>{% endif %}
-<span class="clock muted" title="{{ r.timezone }}">{{ r.local | when(r.timezone, short=True) }}</span>
+{% if maintainer %}<span class="clock muted" title="{{ r.timezone }}">{{ r.local | when(r.timezone, short=True) }}</span>{% endif %}
 </div>
 <div class="row">
 <div class="slots" title="{{ r.active }} active of {{ r.queue_limit }}">
@@ -304,15 +307,19 @@ are in the time zone of the reviewer. With `fill`, a button fills the reviewer's
 {% if not r.queue_limit and not r.active %}<span class="muted">limit 0</span>{% endif %}
 </div>
 <span class="count{{ ' over' if r.active > r.queue_limit }}"><b>{{ r.active }}</b>/{{ r.queue_limit }}</span>
-{% if fill and not r.paused %}<button type="button" class="btn small" data-dispatch="/queues/{{ r.login }}/fill">Fill{% if r.empty %} ({{ r.empty }}){% endif %}</button>{% endif %}
+{% if maintainer and not r.paused %}<button type="button" class="btn small" data-dispatch="/queues/{{ r.login }}/fill">Fill{% if r.empty %} ({{ r.empty }}){% endif %}</button>{% endif %}
 </div>
 {% for name, items in r.groups.items() if items and name not in r.slots %}
-<p class="reviewed"><span class="muted">{{ name }}:</span> {% for a in items %}<a href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ a.repo }}#{{ a.number }} {{ a.title }}">#{{ a.number }}</a> {% endfor %}</p>
+{% if loop.first %}<div class="slots others">{% endif %}
+<span class="slots"><span class="muted">{{ name }}</span>{% for a in items %}{{ slot(a, OUTSIDE.get(name, " out")) }}{% endfor %}</span>
+{% if loop.last %}</div>{% endif %}
 {% endfor %}
+{% if maintainer %}
 <p class="dispatches muted">
 Last dispatch: {% if r.last_dispatch %}<a href="/dispatches/{{ r.last_dispatch.id }}">{{ r.last_dispatch.at | when }}</a>, {{ r.last_dispatch.kind }}, {{ r.last_dispatch.picks }} {{ "pick" if r.last_dispatch.picks == 1 else "picks" }}{% else %}none{% endif %}.
 Next: {% if r.next_dispatch is none %}none{% if r.paused %}, paused{% endif %}{% elif r.next_dispatch.due %}due now, after the model runs{% else %}{{ r.next_dispatch.at | when(r.timezone, short=True) }}, in {% if r.next_dispatch.hours < 1 %}{{ (r.next_dispatch.hours * 60) | round | int }} min{% else %}{{ r.next_dispatch.hours | round | int }} h{% endif %}{% endif %}.
 </p>
+{% endif %}
 </div>
 {% endmacro %}
 

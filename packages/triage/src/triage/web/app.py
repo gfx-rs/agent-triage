@@ -665,6 +665,9 @@ def _dispatch(page: Page, login: str, kind: str) -> Response:
 
 
 def queues(page: Page) -> Response:
+    if not page.maintainer:
+        boards = views.public_boards(page.db, page.cfg, store.now())
+        return page.render("queues.html.jinja", reviewers=boards)
     return page.render(
         "queues.html.jinja",
         reviewers=views.boards(page.db, page.cfg, store.now()),
@@ -845,7 +848,7 @@ ROUTES = [
     ("POST", "/run/{id:int}/dismiss-injection", dismiss_injection, MAINTAINER),
     ("POST", "/refresh", refresh, MAINTAINER),
     ("GET", "/status", status, MAINTAINER),
-    ("GET", "/queues", queues, MAINTAINER),
+    ("GET", "/queues", queues, ALL),
     ("POST", "/queues/fill-all", fill_all, MAINTAINER),
     ("POST", "/queues/clear-all", clear_all, MAINTAINER),
     ("POST", "/queues/reviewers", reviewers_post, MAINTAINER),

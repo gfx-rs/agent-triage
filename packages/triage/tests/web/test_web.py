@@ -338,6 +338,7 @@ def test_the_routes_for_all():
     assert {(m, p) for m, p, _, who in web.ROUTES if who == web.ALL} == {
         ("GET", "/"),
         ("GET", "/pr/{owner}/{name}/{number:int}"),
+        ("GET", "/queues"),
         ("GET", "/login"),
         ("GET", "/auth/callback"),
         ("POST", "/logout"),
@@ -425,7 +426,8 @@ def add_usage(db, read_at="2026-12-17T11:50:00Z", **over):
 def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
     cfg.repos[0].path_labels.append(PathLabel("area: ci", ["ci/**"]))
     seed_private(db)
-    public = ["/", f"/pr/{REPO}/1", f"/pr/{REPO}/2", f"/pr/{REPO}/3", "/static/style.css"]
+    public = ["/", "/queues", f"/pr/{REPO}/1", f"/pr/{REPO}/2", f"/pr/{REPO}/3"]
+    public.append("/static/style.css")
     every = public + ["/login", "/auth/callback?code=x&state=y", "/nope"]
     every += [p for m, p, _ in paths() if m == "GET"]
 
@@ -439,8 +441,7 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
             body = client.get(path, follow_redirects=False).text
             assert MARK not in body, path
             assert "assignment of" not in body, path
-            # The PR page names the reviewer, and no other public page does.
-            assert ("Bob" in body) == (path == f"/pr/{REPO}/1"), path
+            assert ("Bob" in body) == (path in ("/", "/queues", f"/pr/{REPO}/1")), path
 
     check()
     log_in(client, github, "mallory")
@@ -1368,6 +1369,10 @@ def test_security_flag_is_invisible_on_public_pages(client, db, findings):
     rows = re.findall(r"<tr role=\"row\"[^>]*>\n<td.*?</tr>", client.get("/").text, re.S)
     assert len(rows) == 2 and rows[0] != rows[1]
     assert normal(rows[0]) == normal(rows[1])
+    for n in (101, 202):
+        add_assignment(db, n, "alice")
+    slots = re.findall(r'<a class="slot.*?</a>', client.get("/queues").text)
+    assert len(slots) == 2 and normal(slots[0]) == normal(slots[1])
 
 
 def test_freshness(client, db, cfg):
@@ -1408,6 +1413,8 @@ def test_reason_is_invisible_on_public_pages(client, github, db):
         rows = re.findall(r"<tr role=\"row\">\n<td.*?</tr>", body, re.S)
         assert len(rows) == 5 and len({normal(r) for r in rows}) == 1
         assert MARK not in body
+        body = client.get("/queues").text
+        assert "303" not in body and "<b>0</b>/3" in body and "<b>1</b>" not in body
 
     check()
     log_in(client, github, "mallory")
@@ -1542,7 +1549,7 @@ def test_theme(client, github, db):
 @pytest.mark.parametrize("dev", [False, True])
 def test_public_view(cfg, client, github, db, dev):
     seed_private(db)
-    pages = ["/", f"/pr/{REPO}/1"]
+    pages = ["/", "/queues", f"/pr/{REPO}/1"]
     main = re.compile("<main.*</main>", re.S)
     visitor = [main.search(client.get(path).text)[0] for path in pages]
     if dev:
@@ -1551,7 +1558,7 @@ def test_public_view(cfg, client, github, db, dev):
         log_in(client, github)
     assert "Exit public view" not in client.get("/").text
     # The button is only on the pages that a visitor can open.
-    assert "/public-view/start" in client.get("/").text
+    assert all("/public-view/start" in client.get(path).text for path in pages)
     assert "/public-view/start" not in client.get("/queue").text
     assert post(client, "/public-view/start").json() == {"ok": True}
     assert [main.search(client.get(path).text)[0] for path in pages] == visitor
@@ -1646,8 +1653,10 @@ def test_queue_slots(client, github, db):
     assert slots == [("", "1"), ("", "2"), ("", "3"), (" over", "4"), (" over", "5")]
     assert 'class="slot free"' not in alice and '<span class="count over"><b>5</b>/3' in alice
     assert f'aria-label="{REPO}#5 PR 5, over the limit"' in alice
-    assert "Waiting for author:" in alice and "#6" in alice
-    assert bob.count('class="slot free"') == 3 and "#7" in bob and "count over" not in bob
+    assert re.findall(r'>([^<>]+)</span><a class="slot out([^"]*)" href="/pr/o/r/(\d)"', alice) == [
+        ("Waiting for author", " warn", "6")
+    ]
+    assert bob.count('class="slot free"') == 3 and ">7</a>" in bob and "count over" not in bob
     assert "no write access" in dan and "no write access" not in alice
     # The system state: 6 PRs wait for a first run, 1 run is running, the pool is empty.
     stats = re.findall(r"<b>(\d+)</b><span>([^<]+)</span>", client.get("/status").text)
@@ -1664,7 +1673,7 @@ def test_queue_slots(client, github, db):
     # A draft uses no slot.
     db.execute("UPDATE pr SET draft = 1 WHERE number = 1")
     alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
-    assert alice.count('href="/pr/o/r/') == 6 and "Draft:" in alice
+    assert alice.count('href="/pr/o/r/') == 6 and ">Draft</span>" in alice
     assert '<h2>Draft <span class="count">1</span></h2>' in client.get("/queue").text
 
 
@@ -1712,8 +1721,38 @@ def test_the_queue_of_another_maintainer(client, github, db, cfg):
     for login in ("eve", "fill", "one-more"):
         assert client.get(f"/queue/{login}").status_code == 404, login
     post(client, "/logout")
-    for path in ("/", f"/pr/{REPO}/1"):
-        assert "/queue" not in client.get(path).text
+    for path in ("/", "/queues", f"/pr/{REPO}/1"):
+        assert "/queue/" not in client.get(path).text and '"/queue"' not in client.get(path).text
+
+
+def test_public_queues(client, github, db):
+    approved = {"by": "alice", "at": "2026-12-17T00:00:00Z", "state": "APPROVED", "head": "h"}
+    for n in range(1, 7):
+        add_pr(db, n, draft=int(n == 6), reviews=[approved] if n == 3 else [])
+    # PR 4 has an injection verdict and PR 5 no run: the public view does not name their reviewer.
+    for n in range(1, 5):
+        add_run(db, n, out=output(injection={"verdict": n == 4, "quote": "q" if n == 4 else None}))
+    for n in range(1, 7):
+        add_assignment(db, n, "alice", state="reviewed" if n in (2, 3) else "active")
+    # Only a maintainer sees that dan, with no write access, has no co-reviewer.
+    add_pr(db, 7, draft=1)
+    add_assignment(db, 7, "dan")
+    page = client.get("/queues").text
+    assert "co-reviewer" not in page and "waits" not in page
+    alice = re.split(r'<div class="board[ "]', page)[1]
+    assert re.findall(r'class="slot([^"]*)" href="/pr/o/r/(\d)"', alice) == [
+        *[("", "1"), (" out warn", "2"), (" out ok", "3"), (" out", "6")]
+    ]
+    assert alice.count('class="slot free"') == 2 and "<b>1</b>/3" in alice
+    # A visitor gets no action, no field, no dispatch and no time zone.
+    main = page.split("<main")[1]
+    for text in ("<button", "<details", "<input", "ispatch", "clock", "data-live"):
+        assert text not in main, text
+    log_in(client, github)
+    page = client.get("/queues").text
+    assert "no co-reviewer yet" in page
+    alice = re.split(r'<div class="board[ "]', page)[1]
+    assert "<b>3</b>/3" in alice and "ispatch" in alice and "clock" in alice
 
 
 def add_other_review(db, state="APPROVED") -> int:
@@ -1757,7 +1796,7 @@ def test_a_review_of_someone_else_on_the_pages(client, github, db, state, word, 
         assert f'data-act="/assignment/{a}/move" data-reviewer="Bob">Transfer to Bob<' in html
         assert f'data-act="/assignment/{a}/keep">Keep<' in html
     alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
-    assert alice.count('class="slot free"') == 3 and "Reviewed by someone else:" in alice
+    assert alice.count('class="slot free"') == 3 and ">Reviewed by someone else</span>" in alice
 
 
 def test_a_review_of_someone_else_decides_for_a_pair(db, cfg):
@@ -1947,7 +1986,7 @@ def test_filter_boxes(client, github, db):
 
 def test_live_regions_are_on_maintainer_pages_only(client, github, db):
     seed_private(db)
-    public = ["/", f"/pr/{REPO}/1", f"/pr/{REPO}/2"]
+    public = ["/", "/queues", f"/pr/{REPO}/1", f"/pr/{REPO}/2"]
     for login in (None, "mallory"):
         if login:
             log_in(client, github, login)
@@ -2069,25 +2108,22 @@ def test_days_and_age(now):
     assert web.age("2026-12-17T11:56:00Z") == "4 min" and web.age("2026-12-17T11:00:00Z") == "1 h"
 
 
-def test_index_shows_the_phase_and_the_reviewers_to_maintainers(client, github, db):
+def test_index_shows_the_phase_and_the_reviewers(client, github, db):
     add_pr(db, 1, reviews=[{"by": "Bob", "at": "2026-12-16T00:00:00Z", "state": "COMMENTED"}])
     add_run(db, 1)
     add_assignment(db, 1, "Bob", state="reviewed")
-    page = client.get("/").text
     phase = '<span class="badge">Waiting for author</span>'
-    assert re.search(r'data-label="Review">(.*?)</td>', page)[1] == f"<div>{phase}</div>"
-    assert "Bob" not in page
+
+    def cell():
+        return re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
+
+    commented = '<span class="badge">Commented</span>'
+    assert cell() == f"<div>{phase}</div><div>{user('Bob')} {commented}</div>"
     page = client.get(f"/pr/{REPO}/1").text
-    assert (
-        f"{phase}</p>" in page and f'{user("Bob")}</b> <span class="badge">Commented</span>' in page
-    )
+    assert f"{phase}</p>" in page and f"{user('Bob')}</b> {commented}" in page
     log_in(client, github)
     assert f"{phase}</p>" in client.get(f"/pr/{REPO}/1").text
-    cell = re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
-    assert cell == (
-        '<div><span class="badge">Waiting for author</span></div>'
-        f'<div>{reviewer("Bob")} <span class="badge">Commented</span></div>'
-    )
+    assert cell() == f"<div>{phase}</div><div>{reviewer('Bob')} {commented}</div>"
     assert '<tr role="row" data-state="Waiting for author">' in client.get("/").text
 
 

@@ -36,7 +36,7 @@
 {% endif %}
 </span>
 {% endif %}
-{% if public or (maintainer and (path == "/" or path.startswith("/pr/"))) %}
+{% if public or (maintainer and (path in ("/", "/queues") or path.startswith("/pr/"))) %}
 <span class="act"><button class="btn small" type="button" data-act="/public-view/{{ "stop" if public else "start" }}">{{ "Exit public view" if public else "Public view" }}</button><span class="act-error" role="alert"></span></span>
 {% endif %}
 {% if maintainer %}
@@ -52,9 +52,9 @@
 </div>
 <nav aria-label="Pages">
 {{ item("/", "PRs") }}
-{% if maintainer %}
-{{ item("/queue", "My queue") }}
+{% if maintainer %}{{ item("/queue", "My queue") }}{% endif %}
 {{ item("/queues", "Queues") }}
+{% if maintainer %}
 {{ item("/security", "Security") }}
 {% if look or path == "/needs-look" %}{{ item("/needs-look", "Needs a look") }}{% endif %}
 <span class="sep"></span>

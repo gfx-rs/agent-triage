@@ -120,7 +120,7 @@ of `triage` is in parentheses.
 | Run budget and `max_concurrent_runs` ("Runs")                                                                                    | `triage.daemon`                                       | `test_daemon::test_budget_stops_retry_and_head_runs`, `test_daemon::test_first_runs_have_no_budget_and_max_runs_stops`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_budget_counts_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`           |
 | Usage limits ("Runs")                                                                                                            | `triage.store.usage_holds`, `triage.daemon`           | `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run`                                                                                                                                           |
 | The web UI starts no run and names no `Writer`: "Triage now" writes a `request` row and wakes the loop ("Processes")             | `triage.web`                                          | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_writer`, `test_web::test_run_request`                                                                                                                                                                                                                                 |
-| Public pages show only the public view ("Public view")                                                                           | `triage.web.views.public_pr`                          | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`                                                                                                                                                                                                                               |
+| Public pages show only the public view ("Public view")                                                                           | `triage.web.views.public_pr`, `public_boards`         | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`                                                                                                                                                                                               |
 | Two PRs that differ only in the security verdict or the no-classification reason give the same public pages ("Public view")      | `triage.web.views.public_pr`                          | `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages`                                                                                                                                                                                                                 |
 | Maintainer routes give 404 to others; the account ID checked at each request ("Access")                                          | `triage.web.app.guard`                                | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id`                                                                                                                                                                                |
 | Escaping, CSP and script rules; links hold only a config slug and an integer ("Access")                                          | `triage.web.app`, `static/app.js`                     | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file`                                                                                                               |
@@ -1198,7 +1198,7 @@ summary tells what it holds and how much.
   the `login` of the config. Any other user, or no user, gets the public view, and a 404 on a
   maintainer route. The service reads `[[reviewer]]` at start, so a change of the list needs a
   restart.
-- A maintainer can turn on the public view ("Public view" on `/` and on a PR page). Until "Exit
+- A maintainer can turn on the public view ("Public view" on `/`, `/queues` and a PR page). Until "Exit
   public view", each request of the session has no login: it gets what a visitor gets, also the 404
   on a maintainer route.
 - The session is a cookie signed with `TRIAGE_SESSION_SECRET` (Starlette `SessionMiddleware`),
@@ -1246,19 +1246,26 @@ title of a PR link to its page here. Only the logo of GitHub after them links to
 
 ### Public view
 
-Public pages get PR data only through `triage.web.views.public_pr`. The public view of a PR holds
-GitHub facts (title, author with its class and count of merged PRs, state, draft flag, size and
-times), the review, the public texts and fixed values: the type, the impact, the category, the
-labels, and the weight with its factors and inputs. The PR page also names each reviewer with its
-status, so that the author knows whom to ask for a new review. `/` and the PR page show the phase of
-a classified PR (see "Review status"), and `/` names no reviewer. The labels on `/` are the run's
+Public pages get PR data only through `triage.web.views.public_pr`, and queues only through
+`triage.web.views.public_boards`. The public view of a PR holds GitHub facts (title, author with its
+class and count of merged PRs, state, draft flag, size and times), the review, the public texts and
+fixed values: the type, the impact, the category, the labels, and the weight with its factors and
+inputs. It also names each reviewer with its status, so that the author knows whom to ask for a new
+review, and has the phase of a classified PR (see "Review status"). The labels on `/` are the run's
 free tags and the path labels (`by_path`) that are in the config, less `dropped`. The label table of
 the PR page has each label of the run that is in the config, also a dropped one, and each label on
 GitHub. A draft gets the facts and the reviewers only. A PR with no `ok` run or with an injection
 verdict gets the facts only: a dispatched PR had an `ok` run with no injection verdict, so its
 reviewer would show which of the two it is. The view has no `injection`, `security` or
-`serious_fix`, no transcript, no run, no queue, no dispatch and no usage data: they can reveal a
-security problem.
+`serious_fix`, no transcript, no run, no dispatch and no usage data: they can reveal a security
+problem.
+
+The public `/queues` holds only the PRs whose public view names a reviewer, and its counts are of
+these PRs. Thus a slot of a PR with an injection verdict or with no `ok` run shows as free. Of a PR
+it has the number, the title, the group and the mark over the limit. It does not show that an
+assignment waits for a co-reviewer: an assignment from GitHub never waits, so the mark would show
+where the assignment came from. Of a reviewer it has the login, the write access, the pause and the
+limit, but not the time zone, the refill or the dispatches.
 
 The public texts (`triage.web.views.public_text`) are the summary, the authorship, and the values,
 confidences and reasons of `type`, `webgpu`, `trivial`, `tags` and `related`. The label table has
@@ -1304,11 +1311,13 @@ first of "Review requested", "Waiting for author" and "Approved" that a reviewer
 approval with no write access alone counts as "Review requested". A PR with no open assignment is
 "Waiting for author" if the pool rule says so, else "No reviewer".
 
-The queue pages and `/queues` group the PRs of a reviewer (`triage.web.views.GROUPS`): "First review"
-and "Re-review", which use the slots, then "Reviewed by someone else", "Waiting for author",
-"Approved" and "Draft". An assignment that waits for a review is a "Re-review" if the reviewer or its
-partner has a review that is not after `active_since`. On `/queues`, the first two groups are in the
-slots.
+The queue pages and `/queues` group the PRs of a reviewer (`triage.web.views.GROUPS`): "First
+review" and "Re-review", which use the slots, then "Reviewed by someone else", "Waiting for author",
+"Approved" and "Draft". An assignment that waits for a review is a "Re-review" if the reviewer or
+its partner has a review that is not after `active_since`. On `/queues`, the first two groups are in
+the slots. The others are below them, with "Approved" in green and "Waiting for author" in orange.
+An approval with no write access also puts the PR in "Approved": the group is of the review of that
+reviewer.
 
 ### Live regions
 
@@ -1323,10 +1332,10 @@ maintainer pages poll, and maintainers have no rate limit. The state in the head
 the Claude use) is live on a page whose `<main>` has a live region. A live region holds no filtered list: a
 swap would drop the filter box.
 
-The top right of each page, opposite the title, has a time: on `/` and a PR page the last read of the
-repository from GitHub; on a maintainer page, but not `/`, the load or the last update of the live
-regions. `/me` and the error pages have none. `/queue` and the PR page of a maintainer have the times
-of both, and the "Refresh" button.
+The top right of each page, opposite the title, has a time: on `/` and a PR page the last read of
+the repository from GitHub; on each other page, the load or the last update of the live regions.
+`/me` and the error pages have none. `/queue` and the PR page of a maintainer have the times of
+both, and the "Refresh" button.
 
 ### Routes
 
@@ -1350,7 +1359,7 @@ of both, and the "Refresh" button.
 | `POST /assignment/{id}/move`                       | maintainer | `triage.assigner.move` of the assignment to the `reviewer` of the body.                                                                                              |
 | `POST /refresh`                                    | maintainer | `facts.refresh`, then the assigner sync. The button is on `/queue` and each PR page.                                                                                 |
 | `GET /status`                                      | maintainer | The system state, the daemon and its jobs, the Claude subscription use, the usage limits and the storage.                                                            |
-| `GET /queues`                                      | maintainer | The queue of each reviewer, with a link to it, and their limit, time zone, refill days, pause and "Apply assignments to GitHub".                                     |
+| `GET /queues`                                      | all        | The queue of each reviewer. A maintainer also sees the PRs that the public view leaves out, the dispatches, and the fields of each reviewer.                         |
 | `POST /queues/fill-all`                            | maintainer | The assigner sync, then a `fill` dispatch for each reviewer that is not paused, in the `dispatch_order`, by the logged-in maintainer.                                |
 | `POST /queues/clear-all`                           | maintainer | `clear`: end all assignments except the `human` ones. The button asks for a second click.                                                                            |
 | `POST /queues/reviewers`                           | maintainer | The fields of any reviewer: the body maps `login.field` to a value, with the fields of `/me` but not `theme`.                                                        |

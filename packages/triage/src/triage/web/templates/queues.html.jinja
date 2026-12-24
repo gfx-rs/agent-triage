@@ -3,14 +3,17 @@
 {% block title %}Queues{% endblock %}
 {% block main %}
 <h1>Queues</h1>
+{% if maintainer %}
 <div class="actions">
 <button type="button" data-dispatch="/queues/fill-all">Fill all queues</button>
 <span class="act"><button type="button" class="btn" data-act="/queues/clear-all" data-confirm="Confirm: end all assignments">Clear all queues</button><span class="act-error" role="alert"></span></span>
 </div>
 <dialog class="dispatch"></dialog>
-<div class="boards" data-live="boards">
-{% for r in reviewers %}{{ board(r, fill=True) }}{% endfor %}
+{% endif %}
+<div class="boards"{% if maintainer %} data-live="boards"{% endif %}>
+{% for r in reviewers %}{{ board(r) }}{% endfor %}
 </div>
+{% if maintainer %}
 <details class="block">
 <summary>Reviewers</summary>
 <form action="/queues/reviewers" class="settings">
@@ -35,4 +38,5 @@
 </div>
 </form>
 </details>
+{% endif %}
 {% endblock %}
