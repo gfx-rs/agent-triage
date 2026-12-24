@@ -119,7 +119,7 @@ virtual = true
 description = "Does not affect WebGPU implementations: not reachable from them, or no effect at run time."
 
 # Free tags: labels that the model can choose, by family. A tag can also be a path label.
-# `triage-overseer labels --apply` gives each label on GitHub its description from this file.
+# `triage labels --apply` gives each label on GitHub its description from this file.
 [[repo.tag]]
 label = "area: api"
 description = "The public API of wgpu or wgpu-types: types, functions, signatures or documented behavior."

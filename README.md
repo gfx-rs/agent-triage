@@ -29,7 +29,7 @@ takes a PR out of the pool, and the texts of its output, most of which are publi
 To see the exact text for a PR, with no model run:
 
 ```sh
-uv run triage-overseer triage gfx-rs/wgpu 1234 --dry-run
+uv run triage triage gfx-rs/wgpu 1234 --dry-run
 ```
 
 After a run, the run page of the web UI (`/run/{id}`) shows the exact system prompt, the input, the
@@ -44,7 +44,7 @@ For what config and settings are, see `DESIGN.md`, "Config".
 | `config/prompt.md`                     | The instructions, the output rules, and the meaning of each field.                         |
 | `config/prompt-webgpu.md`              | The meaning of the `webgpu` field. A repository with `impact` does not get it.             |
 | `config/guidance/*.md`                 | What to look for in a PR of a repository, and what a serious fix is.                       |
-| `[[repo.tag]]` in `config/triage.toml` | Each label and its description, for the prompt and for GitHub (`triage-overseer labels`).  |
+| `[[repo.tag]]` in `config/triage.toml` | Each label and its description, for the prompt and for GitHub (`triage labels`).           |
 | `[[repo.path_label]]`                  | Labels that a changed path adds. The model can add a tag that no path shows.               |
 | `impact` in `[[repo]]`                 | `"native"`: each PR of the repository is native, and the model gets no `webgpu` field.     |
 | `[[reviewer]]`                         | The maintainers, their GitHub account IDs, write access and start time zone.              |
@@ -94,14 +94,14 @@ use it.
 
 ```sh
 uv sync
-uv run triage-overseer docs                       # fetch the specs that changed into var/docs/
-uv run triage-overseer triage gfx-rs/wgpu 1234 --dry-run
-uv run triage-overseer triage gfx-rs/wgpu 1234    # one run, prints the output and labels
-uv run triage-overseer poll                       # refresh the PR facts, make the due runs
-uv run triage-overseer poll --max-runs 3          # the same, but at most 3 runs
-uv run triage-overseer poll --max-concurrent-runs 8   # at most 8 runs at one time
-uv run triage-overseer labels                     # compare the label descriptions of GitHub
-uv run triage-overseer daemon                     # poll, assign, sleep; repeat
+uv run triage docs                                # fetch the specs that changed into var/docs/
+uv run triage triage gfx-rs/wgpu 1234 --dry-run
+uv run triage triage gfx-rs/wgpu 1234             # one run, prints the output and labels
+uv run triage poll                                # refresh the PR facts, make the due runs
+uv run triage poll --max-runs 3                   # the same, but at most 3 runs
+uv run triage poll --max-concurrent-runs 8            # at most 8 runs at one time
+uv run triage labels                              # compare the label descriptions of GitHub
+uv run triage daemon                              # poll, assign, sleep; repeat
 uv run triage-web --port 8000                     # the web UI on 127.0.0.1 (--host to change)
 ```
 
@@ -158,7 +158,7 @@ TRIAGE_APP_KEY=op://<vault>/<item>/<field>
 ```
 
 ```sh
-op run --env-file var/app.env -- uv run triage-overseer daemon
+op run --env-file var/app.env -- uv run triage daemon
 ```
 
 For the login of the web UI, generate a client secret and set the variables of "Local web UI". For

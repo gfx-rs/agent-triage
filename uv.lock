@@ -10,22 +10,16 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "triage-assigner",
-    "triage-core",
+    "triage",
     "triage-mcp",
-    "triage-overseer",
-    "triage-web",
 ]
 
 [manifest.dependency-groups]
 dev = [
     { name = "pytest", specifier = ">=8.3" },
     { name = "ruff", specifier = ">=0.11" },
-    { name = "triage-assigner", editable = "packages/assigner" },
-    { name = "triage-core", editable = "packages/core" },
+    { name = "triage", editable = "packages/triage" },
     { name = "triage-mcp", editable = "packages/mcp" },
-    { name = "triage-overseer", editable = "packages/overseer" },
-    { name = "triage-web", editable = "packages/web" },
 ]
 
 [[package]]
@@ -1145,20 +1139,33 @@ wheels = [
 ]
 
 [[package]]
-name = "triage-assigner"
+name = "triage"
 version = "0.1.0"
-source = { editable = "packages/assigner" }
+source = { editable = "packages/triage" }
 dependencies = [
-    { name = "triage-core" },
+    { name = "agent-docs" },
+    { name = "httpx" },
+    { name = "itsdangerous" },
+    { name = "jinja2" },
+    { name = "jsonschema" },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "starlette" },
+    { name = "triage-mcp" },
+    { name = "uvicorn" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "triage-core", editable = "packages/core" }]
-
-[[package]]
-name = "triage-core"
-version = "0.1.0"
-source = { editable = "packages/core" }
+requires-dist = [
+    { name = "agent-docs", editable = "../agent-docs" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "itsdangerous", specifier = ">=2.2" },
+    { name = "jinja2", specifier = ">=3.1" },
+    { name = "jsonschema", specifier = ">=4.23" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
+    { name = "starlette", specifier = ">=0.46" },
+    { name = "triage-mcp", editable = "packages/mcp" },
+    { name = "uvicorn", specifier = ">=0.34" },
+]
 
 [[package]]
 name = "triage-mcp"
@@ -1175,58 +1182,6 @@ requires-dist = [
     { name = "google-re2", specifier = ">=1.1" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "mcp", specifier = ">=2.3,<3" },
-]
-
-[[package]]
-name = "triage-overseer"
-version = "0.1.0"
-source = { editable = "packages/overseer" }
-dependencies = [
-    { name = "agent-docs" },
-    { name = "httpx" },
-    { name = "jsonschema" },
-    { name = "pyjwt", extra = ["crypto"] },
-    { name = "triage-assigner" },
-    { name = "triage-core" },
-    { name = "triage-mcp" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "agent-docs", editable = "../agent-docs" },
-    { name = "httpx", specifier = ">=0.28" },
-    { name = "jsonschema", specifier = ">=4.23" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
-    { name = "triage-assigner", editable = "packages/assigner" },
-    { name = "triage-core", editable = "packages/core" },
-    { name = "triage-mcp", editable = "packages/mcp" },
-]
-
-[[package]]
-name = "triage-web"
-version = "0.1.0"
-source = { editable = "packages/web" }
-dependencies = [
-    { name = "httpx" },
-    { name = "itsdangerous" },
-    { name = "jinja2" },
-    { name = "starlette" },
-    { name = "triage-assigner" },
-    { name = "triage-core" },
-    { name = "triage-overseer" },
-    { name = "uvicorn" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "httpx", specifier = ">=0.28" },
-    { name = "itsdangerous", specifier = ">=2.2" },
-    { name = "jinja2", specifier = ">=3.1" },
-    { name = "starlette", specifier = ">=0.46" },
-    { name = "triage-assigner", editable = "packages/assigner" },
-    { name = "triage-core", editable = "packages/core" },
-    { name = "triage-overseer", editable = "packages/overseer" },
-    { name = "uvicorn", specifier = ">=0.34" },
 ]
 
 [[package]]

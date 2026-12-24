@@ -1,0 +1,29 @@
+[project]
+name = "triage"
+version = "0.1.0"
+description = "The triage of the pull requests of wgpu: the classification by an LLM, the assignment of reviewers and the web interface."
+requires-python = ">=3.13"
+license = "MIT OR Apache-2.0 OR Zlib"
+dependencies = [
+    "httpx>=0.28",
+    "itsdangerous>=2.2",
+    "jinja2>=3.1",
+    "jsonschema>=4.23",
+    "pyjwt[crypto]>=2.10",
+    "starlette>=0.46",
+    "uvicorn>=0.34",
+    "triage-mcp",
+    "agent-docs",
+]
+
+[project.scripts]
+triage = "triage.cli:main"
+triage-web = "triage.web.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+triage-mcp = { workspace = true }
+agent-docs = { path = "../../../agent-docs", editable = true }

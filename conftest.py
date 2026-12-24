@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from triage_core import store
-from triage_core.config import SETTINGS, Config, PathLabel, Repo, Reviewer, Tag, Web
+from triage import store
+from triage.config import SETTINGS, Config, PathLabel, Repo, Reviewer, Tag, Web
 
 SLUG = "o/r"
 

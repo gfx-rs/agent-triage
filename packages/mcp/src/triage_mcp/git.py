@@ -24,7 +24,7 @@ SAFE = [
 DIFF_ARGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "-M"]
 DIFF_ARGS += ["--src-prefix=a/", "--dst-prefix=b/"]
 # The variables of the machine that git gets: the locale, and the proxy and CA of
-# `triage_overseer.git.fetch`.
+# `triage.git.fetch`.
 ENV = ("PATH", "LANG", "LC_ALL", "TMPDIR", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
 ENV += ("SSL_CERT_FILE", "SSL_CERT_DIR")
 # The seconds after which `grep` stops git.

@@ -2,15 +2,12 @@
 dev = [
     "pytest>=8.3",
     "ruff>=0.11",
-    "triage-assigner",
-    "triage-core",
+    "triage",
     "triage-mcp",
-    "triage-overseer",
-    "triage-web",
 ]
 
 [tool.pytest.ini_options]
-# Two test files can have the same name in two packages.
+# Two test files can have the same name in two directories.
 addopts = ["--import-mode=importlib"]
 testpaths = ["packages"]
 
@@ -26,8 +23,5 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 members = ["packages/*"]
 
 [tool.uv.sources]
-triage-assigner = { workspace = true }
-triage-core = { workspace = true }
+triage = { workspace = true }
 triage-mcp = { workspace = true }
-triage-overseer = { workspace = true }
-triage-web = { workspace = true }
