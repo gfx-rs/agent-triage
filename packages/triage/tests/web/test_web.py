@@ -907,6 +907,15 @@ def test_oauth_flow(client, github):
     assert "alice" in client.get("/").text
 
 
+@pytest.mark.parametrize(("login", "page"), [("alice", "/queue"), ("mallory", "/")])
+def test_the_first_page_after_the_login(client, github, login, page):
+    r = client.get("/login", follow_redirects=False)
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    github.login = login
+    r = client.get("/auth/callback", params={"code": "c", "state": state}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == page
+
+
 def test_login_page_keeps_the_login(client, github):
     log_in(client, github)
     assert client.get("/login", follow_redirects=False).status_code == 303

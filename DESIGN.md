@@ -1205,7 +1205,8 @@ summary tells what it holds and how much.
 
 - Login is the web flow of a GitHub App or an OAuth App, with no scopes, with `state` and PKCE
   (`S256`). The redirect URI is `<base_url>/auth/callback`. The callback gets the user token, reads
-  `GET /user` for the login and the account ID, and drops the token. Nothing stores it.
+  `GET /user` for the login and the account ID, and drops the token. Nothing stores it. It then goes
+  to `/queue` for a maintainer, else to `/`.
 - A user whose account ID is the `id` of a `[[reviewer]]` is a maintainer, checked at each request.
   The login does not count: after a rename, another user can take the old login. A maintainer acts as
   the `login` of the config. Any other user, or no user, gets the public view, and a 404 on a

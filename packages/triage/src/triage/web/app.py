@@ -822,7 +822,8 @@ def callback(page: Page) -> Response:
         )
     except auth.LoginError as e:
         return page.error(400, str(e))
-    return RedirectResponse("/", status_code=303)
+    _, maintainer = identify(page.request)
+    return RedirectResponse("/queue" if maintainer else "/", status_code=303)
 
 
 def logout(page: Page) -> Response:
