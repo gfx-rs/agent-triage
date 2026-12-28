@@ -118,9 +118,13 @@ uv run triage poll                                # refresh the PR facts, make t
 uv run triage poll --max-runs 3                   # the same, but at most 3 runs
 uv run triage poll --max-concurrent-runs 8        # at most 8 runs at one time
 uv run triage labels                              # compare the label descriptions of GitHub
+uv run triage token <login>                       # print a new API token of a reviewer
 uv run triage serve --port 8000                   # the service: the web UI on 127.0.0.1 (--host to
                                                   # change), and poll, assign, sleep in a loop
 ```
+
+`GET /api/pr/gfx-rs/wgpu/1234` gives a PR as JSON. With `Authorization: Bearer <token>` of a
+reviewer, or with `--dev-login`, it also has the private part.
 
 Only one `serve`, `poll` or `run` can run at a time. Ctrl-C stops the service and its model runs.
 Each new reviewer starts paused: end the pause at `/me` to get the scheduled dispatches.

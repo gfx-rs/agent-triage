@@ -26,6 +26,7 @@ from triage import (
     store,
     usage,
 )
+from triage.web import auth
 
 
 @pytest.fixture
@@ -319,6 +320,16 @@ def test_labels_prints_the_differences(cfg, calls, monkeypatch, capsys):
     monkeypatch.setattr(github, "labels", lambda client, slug: found)
     cli.main(["labels"])
     assert capsys.readouterr().out == "o/r: a\n- \n+ New a.\no/r: gone: not on GitHub\n"
+
+
+def test_token_prints_a_new_api_token(cfg, db, calls, capsys):
+    reviewer = cfg.reviewers[0]
+    with cli._lock(cfg):
+        cli.main(["token", reviewer.login])
+    header = f"Bearer {capsys.readouterr().out.strip()}"
+    assert auth.api_user(db, header) == reviewer.id
+    with pytest.raises(SystemExit, match="nobody is not a login"):
+        cli.main(["token", "nobody"])
 
 
 def test_docs_takes_no_token_and_no_lock(cfg, calls, monkeypatch):

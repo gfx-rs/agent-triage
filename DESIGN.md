@@ -129,6 +129,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Public pages show only the public view ("Public view")                                                                           | `triage.web.views.public_pr`, `public_boards`         | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`                                                                                                                                                                                               |
 | Two PRs that differ only in the security verdict or the no-classification reason give the same public pages ("Public view")      | `triage.web.views.public_pr`                          | `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages`                                                                                                                                                                                                                 |
 | Maintainer routes give 404 to others; the account ID checked at each request ("Access")                                          | `triage.web.app.guard`                                | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id`                                                                                                                                                                                |
+| An API token opens only the `/api/` routes, and one that is not valid gets 401, not the public view ("API")                      | `triage.web.app.guard`                                | `test_web::test_the_api_gives_the_private_part_to_a_maintainer_only`                                                                                                                                                                                                                                                              |
 | Escaping, CSP and script rules; links hold no model text but a checked path ("Access")                                                              | `triage.web.app`, `static/app.js`                     | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_a_finding_links_to_its_code`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file`                                                                 |
 | CSRF token header and JSON body on each POST ("Access")                                                                          | `triage.web.app`                                      | `test_web::test_post_without_csrf_fails`                                                                                                                                                                                                                                                                                          |
 | The `usage` row holds no account data ("Processes")                                                                              | `triage.usage.parse`                                  | (triage) `test_usage::test_update_stores_the_read_without_the_account`, `test_usage::test_report_stores_the_usage_of_a_run`                                                                                                                                                                                                       |
@@ -315,6 +316,7 @@ of the daemon for the row of a run whose end could not be written.
 | `poll [--max-runs N] [--max-concurrent-runs N]`                | One poll, and no assigner step. `--max-runs N` (0 or more) makes at most N runs of any trigger. `--max-concurrent-runs N` (1 to 16) replaces the setting for this poll. |
 | `run <owner/name> <n> [--dry-run]`                             | Refreshes one PR's facts and makes one `manual` run on it, with no check of the due rule or the runs a day.                                                             |
 | `labels`                                                       | Prints each label whose description on GitHub is not the one of the config. It takes no lock.                                                                           |
+| `token <login>`                                                | Prints a new API token of a reviewer ("API"). It takes no lock and no GitHub token.                                                                                     |
 | `docs`                                                         | Brings the doc store up to date. It takes no lock and no GitHub token.                                                                                                  |
 
 `scripts/compare_prompts.py` replays stored runs with the prompt, the model and the effort of the
@@ -450,7 +452,7 @@ tries in 24 hours.
 transaction. A model run holds no transaction: it writes its run row at the start and at the end.
 Each run of a poll runs in its own thread with its own connection; no connection goes to another
 thread. `sync`, each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so
-two dispatches cannot take the same PR. `serve`, `poll` and `run` create the overseer tables
+two dispatches cannot take the same PR. `serve`, `poll`, `run` and `token` create the overseer tables
 (`store.init`) and the assigner tables (`triage.assigner.init`) at start.
 
 ## Runs
@@ -947,8 +949,7 @@ Definitions:
 
 One file, `var/triage.sqlite`. The schema is `triage.store.SCHEMA` (the overseer tables) and
 `triage.assigner.tables.SCHEMA` (the assigner tables); the SQL comments give the form of each JSON
-column. The web UI has no tables of its own: its sessions are signed cookies, and its rate
-limits are in memory.
+column. The sessions of the web UI are signed cookies, and its rate limits are in memory.
 
 - Times are UTC text, `YYYY-MM-DDTHH:MM:SSZ`. A JSON column holds JSON text, with each lone
   surrogate as `?`.
@@ -961,7 +962,7 @@ limits are in memory.
   changes only by the rules of "Assignment", each change with an `audit` row. `on_github` rows
   change only in a push.
 - `usage` has at most one row; each good read replaces it. `daemon` has at most one row; each
-  check-in replaces it.
+  check-in replaces it. `api_token` has at most one row for each reviewer.
 - The classification of a PR is its newest `ok` run on the current head. With none, it is its newest
   `ok` run on another head. The other sections call it the newest `ok` run.
 - Each table is made with `CREATE TABLE IF NOT EXISTS`, so a changed table does not change in an old
@@ -1250,7 +1251,7 @@ summary tells what it holds and how much.
   which the app does not answer.
 - The handler of each POST answers JSON: `{"ok": true, ...}`, or 422
   `{"errors": {"<field>": "<message>"}}` from the validation. A 404 or 429 of the route check is
-  the HTML error page.
+  the HTML error page, but not on an `/api/` route.
 - All model text is hostile: the model read attacker-controlled PR text. It is escaped and shown as
   plain text, never as markdown, and never as a link, with two exceptions:
   - An issue or PR that the output or a tool result names gets a link if the repository is one of the
@@ -1407,6 +1408,7 @@ fetches would use up the rate limit of a visitor.
 | -------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /`                                            | all        | The open PRs: a table for each category with its share, by weight, then one for the PRs that are not classified. A `refresh` older than 3 × `poll_minutes` is stale. |
 | `GET /pr/{owner}/{name}/{number}`                  | all        | The public view; a maintainer also sees the private verdicts, assignments, runs and `run_state`.                                                                     |
+| `GET /api/pr/{owner}/{name}/{number}`              | all        | The PR as JSON; `private` is null but for a maintainer. See "API".                                                                                                   |
 | `POST /pr/{owner}/{name}/{number}/assign`          | maintainer | `triage.assigner.assign` of the PR to the `reviewer` of the body.                                                                                                    |
 | `POST /pr/{owner}/{name}/{number}/triage`          | maintainer | `triage.assigner.request_run`: a `request` row and an `audit` row (kind `request`). Wakes the loop.                                                                  |
 | `POST /pr/{owner}/{name}/{number}/unblock/{login}` | maintainer | `triage.assigner.unblock` of the reviewer on the PR.                                                                                                                 |
@@ -1441,6 +1443,26 @@ fetches would use up the rate limit of a visitor.
 | `GET /static/style.css`                            | all        | The CSS.                                                                                                                                                             |
 | `GET /static/app.js`                               | all        | The script of each page.                                                                                                                                             |
 | `GET /static/*.svg`                                | all        | The logos: `wgpu` (the site), `wgpu-ai` (each model summary) and `github` (a link to GitHub).                                                                        |
+
+### API
+
+`GET /api/pr/{owner}/{name}/{number}` gives a PR of the config as JSON:
+
+- `url`, `head_sha`, the time of the last read of the facts from GitHub (`refreshed_at`) and its
+  `stale`, and the keys of `public_pr`. If `classified` is false, `phase` is null, and `review`,
+  `text`, `labels`, `label_table`, `type`, `impact`, `category`, `weight`, `factors` and `inputs`
+  are absent. `review.outdated` tells that the run read an older commit.
+- `private`: null, or for a maintainer the validated output of the classification (`output`, see
+  "Output") with its `run_id`, the `runs` with no large texts, `trigger` and `run_reason`
+  (`run_state`), `request`, `running`, `pool_reason`, `assignments`, `other_reviews`, `blocked`, and
+  `review`, `labels` and `priority`, which are not null also for an injection verdict.
+
+The access is that of the PR page: a session, or dev login. A tool with no session sends
+`Authorization: Bearer <token>`. `triage token LOGIN` prints a new token of a reviewer and ends their
+old one. The database holds only its SHA-256 and the account ID. A token does not expire and opens
+the `/api/` routes only. It works while the reviewer is in the config that the service read at its
+start. An error is `{"error": "<message>"}` with 401 (the token is not valid), 404, 405 or 429. The
+texts are of the model or of GitHub, with no escapes: the reader must handle them as hostile.
 
 ### Settings
 

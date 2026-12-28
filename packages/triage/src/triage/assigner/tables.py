@@ -77,6 +77,11 @@ CREATE TABLE IF NOT EXISTS on_github (
   PRIMARY KEY (repo, number, reviewer, kind)
 );
 
+CREATE TABLE IF NOT EXISTS api_token (
+  reviewer_id INTEGER PRIMARY KEY,  -- the `id` of a [[reviewer]]
+  sha256 TEXT NOT NULL              -- of the token, in hex
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY,
   at TEXT NOT NULL,

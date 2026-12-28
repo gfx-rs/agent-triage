@@ -358,6 +358,7 @@ def test_the_routes_for_all():
     assert {(m, p) for m, p, _, who in web.ROUTES if who == web.ALL} == {
         ("GET", "/"),
         ("GET", "/pr/{owner}/{name}/{number:int}"),
+        ("GET", "/api/pr/{owner}/{name}/{number:int}"),
         ("GET", "/queues"),
         ("GET", "/login"),
         ("GET", "/auth/callback"),
@@ -447,7 +448,7 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
     cfg.repos[0].path_labels.append(PathLabel("area: ci", ["ci/**"]))
     seed_private(db)
     public = ["/", "/queues", f"/pr/{REPO}/1", f"/pr/{REPO}/2", f"/pr/{REPO}/3"]
-    public.append("/static/style.css")
+    public += [f"/api/pr/{REPO}/2", f"/api/pr/{REPO}/3", "/static/style.css"]
     every = public + ["/login", "/auth/callback?code=x&state=y", "/nope"]
     every += [p for m, p, _ in paths() if m == "GET"]
 
@@ -461,7 +462,8 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
             body = client.get(path, follow_redirects=False).text
             assert MARK not in body, path
             assert "assignment of" not in body, path
-            assert ("Bob" in body) == (path in ("/", "/queues", f"/pr/{REPO}/1")), path
+            shows = ("/", "/queues", f"/pr/{REPO}/1", f"/api/pr/{REPO}/1")
+            assert ("Bob" in body) == (path in shows), path
 
     check()
     log_in(client, github, "mallory")
@@ -1470,6 +1472,8 @@ def test_security_flag_is_invisible_on_public_pages(client, db, findings):
     one, two = (client.get(f"/pr/{REPO}/{n}").text for n in (101, 202))
     assert "Same title" in one and ("Finding title" in one) == bool(findings) and one != two
     assert normal(one) == normal(two)
+    one, two = (client.get(f"/api/pr/{REPO}/{n}").text for n in (101, 202))
+    assert "Same title" in one and normal(one) == normal(two)
     rows = re.findall(r"<tr role=\"row\"[^>]*>\n<td.*?</tr>", client.get("/").text, re.S)
     assert len(rows) == 2 and rows[0] != rows[1]
     assert normal(rows[0]) == normal(rows[1])
@@ -1513,6 +1517,8 @@ def test_reason_is_invisible_on_public_pages(client, github, db):
     def check():
         pages = {normal(client.get(f"/pr/{REPO}/{n}").text) for n in numbers}
         assert len(pages) == 1 and MARK not in pages.pop()
+        answers = {normal(client.get(f"/api/pr/{REPO}/{n}").text) for n in numbers}
+        assert len(answers) == 1 and MARK not in answers.pop()
         body = client.get("/").text
         rows = re.findall(r"<tr role=\"row\">\n<td.*?</tr>", body, re.S)
         assert len(rows) == 5 and len({normal(r) for r in rows}) == 1
@@ -1662,6 +1668,41 @@ def test_theme(client, github, db):
         422,
         {"theme": "Theme must be system, light or dark"},
     )
+
+
+def test_the_api_gives_the_private_part_to_a_maintainer_only(client, github, db, cfg):
+    seed_private(db)
+    url = f"/api/pr/{REPO}/1"
+
+    def get(token=None, path=url):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        answer = client.get(path, headers=headers)
+        return answer.status_code, answer.json()
+
+    status, public = get()
+    assert status == 200 and public["private"] is None and public["review"]["findings"]
+    assert public["url"] == f"https://github.com/{REPO}/pull/1" and public["head_sha"] == "h"
+    assert (public["refreshed_at"], public["stale"]) == (None, True)
+    old, token = auth.new_api_token(db, 1), auth.new_api_token(db, 1)
+    status, value = get(token)
+    private = value["private"]
+    assert (status, value | {"private": None}) == (200, public)
+    assert private["output"]["security"]["verdict"] is True and private["priority"]
+    assert private["runs"][0]["id"] == private["run_id"] and "input" not in private["runs"][0]
+    # A wrong token does not become a visitor.
+    invalid = (401, {"error": "The token is not valid."})
+    assert get(old) == get("x") == invalid
+    # The token opens no other route.
+    assert client.get("/runs", headers={"Authorization": f"Bearer {token}"}).status_code == 404
+    assert get(path=f"/api/pr/{REPO}/99") == get(path="/api/x") == (404, {"error": "Not found."})
+    # The session of a maintainer also gives it, but not that of another user.
+    log_in(client, github, "mallory")
+    assert get()[1] == public
+    log_in(client, github)
+    assert get()[1] == value and get("x") == invalid
+    cfg.reviewers = [r for r in cfg.reviewers if r.id != 1]
+    assert get(token) == invalid
+    assert token not in "".join(db.iterdump())
 
 
 @pytest.mark.parametrize("dev", [False, True])

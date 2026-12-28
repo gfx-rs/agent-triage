@@ -1,4 +1,4 @@
-"""GitHub OAuth login with `state` and PKCE, the session login, and the CSRF token.
+"""GitHub OAuth login with `state` and PKCE, the session login, the CSRF token and the API tokens.
 
 The login asks for no scopes. The callback trades the code for a user token, reads the login and the
 account ID with `GET /user`, and drops the token. The session holds only the login, the ID, the
@@ -10,10 +10,13 @@ import hashlib
 import hmac
 import re
 import secrets
+import sqlite3
 import time
 from urllib.parse import urlencode
 
 import httpx
+
+from .. import store
 
 AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
@@ -137,3 +140,25 @@ def csrf_ok(session: dict, given: str | None) -> bool:
     if not isinstance(expected, str) or not expected or not isinstance(given, str):
         return False
     return hmac.compare_digest(given.encode(), expected.encode())
+
+
+def new_api_token(db: sqlite3.Connection, reviewer_id: int) -> str:
+    """Store the hash of a new API token of a reviewer and return the token. The old one ends."""
+    token = secrets.token_urlsafe(32)
+    with store.write(db):
+        db.execute("INSERT OR REPLACE INTO api_token VALUES (?, ?)", (reviewer_id, _sha256(token)))
+    return token
+
+
+def api_user(db: sqlite3.Connection, header: str) -> int | None:
+    """The account ID of the API token in an `Authorization` header, or None."""
+    kind, _, token = header.partition(" ")
+    if kind.lower() != "bearer":
+        return None
+    query = "SELECT reviewer_id FROM api_token WHERE sha256 = ?"
+    row = db.execute(query, (_sha256(token.strip()),)).fetchone()
+    return row and row["reviewer_id"]
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()

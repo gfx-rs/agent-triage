@@ -4,6 +4,7 @@ No handler starts a model run: "Triage now" writes a `request` row and wakes the
 network calls are the two OAuth calls and the PR facts refresh, with the client that can only read.
 """
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -51,6 +52,8 @@ HEADERS = [
     (b"x-robots-tag", b"noindex"),
 ]
 OAUTH_PATHS = ("/login", "/auth/callback")
+# The routes that answer JSON, also for an error, and that take an API token.
+API = "/api/"
 MAX_BODY_BYTES = 16 * 1024
 # Path ids above this get 404. It is a round number below 2^63 - 1, the largest SQLite integer.
 MAX_ID = 10**18 - 1
@@ -74,7 +77,7 @@ class Page:
     db: sqlite3.Connection
     cfg: Config
     login: str | None
-    """The GitHub login of the session."""
+    """The GitHub login of the session or of the API token."""
     maintainer: str | None
     """The login as `[[reviewer]]` spells it, if the user is a maintainer."""
     body: dict[str, str]
@@ -136,8 +139,10 @@ def error(
     message: str,
     login: str | None = None,
     maintainer: str | None = None,
-) -> HTMLResponse:
-    """The error page. `message` is a fixed text, never data."""
+) -> Response:
+    """The error page, or its JSON for an `API` path. `message` is a fixed text, never data."""
+    if request.url.path.startswith(API):
+        return JSONResponse({"error": message}, status, {"Cache-Control": "no-store"})
     return render(
         request, "error.html.jinja", status, login, maintainer, code=status, message=message
     )
@@ -354,10 +359,18 @@ def identify(request: Request) -> tuple[str | None, str | None]:
     return login, maintainer
 
 
+def identify_token(state, header: str) -> str | None:
+    """The maintainer login of the API token in an `Authorization` header, or None."""
+    with contextlib.closing(store.connect(state.db_path)) as db:
+        user_id = auth.api_user(db, header)
+    return next((r.login for r in state.cfg.reviewers if r.id == user_id), None)
+
+
 def guard(handler, who: str):
     """The endpoint of a route: rate limits, the access `who`, the CSRF check, the database.
 
-    A user that is not a maintainer gets 404 for a maintainer route.
+    A user that is not a maintainer gets 404 for a maintainer route. An `API` route with an
+    `Authorization` header takes the user from it only: a token that is not valid gets 401.
     """
 
     async def endpoint(request: Request) -> Response:
@@ -365,13 +378,20 @@ def guard(handler, who: str):
         # uvicorn takes the client from `X-Forwarded-For` only if the peer is 127.0.0.1 (see
         # `service.serve`), so a reverse proxy on the host must set that header.
         ip = client_key(request.client.host) if request.client else "unknown"
-        login, maintainer = identify(request)
+        header = request.headers.get("authorization")
+        by_token = header is not None and request.url.path.startswith(API)
+        if by_token:
+            login = maintainer = await run_in_threadpool(identify_token, state, header)
+        else:
+            login, maintainer = identify(request)
         if request.url.path in OAUTH_PATHS:
             allowed = state.login_limit.hit(ip)
         else:
             allowed = maintainer is not None or state.public_limit.hit(ip)
         if not allowed:
             return error(request, 429, "Too many requests.", login, maintainer)
+        if by_token and maintainer is None:
+            return error(request, 401, "The token is not valid.")
         if who == MAINTAINER and maintainer is None:
             return error(request, 404, "Not found.", login, maintainer)
         if any(isinstance(v, int) and v > MAX_ID for v in request.path_params.values()):
@@ -422,30 +442,61 @@ def index(page: Page) -> Response:
     )
 
 
-def pr(page: Page) -> Response:
+def pr_row(page: Page) -> sqlite3.Row | None:
+    """The `pr` row of the path, or None if there is none in a repository of the config."""
     p = page.request.path_params
     row = views.find_pr(page.db, f"{p['owner']}/{p['name']}", p["number"])
-    if row is None or row["repo"] not in {r.slug for r in page.cfg.repos}:
-        return page.error(404, "Not found.")
-    now = store.now()
+    return row if row and row["repo"] in {r.slug for r in page.cfg.repos} else None
+
+
+def pr_views(page: Page, row, run, now: datetime) -> tuple[dict, dict | None]:
+    """The public view of a PR, and the private one for a maintainer. `run` is its
+    classification."""
     settings = assigner.settings(page.db)
-    run = store.classification(page.db, row["repo"], row["number"])
     entry = views.weigh(page.db, page.cfg, row, run, settings, now)
     public = views.public_pr(row, run, entry, page.cfg, views.review(page.db, page.cfg, row, now))
-    if text := public.get("text"):
-        text["related"] = views.linked(page.db, page.cfg, text["related"])
     private = None
     if page.maintainer:
         private = views.pr_private(page.db, page.cfg, row, run, entry, now)
+    return public, private
+
+
+def pr(page: Page) -> Response:
+    if (row := pr_row(page)) is None:
+        return page.error(404, "Not found.")
+    now = store.now()
+    run = store.classification(page.db, row["repo"], row["number"])
+    public, private = pr_views(page, row, run, now)
+    if text := public.get("text"):
+        text["related"] = views.linked(page.db, page.cfg, text["related"])
     colors = views.label_colors(page.db).get(row["repo"], {})
     return page.render(
         "pr.html.jinja",
         pr=public,
         private=private,
         fresh=next(f for f in views.freshness(page.db, page.cfg, now) if f["repo"] == row["repo"]),
-        settings=settings,
+        settings=assigner.settings(page.db),
         colors=colors,
         reviewers=assigner.reviewers(page.db, page.cfg),
+    )
+
+
+def api_pr(page: Page) -> Response:
+    if (row := pr_row(page)) is None:
+        return error(page.request, 404, "Not found.")
+    now = store.now()
+    run = store.classification(page.db, row["repo"], row["number"])
+    public, private = pr_views(page, row, run, now)
+    fresh = next(f for f in views.freshness(page.db, page.cfg, now) if f["repo"] == row["repo"])
+    return JSONResponse(
+        {
+            "url": views.github_url(row["repo"], row["number"]),
+            "head_sha": row["head_sha"],
+            "refreshed_at": fresh["at"],
+            "stale": fresh["stale"],
+        }
+        | public
+        | {"private": private and views.api_private(private, run)}
     )
 
 
@@ -842,6 +893,7 @@ def redirect_uri(base_url: str) -> str:
 ROUTES = [
     ("GET", "/", index, ALL),
     ("GET", "/pr/{owner}/{name}/{number:int}", pr, ALL),
+    ("GET", API + "pr/{owner}/{name}/{number:int}", api_pr, ALL),
     ("GET", "/runs", runs, MAINTAINER),
     ("GET", "/run/{id:int}", run, MAINTAINER),
     ("GET", "/queue", queue, MAINTAINER),
