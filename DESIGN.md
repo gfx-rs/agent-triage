@@ -1279,7 +1279,7 @@ on the reviewers, the private flags and verdicts, the runs and the history. "Aut
 "Related" are open at first.
 
 The review ("Automated review") holds the findings of the newest `ok` run. Its verdict comes from
-the findings only: "Changes needed" with a blocking finding, else "Minor problems", or "No
+the findings only: "Possible problems" with a blocking finding, else "Minor problems", or "No
 findings". There is no review if the schema of the run has no `blocking`, as in older runs. Below
 the summary is the commit that the run read, with "Outdated" if the PR has another head.
 

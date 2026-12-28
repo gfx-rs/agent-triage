@@ -315,7 +315,7 @@ keeps its size at each width. A point shows on hover. #}
 {%- endmacro %}
 
 {# The colour of the badge of each verdict of `views.public_review`. #}
-{% set VERDICT = {"Changes needed": "bad", "Minor problems": "warn"} %}
+{% set VERDICT = {"Possible problems": "bad", "Minor problems": "warn"} %}
 
 {# The verdict of a `views.public_review`. #}
 {% macro verdict_line(r) -%}

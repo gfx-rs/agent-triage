@@ -578,7 +578,7 @@ def test_public_review(client, db):
 
     minor = finding(title="Small <b>", blocking=False)
     review = shown(1, [finding(), minor])
-    assert f'<span class="badge bad">Changes needed</span> {bars("high")}' in review
+    assert f'<span class="badge bad">Possible problems</span> {bars("high")}' in review
     # The commit is below the summary of the PR.
     assert "<p><code>h</code></p>" in client.get(f"/pr/{REPO}/1").text and "<code>h<" not in review
     assert ">2 findings<" in review and review.count(">Blocking<") == 1
@@ -659,8 +659,8 @@ def test_each_confidence_shows(client, github, db):
         labels = {"by_model": ["crash"], "new": []}
         add_run(db, n, out=output(findings=findings), labels=labels, described=n != 3)
     one, two, three, four = (client.get(f"/pr/{REPO}/{n}").text for n in (1, 2, 3, 4))
-    assert f"Changes needed</span> {bars('high')}" in one
-    assert f"Changes needed</span> {bars('medium')}" in two
+    assert f"Possible problems</span> {bars('high')}" in one
+    assert f"Possible problems</span> {bars('medium')}" in two
     assert f"Blocking</span> {bars('medium')}" in one
     assert f'<span class="value">AI-written</span>\n<span> {bars("low")}' in one
     # The verdict, 2 findings, the related item, 4 verdicts and the tag.
@@ -668,7 +668,7 @@ def test_each_confidence_shows(client, github, db):
     names = re.findall(r'class="confidence (\w+)".*?</svg> (\w+) confidence</span>', one)
     assert len(names) == 9 and all(level == name for level, name in names)
     # An older run has no confidence, and "No findings" has none.
-    assert "Changes needed</span></p>" in three and 'class="confidence ' not in three
+    assert "Possible problems</span></p>" in three and 'class="confidence ' not in three
     assert "No findings</span></p>" in four
     log_in(client, github)
     assert f"Security</span> {bars('low')}" in client.get(f"/pr/{REPO}/1").text
@@ -2572,7 +2572,7 @@ def test_maintainers_see_the_verdict_and_an_outdated_run(client, github, db):
     add_run(db, 1, out=output(findings=[finding()]), head="old")
     log_in(client, github)
     page = client.get(f"/pr/{REPO}/1").text
-    assert f'<span class="badge bad">Changes needed</span> {bars("high")}' in page
+    assert f'<span class="badge bad">Possible problems</span> {bars("high")}' in page
     assert '<p><span class="badge">Outdated</span> <code>old</code></p>' in page
     # The author of the PR is not in the list of reviewers.
     [options] = re.findall(r'<select aria-label="Reviewer">(.*?)</select>', page)

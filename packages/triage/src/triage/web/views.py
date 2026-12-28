@@ -361,7 +361,7 @@ def public_review(cfg: Config, pr, run, findings: list[dict]) -> dict | None:
         return None
     decide = [f for f in findings if f["blocking"]] or findings
     if decide:
-        verdict = "Changes needed" if decide[0]["blocking"] else "Minor problems"
+        verdict = "Possible problems" if decide[0]["blocking"] else "Minor problems"
     else:
         verdict = "No findings"
     levels = {f.get("confidence") for f in decide}
