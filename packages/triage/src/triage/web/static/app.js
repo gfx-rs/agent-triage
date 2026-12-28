@@ -101,14 +101,18 @@ function localTimes(root) {
 
 /**
  * Gives each `[data-color]` chip under `root` the color of its label, 6 hex digits, with dark or
- * light text by the lightness of the color, as GitHub does.
+ * light text, whichever has the higher contrast (WCAG 2) with the color.
  */
 function labelColors(root) {
   for (const chip of root.querySelectorAll("[data-color]")) {
     const hex = chip.dataset.color;
     if (!/^[0-9a-f]{6}$/.test(hex)) continue;
-    const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
-    const light = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.453;
+    const [r, g, b] = [0, 2, 4].map((i) => {
+      const value = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    // At this luminance, the two texts have the same contrast.
+    const light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.215;
     chip.style.setProperty("--label", `#${hex}`);
     chip.style.setProperty("--label-text", light ? "#1f2328" : "#ffffff");
   }
@@ -630,6 +634,7 @@ function showDialog(dialog, title, ...content) {
   close.addEventListener("click", () => dialog.close());
   header.append(heading, close);
   dialog.replaceChildren(header, ...content);
+  dialog.setAttribute("aria-label", title);
   dialog.showModal();
 }
 
