@@ -704,7 +704,11 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
                 "waits": waits(a, getattr(cfg.reviewer(a["reviewer"]), "write", True)),
                 "expires": expires(a, pr, days, now),
             }
-            | (review_status(pr, a, by_id.get(a["partner_id"])) if a["state"] != "ended" else {})
+            | (
+                review_status(pr, a, by_id.get(a["partner_id"])) | {"drawn": drawn_from(db, a)}
+                if a["state"] != "ended"
+                else {}
+            )
             for a in assignments
         ],
         "other_reviews": other_reviews(cfg, pr, held),
@@ -714,6 +718,20 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
         "audit": [dict(a) for a in audit_rows],
         "runs": [dict(r) | {"seconds": seconds(r)} for r in reversed(runs)],
     }
+
+
+def drawn_from(db, a) -> dict | None:
+    """The `category` of the PR of an assignment in the pool of its dispatch, and the `count` of PRs
+    in that category. None if the pool does not have the PR or its category.
+    """
+    row = db.execute("SELECT pool FROM dispatch WHERE id = ?", (a["dispatch_id"],)).fetchone()
+    pool = json.loads(row["pool"]) if row else []
+    key = (a["repo"], a["number"])
+    category = next((e.get("category") for e in pool if (e["repo"], e["number"]) == key), None)
+    if category not in CATEGORIES:
+        return None
+    count = sum(e.get("category") == category for e in pool)
+    return {"category": CATEGORIES[category], "count": count}
 
 
 # How long before its end the end of an assignment shows.

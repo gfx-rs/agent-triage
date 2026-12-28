@@ -2245,6 +2245,23 @@ def test_review_with_no_pair(db, cfg):
     assert got == ["No reviewer", "Waiting for author", "Review requested"]
 
 
+def test_the_page_shows_what_the_dispatch_drew_from(client, github, db, cfg):
+    for n in range(1, 4):
+        add_pr(db, n, author_class="maintainer" if n < 3 else "contributor", author="erin")
+        add_run(db, n)
+    log_in(client, github)
+    # The limit of 3 takes the whole pool, so the seed has no effect on the picks.
+    d = assigner.dispatch(db, cfg, "alice", "fill", "alice", store.now())
+    link = f'<a href="/dispatches/{d}">dispatch {d}</a>'
+    for n, count in ((1, "2 maintainer PRs"), (2, "2 maintainer PRs"), (3, "1 WebGPU bug PR")):
+        assert f"{link}, 1 of {count}</span>" in client.get(f"/pr/{REPO}/{n}").text, n
+    # The pool of an older dispatch has no category.
+    pool = json.loads(db.execute("SELECT pool FROM dispatch").fetchone()[0])
+    old = [{k: v for k, v in e.items() if k != "category"} for e in pool]
+    db.execute("UPDATE dispatch SET pool = ?", (json.dumps(old),))
+    assert f"{link}</span>" in client.get(f"/pr/{REPO}/1").text
+
+
 def test_the_end_of_an_assignment_shows(client, github, db, cfg, now):
     add_pr(db, 1)
     a = add_assignment(db, 1, "alice")
