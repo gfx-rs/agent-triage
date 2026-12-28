@@ -501,6 +501,7 @@ def test_public_pr_is_an_allowlist(db, cfg):
         "lines",
         "ready_at",
         "updated_at",
+        "assignees",
         "reviewers",
         "phase",
         "classified",
@@ -2242,6 +2243,17 @@ def test_review_with_no_pair(db, cfg):
     got = [views.review(db, cfg, views.find_pr(db, REPO, n))["phase"] for n in (1, 2, 3)]
     # An approval with no write access waits for a co-reviewer.
     assert got == ["No reviewer", "Waiting for author", "Review requested"]
+
+
+def test_the_assignees_of_github_show(client, db):
+    assignees = [{"login": x, "by": "alice", "at": None, "human": True} for x in ("Bob", "erin")]
+    add_pr(db, 1, assignees=assignees)
+    add_run(db, 1)
+    cell = re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
+    mark = '<span class="badge">Assignee</span>'
+    assert cell == "".join(f"<div>{user(x)} {mark}</div>" for x in ("Bob", "erin"))
+    page = client.get(f"/pr/{REPO}/1").text
+    assert f"· assigned to {user('Bob')}, {user('erin')} ·" in page
 
 
 def test_a_review_with_no_assignment_shows(client, github, db):

@@ -444,6 +444,7 @@ def public_pr(
         "lines": changed_lines(pr),
         "ready_at": str(pr["ready_at"]),
         "updated_at": str(pr["updated_at"]),
+        "assignees": [str(x["login"]) for x in json.loads(pr["assignees"])],
         "reviewers": [],
         "phase": None,
         "classified": False,
