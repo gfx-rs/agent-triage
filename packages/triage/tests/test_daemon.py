@@ -124,6 +124,21 @@ def test_a_manual_run_deletes_its_request(cfg, db, fakes):
     assert fakes.runs == [(1, "retry"), (2, "retry"), (3, "retry")]
 
 
+def test_a_stop_keeps_the_request_of_the_run(cfg, db, fakes):
+    add_pr(db, 1)
+    add_run(db, 1)
+    request(db, 1, "2026-12-17T00:00:00Z")
+
+    def hook(number):
+        raise claude.Stopped
+
+    fakes.hook = hook
+    with pytest.raises(claude.Stopped):
+        daemon.make_runs(db, cfg, None, "t", OFF, None)
+    # The next start makes the run.
+    assert [(pr["number"], t) for pr, t in daemon.due(db, cfg, NOW)] == [(1, "manual")]
+
+
 def test_a_poll_deletes_the_requests_of_prs_that_are_not_open(cfg, db, fakes):
     for n, state in ((1, "open"), (2, "closed"), (3, "merged")):
         add_pr(db, n, state=state)

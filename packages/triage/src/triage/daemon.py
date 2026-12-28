@@ -409,7 +409,7 @@ def _run_one(cfg, client, read_token, writer, slug, number, trigger) -> None:
 
     `classify.run` logs the run. Raise each error but `classify.Failed`. Raise `claude.Stopped` if
     `claude.STOP` is set. After a `manual` run, delete the `request` row of the PR, also if the run
-    raised, so that a request gives one run.
+    raised, so that a request gives one run. A stopped run keeps the row for the next start.
     """
     if claude.STOP.is_set():
         raise claude.Stopped
@@ -417,12 +417,16 @@ def _run_one(cfg, client, read_token, writer, slug, number, trigger) -> None:
         activity.loop("Run", (slug, number)),
         contextlib.closing(store.connect(store.path(cfg))) as db,
     ):
+        stopped = False
         try:
             classify.run(db, cfg, client, read_token, writer, slug, number, trigger)
         except classify.Failed:
             pass
+        except claude.Stopped:
+            stopped = True
+            raise
         finally:
-            if trigger == "manual":
+            if trigger == "manual" and not stopped:
                 with store.write(db):
                     db.execute("DELETE FROM request WHERE repo = ? AND number = ?", (slug, number))
 

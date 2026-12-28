@@ -449,8 +449,9 @@ So each open PR that is not a draft gets a first run, also a PR of the backlog.
 
 A PR with a `request` row (see "Web") and no `running` run is due for a run with
 `trigger = 'manual'`, in any other state: also a draft, or a PR whose current head has an `ok` run.
-When the run ends, in any way, the daemon deletes the row, so a request gives one run. If an error
-stops the poll before the run has a row, the request is gone with no run. Before it hands out runs,
+When the run ends, the daemon deletes the row, so a request gives one run. Only a stop of the service
+keeps the row, and the next start makes the run. If an error stops the poll before the run has a
+row, the request is gone with no run. Before it hands out runs,
 a poll deletes the `request` rows of PRs that are not open.
 
 `triage.store.run_state(pr, runs, cfg, now)` gives the reason a PR has or has no run due.
