@@ -397,7 +397,7 @@ The daemon logs each scheduled dispatch, with its picks, and each sleep.
   the GitHub App or a missing program stops the poll. If it comes before the run row, it writes no
   run; else the run ends as `failed`. `poll` and `run` exit; the daemon logs it and sleeps.
 - A read timeout of GitHub in a run also stops the poll, but it always stores a failed run. So a PR
-  that always times out gets at most `max_failures` tries in `retriage_hours`, and does not hold the
+  that always times out gets at most `max_failures` tries in 24 hours, and does not hold the
   runs of the others.
 - An error of the label write of a run, of any kind, is logged, and the run ends as
   `ok` (see "Runs", step 7).
@@ -419,12 +419,12 @@ The daemon logs each scheduled dispatch, with its picks, and each sleep.
   output size limit, an error result of another subtype, a prompt that is too long, a call of a tool
   that does not exist), or a second invalid output.
 
-`triage.store.is_failure(run, cfg, now)` tells if a failed run counts toward `max_failures`. A
-failed run whose error is `interrupted` or starts with `cli: `, or that failed before the model
-process (it has no `system_prompt`), counts for `retriage_hours` after its start, and not after that.
+`triage.store.is_failure(run, now)` tells if a failed run counts toward `max_failures`. A failed run
+whose error is `interrupted` or starts with `cli: `, or that failed before the model process (it has
+no `system_prompt`), counts for 24 hours (`store.FAILURE_HOURS`) after its start, and not after that.
 Each other failed run counts always. So an outage of the CLI, of git or of the disk ends by itself
-after `retriage_hours`, and a PR that makes the CLI fail (or stops the daemon) gets at most `max_failures`
-tries in `retriage_hours`.
+after 24 hours, and a PR that makes the CLI fail (or stops the daemon) gets at most `max_failures`
+tries in 24 hours.
 
 ### Shared database
 
@@ -444,7 +444,7 @@ head, has fewer than `max_failures` failed runs on its current head that `store.
 (see "Errors"), and:
 
 - it has no `ok` run (`trigger = 'first'`, or `'retry'` after a failed run), or
-- its newest `ok` run is on another head and started at least `retriage_hours` ago
+- its newest `ok` run is on another head and started at least `retriage_hours` (a setting) ago
   (`trigger = 'head'`).
 
 So each open PR that is not a draft gets a first run, also a PR of the backlog.
@@ -1409,8 +1409,9 @@ A setting change is valid only if the value is a finite number, each share is at
 `queue_limit` is an integer from 0 to 50, `dispatch_hour` is an integer from 0 to 23, `expire_days`
 is an integer from 0 to 3650, `max_session_percent` and `max_weekly_percent` are integers from 1 to
 100, `max_concurrent_runs` is an integer from 1 to 16 (`config.MAX_CONCURRENT_RUNS`, the size of the
-pool of run threads), `write_labels` and `write_label_descriptions` are 0 or 1, `size_floor` is from
-0 to 1, each other setting is above 0, and `author_floor` is at most 1. `triage.assigner.limit`
+pool of run threads), `retriage_hours` is an integer from 1 to 8760, `write_labels` and
+`write_label_descriptions` are 0 or 1, `size_floor` is from 0 to 1, each other setting is above 0,
+and `author_floor` is at most 1. `triage.assigner.limit`
 gives these limits, and the form fields take their `min`, `max` and `step` from it. A change of
 `queue_limit` does not change the limit of a reviewer who has a row. A POST takes a number as text
 of at most 9 digits before and after the point.
@@ -1437,8 +1438,8 @@ answer is 429. Static files and unknown paths do not count.
 in `var/triage.sqlite`: maintainers change them in the web UI, and the audit log keeps each change.
 The settings are the keys of `[defaults]` (`config.SETTINGS`: the category shares, the factor
 settings, `queue_limit`, `dispatch_hour`, `expire_days`, `max_session_percent`,
-`max_weekly_percent`, `max_concurrent_runs`, `write_labels` and `write_label_descriptions`) and each
-reviewer's queue limit, time zone, schedule, pause, theme, "Inherit assignments" and "Apply
+`max_weekly_percent`, `max_concurrent_runs`, `retriage_hours`, `write_labels` and
+`write_label_descriptions`) and each reviewer's queue limit, time zone, schedule, pause, theme, "Inherit assignments" and "Apply
 assignments to GitHub". `[defaults]` and `[[reviewer]]` give their start values; a pause starts as
 on, a schedule as `daily`, a theme as `system`, and "Inherit assignments" and "Apply assignments to
 GitHub" as off. A page with no maintainer (the public view) and the 404 of an unknown path use
@@ -1458,7 +1459,6 @@ with `name`, `slug`, `package` and `tag`), `[[reviewer]]` (`login`, `id`, `write
 | `max_thinking_tokens`     | 32000                   | `MAX_THINKING_TOKENS` of the CLI. A positive integer.           |
 | `readable`                | the slugs of `[[repo]]` | The repositories that the GitHub tools can read.                |
 | `poll_minutes`            | 10                      | The daemon's sleep.                                             |
-| `retriage_hours`          | 24                      | See "Runs" and "Errors".                                        |
 | `docs_hours`              | 24                      | See "Doc store".                                                |
 | `max_runs_per_hour`       | 10                      | See "Run budget".                                               |
 | `max_runs_per_day`        | 60                      | See "Run budget".                                               |

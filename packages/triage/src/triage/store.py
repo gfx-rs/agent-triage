@@ -17,6 +17,8 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 INTERRUPTED = "interrupted"
 # The start of the error of a run that a failure of the Claude CLI itself ended.
 CLI_ERROR = "cli: "
+# The hours for which a failure that is not of the PR counts toward `max_failures`.
+FAILURE_HOURS = 24
 # The setting that limits the used percent of a window of `usage.parse`, by window key.
 USAGE_LIMITS = {"primary": "max_session_percent", "secondary": "max_weekly_percent"}
 # The age in minutes after which a usage read is stale. The usage limits ignore a stale read.
@@ -295,23 +297,23 @@ def is_interrupted_or_cli_error(run: sqlite3.Row) -> bool:
     return run["status"] == "failed" and (error == INTERRUPTED or error.startswith(CLI_ERROR))
 
 
-def is_failure(run: sqlite3.Row, cfg: Config, now: datetime) -> bool:
+def is_failure(run: sqlite3.Row, now: datetime) -> bool:
     """True if a run counts toward `max_failures`. See DESIGN.md, "Errors"."""
     if run["status"] != "failed":
         return False
     # A run with no prompt failed before the model, for example in a git fetch.
     if is_interrupted_or_cli_error(run) or run["system_prompt"] is None:
-        return now < parse(run["started_at"]) + timedelta(hours=cfg.retriage_hours)
+        return now < parse(run["started_at"]) + timedelta(hours=FAILURE_HOURS)
     return True
 
 
 def run_state(
-    pr: sqlite3.Row, runs: list[sqlite3.Row], cfg: Config, now: datetime
+    pr: sqlite3.Row, runs: list[sqlite3.Row], cfg: Config, retriage_hours: int, now: datetime
 ) -> tuple[str | None, str]:
     """Return `(trigger, reason)` for the due rule of DESIGN.md, "Runs".
 
-    `pr` is a `pr` row and `runs` are its runs. `trigger` is the trigger of the due run, or None
-    if no run is due. `reason` tells why.
+    `pr` is a `pr` row, `runs` are its runs, and `retriage_hours` is the setting. `trigger` is the
+    trigger of the due run, or None if no run is due. `reason` tells why.
     """
     if pr["state"] != "open":
         return None, f"the PR is {pr['state']}"
@@ -322,7 +324,7 @@ def run_state(
         return None, f"run {running[-1]['id']} is running"
     if done := [r for r in on_head if r["status"] == "ok"]:
         return None, f"run {done[-1]['id']} classified the current head"
-    failed = sum(is_failure(r, cfg, now) for r in on_head)
+    failed = sum(is_failure(r, now) for r in on_head)
     if failed >= cfg.max_failures:
         return None, f"{failed} runs failed on the current head"
     ok = [r for r in runs if r["status"] == "ok"]
@@ -330,7 +332,7 @@ def run_state(
         if any(r["status"] == "failed" for r in runs):
             return "retry", f"the PR has no ok run, and {failed} failed runs on the current head"
         return "first", "the PR has no run"
-    due = parse(ok[-1]["started_at"]) + timedelta(hours=cfg.retriage_hours)
+    due = parse(ok[-1]["started_at"]) + timedelta(hours=retriage_hours)
     if now >= due:
         return "head", f"run {ok[-1]['id']} classified another head"
     return None, f"run {ok[-1]['id']} classified another head; a run is due at {ts(due)}"

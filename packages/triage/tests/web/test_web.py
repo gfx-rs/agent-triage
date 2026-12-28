@@ -42,6 +42,7 @@ DEFAULTS = {
     "max_session_percent": 80,
     "max_weekly_percent": 90,
     "max_concurrent_runs": 5,
+    "retriage_hours": 24,
     "write_labels": 0,
     "write_label_descriptions": 0,
 }

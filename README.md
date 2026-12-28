@@ -51,7 +51,7 @@ For what config and settings are, see `DESIGN.md`, "Config".
 | `[[reviewer]]`                         | The maintainers, their GitHub account IDs, write access and start time zone.                            |
 | Top-level keys                         | The run budget, retries, model, effort and token limits.                                                |
 | `[defaults]`                           | The start values of the settings.                                                                       |
-| Web UI, `/settings`                    | The settings: priority, queue limit, dispatch hour, expiry, usage limits, parallel runs, GitHub writes. |
+| Web UI, `/settings`                    | The settings: priority, queue limit, dispatch hour, expiry, limits of the runs, GitHub writes.          |
 | Web UI, `/me`                          | Your own queue limit, time zone, refill days, pause, theme and switches for the assignments on GitHub.  |
 | Web UI, `/queues`                      | The same for each reviewer, but not the theme; fill or clear all queues.                                |
 

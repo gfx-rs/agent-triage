@@ -68,6 +68,7 @@ def fakes(cfg, db, monkeypatch):
 
 
 def test_due_order(cfg, db):
+    assigner.init(db, cfg)
     add_pr(db, 1, ready_at="2026-12-16T05:00:00Z")
     add_pr(db, 2, ready_at="2026-12-16T03:00:00Z")
     add_pr(db, 3, ready_at="2026-12-16T01:00:00Z")
@@ -80,6 +81,8 @@ def test_due_order(cfg, db):
     # repository that is not in the config gets no run.
     due = [(pr["number"], trigger) for pr, trigger in daemon.due(db, cfg, NOW)]
     assert due == [(2, "first"), (1, "first"), (4, "retry"), (3, "head")]
+    assigner.set_settings(db, {"retriage_hours": 49}, "test")
+    assert 3 not in [pr["number"] for pr, _ in daemon.due(db, cfg, NOW)]
 
 
 def request(db, number, at):
@@ -90,6 +93,7 @@ def request(db, number, at):
 
 
 def test_requested_runs_go_first(cfg, db):
+    assigner.init(db, cfg)
     add_pr(db, 1, ready_at="2026-12-16T01:00:00Z")
     for n in (2, 3, 4):
         add_pr(db, n, draft=int(n == 2))
@@ -358,8 +362,8 @@ def test_a_pr_that_breaks_the_cli_waits_after_max_failures(cfg, db, fakes):
             daemon.poll(db, cfg, None, "t", OFF)
     daemon.poll(db, cfg, None, "t", OFF)
     assert [r[0] for r in fakes.runs] == [1] * cfg.max_failures + [2]
-    # After `retriage_hours`, #1 is due again.
-    later = NOW + timedelta(hours=cfg.retriage_hours)
+    # After `FAILURE_HOURS`, #1 is due again.
+    later = NOW + timedelta(hours=store.FAILURE_HOURS)
     assert [(pr["number"], t) for pr, t in daemon.due(db, cfg, later)] == [
         (1, "retry"),
         (2, "retry"),
@@ -853,7 +857,10 @@ def test_the_daemon_reads_each_open_pr_again_at_its_start(cfg, db, fakes, monkey
 def test_a_due_first_run_does_not_hold_the_dispatches(cfg, db, fakes, monkeypatch):
     calls, noop = [], lambda *args: None
     fake = SimpleNamespace(
-        init=noop, sync=noop, scheduled_dispatches=lambda *args: calls.append("dispatches") or []
+        init=noop,
+        sync=noop,
+        scheduled_dispatches=lambda *args: calls.append("dispatches") or [],
+        settings=assigner.settings,
     )
     monkeypatch.setattr(daemon, "assigner", fake)
     monkeypatch.setattr(usage, "update", noop)

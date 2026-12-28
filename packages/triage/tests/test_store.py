@@ -88,7 +88,7 @@ def test_classification_prefers_the_current_head(db):
         ({}, [{"status": "failed", "head": "o" * 40}], ("retry", "the PR has no ok run")),
         ({}, [{"status": "failed"}] * 2, ("retry", "the PR has no ok run, and 2 failed")),
         ({}, [{"status": "failed"}] * 3, (None, "3 runs failed on the current head")),
-        # Interrupted runs and failures of the CLI count for `retriage_hours` after their start.
+        # Interrupted runs and failures of the CLI count for `FAILURE_HOURS` after their start.
         (
             {},
             [{"status": "failed", "error": e} for e in ["interrupted", "cli: x", "cli: y"]],
@@ -126,23 +126,23 @@ def test_run_state(cfg, db, pr, runs, state):
     add_pr(db, **pr)
     for r in runs:
         add_run(db, **r)
-    trigger, reason = store.run_state(pr_row(db), store.runs(db, SLUG, 1), cfg, NOW)
+    trigger, reason = store.run_state(pr_row(db), store.runs(db, SLUG, 1), cfg, 24, NOW)
     assert trigger == state[0] and reason.startswith(state[1]), reason
 
 
-def test_is_failure(cfg, db):
+def test_is_failure(db):
     add_pr(db)
-    hours = timedelta(hours=cfg.retriage_hours)
+    hours = timedelta(hours=store.FAILURE_HOURS)
     for error in ["interrupted", "cli: ClaudeError: Not logged in", "invalid output", None]:
         add_run(db, status="failed", error=error)
     add_run(db)
     # A git error before the model.
     add_run(db, status="failed", error="CalledProcessError: x", system_prompt=None)
     runs = store.runs(db, SLUG, 1)
-    assert [store.is_failure(r, cfg, NOW) for r in runs] == [True, True, True, True, False, True]
-    # After `retriage_hours`, only the ordinary failures count.
+    assert [store.is_failure(r, NOW) for r in runs] == [True, True, True, True, False, True]
+    # After `FAILURE_HOURS`, only the ordinary failures count.
     later = NOW + hours
-    assert [store.is_failure(r, cfg, later) for r in runs] == [
+    assert [store.is_failure(r, later) for r in runs] == [
         False,
         False,
         True,

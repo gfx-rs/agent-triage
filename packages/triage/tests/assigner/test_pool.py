@@ -184,6 +184,6 @@ def test_needs_look(db, cfg, add_pr, add_run, now):
             "text": "boom",
         },
     ]
-    # Within `retriage_hours` of their start, the CLI errors of PR 6 count.
+    # Within `store.FAILURE_HOURS` of their start, the CLI errors of PR 6 count.
     within = datetime(2026, 12, 16, 23, tzinfo=UTC)
     assert [i["number"] for i in assigner.needs_look(db, cfg, within)] == [1, 2, 6]

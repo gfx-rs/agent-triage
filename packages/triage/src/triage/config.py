@@ -30,6 +30,7 @@ SETTINGS = (
     "max_session_percent",
     "max_weekly_percent",
     "max_concurrent_runs",
+    "retriage_hours",
     "write_labels",
     "write_label_descriptions",
 )
@@ -176,7 +177,6 @@ class Config:
     max_thinking_tokens: int = 32000
     """`MAX_THINKING_TOKENS` of the CLI."""
     poll_minutes: int = 10
-    retriage_hours: int = 24
     docs_hours: int = 24
     max_runs_per_hour: int = 10
     max_runs_per_day: int = 60
@@ -283,7 +283,6 @@ def load(path: Path) -> Config:
         "max_output_tokens",
         "max_thinking_tokens",
         "poll_minutes",
-        "retriage_hours",
         "docs_hours",
         "max_runs_per_hour",
         "max_runs_per_day",

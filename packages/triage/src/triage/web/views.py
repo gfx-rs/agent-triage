@@ -54,7 +54,12 @@ SETTING_GROUPS = {
     "Concurrency": ("concurrency_half",),
     "Wait": ("wait_days", "wait_cap"),
     "Queue and dispatches": ("queue_limit", "dispatch_hour", "expire_days"),
-    "Model runs": ("max_session_percent", "max_weekly_percent", "max_concurrent_runs"),
+    "Model runs": (
+        "max_session_percent",
+        "max_weekly_percent",
+        "max_concurrent_runs",
+        "retriage_hours",
+    ),
     "GitHub writes": ("write_labels", "write_label_descriptions"),
 }
 
@@ -79,6 +84,7 @@ LABELS = {
     "max_session_percent": "Session limit (%)",
     "max_weekly_percent": "Weekly limit (%)",
     "max_concurrent_runs": "Parallel runs",
+    "retriage_hours": "Hours between automatic runs of a PR",
     "write_labels": "Labels of PRs",
     "write_label_descriptions": "Descriptions of labels",
     "timezone": "Time zone",
@@ -627,7 +633,8 @@ def not_classified(db, cfg: Config, pr, now: datetime) -> dict:
         return {"text": "injection verdict", "run": dict(run)}
     if not runs:
         return {"text": "waiting for a first run", "run": None}
-    trigger, reason = store.run_state(pr, runs, cfg, now)
+    hours = assigner.settings(db)["retriage_hours"]
+    trigger, reason = store.run_state(pr, runs, cfg, hours, now)
     text = "waiting for a retry" if trigger == "retry" else reason
     return {"text": text, "run": dict(runs[-1])}
 
@@ -640,7 +647,8 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
     """
     repo, number = pr["repo"], pr["number"]
     runs = store.runs(db, repo, number)
-    trigger, reason = store.run_state(pr, runs, cfg, now)
+    settings = assigner.settings(db)
+    trigger, reason = store.run_state(pr, runs, cfg, settings["retriage_hours"], now)
     request = db.execute(
         "SELECT * FROM request WHERE repo = ? AND number = ?", (repo, number)
     ).fetchone()
@@ -655,7 +663,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
     ).fetchall()
     said = model_said(db, cfg, run)
     held = [a for a in assignments if a["state"] != "ended"]
-    days = assigner.settings(db)["expire_days"]
+    days = settings["expire_days"]
     return {
         "said": said,
         "review": said and public_review(cfg, pr, run, said["findings"]),
@@ -1272,10 +1280,11 @@ def system(db, cfg: Config, now: datetime) -> dict:
     """
     waiting = dict.fromkeys(("first", "retry", "head"), 0)
     requests = store.requests(db)
+    hours = assigner.settings(db)["retriage_hours"]
     due = 0
     for pr in store.open_prs(db, cfg):
         found = store.runs(db, pr["repo"], pr["number"])
-        trigger, _ = store.run_state(pr, found, cfg, now)
+        trigger, _ = store.run_state(pr, found, cfg, hours, now)
         asked = (pr["repo"], pr["number"]) in requests
         due += bool(trigger or (asked and not any(r["status"] == "running" for r in found)))
         if trigger in waiting:

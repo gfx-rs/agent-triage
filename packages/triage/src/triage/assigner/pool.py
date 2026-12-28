@@ -178,7 +178,7 @@ def needs_look(db: sqlite3.Connection, cfg, now: datetime) -> list[dict]:
                 continue
         runs = store.runs(db, pr["repo"], pr["number"])
         on_head = [r for r in runs if r["head_sha"] == pr["head_sha"]]
-        failed = [r for r in on_head if store.is_failure(r, cfg, now)]
+        failed = [r for r in on_head if store.is_failure(r, now)]
         if len(failed) >= cfg.max_failures and not any(r["status"] == "ok" for r in on_head):
             last = failed[-1]
             out.append(item | {"kind": "failures", "run_id": last["id"], "text": last["error"]})

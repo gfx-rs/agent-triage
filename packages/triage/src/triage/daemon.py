@@ -146,13 +146,14 @@ def due(db: sqlite3.Connection, cfg: Config, now: datetime) -> list[tuple[sqlite
     oldest first.
     """
     requests = store.requests(db)
+    hours = assigner.settings(db)["retriage_hours"]
     out = []
     for pr in store.open_prs(db, cfg):
         key = (pr["repo"], pr["number"])
         runs = store.runs(db, *key)
         if key in requests and not any(r["status"] == "running" for r in runs):
             out.append((pr, "manual", requests[key]["at"]))
-        elif trigger := store.run_state(pr, runs, cfg, now)[0]:
+        elif trigger := store.run_state(pr, runs, cfg, hours, now)[0]:
             out.append((pr, trigger, pr["ready_at"]))
     out.sort(key=lambda d: (TRIGGER_RANK[d[1]], d[2], d[0]["repo"], d[0]["number"]))
     return [(pr, trigger) for pr, trigger, _ in out]
