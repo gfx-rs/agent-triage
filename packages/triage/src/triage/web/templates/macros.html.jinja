@@ -280,7 +280,7 @@ keeps its size at each width. A point shows on hover. #}
 
 {% macro slot(a, tone="") -%}
 {% set name %}{{ a.repo }}#{{ a.number }} {{ a.title }}{{ ", over the limit" if a.over }}{{ ", no co-reviewer yet" if a.waits }}{% endset -%}
-<a class="slot{{ tone }}{{ " over" if a.over }}{{ " waits" if a.waits }}" href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ name }}" aria-label="{{ name }}">{{ a.number }}</a>
+<a class="slot{{ tone }}{{ " over" if a.over }}{{ " waits" if a.waits }}" href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ name }}" aria-label="{{ name }}">{{ a.repo.split("/")[1] }}#{{ a.number }}</a>
 {%- endmacro %}
 
 {# The buttons that return an assignment to the pool or give it to a reviewer. An assignment with an

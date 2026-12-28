@@ -1253,8 +1253,9 @@ form.settings fieldset > .muted {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 3.9rem;
+  min-width: 6.2rem;
   height: 2rem;
+  padding: 0 0.4rem;
   border-radius: 5px;
   border: 1px solid var(--border-strong);
   background: var(--surface-2);

@@ -1695,7 +1695,7 @@ def test_queue_slots(client, github, db):
     assert re.findall(r'>([^<>]+)</span><a class="slot( ok| warn)" href="/pr/o/r/(\d)"', alice) == [
         ("Waiting for author", " warn", "6")
     ]
-    assert bob.count('class="slot free"') == 3 and ">7</a>" in bob and "count over" not in bob
+    assert bob.count('class="slot free"') == 3 and ">r#7</a>" in bob and "count over" not in bob
     assert "no write access" in dan and "no write access" not in alice
     # The system state: 6 PRs wait for a first run, 1 run is running, the pool is empty.
     stats = re.findall(r"<b>(\d+)</b><span>([^<]+)</span>", client.get("/status").text)
