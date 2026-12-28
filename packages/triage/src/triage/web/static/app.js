@@ -584,7 +584,10 @@ function changeButtons() {
     error.textContent = "";
     try {
       const answer = await post(button.dataset.act, reviewer ? { reviewer } : {});
-      if (answer.ok) return location.reload();
+      if (answer.ok) {
+        const { token } = await answer.json();
+        return token ? showToken(token) : location.reload();
+      }
       error.textContent =
         answer.status === 422 ? await errorText(answer) : "Not changed. Load the page again.";
     } catch {
@@ -592,6 +595,14 @@ function changeButtons() {
     }
     button.disabled = false;
   });
+}
+
+/** Shows a new API token, which no later answer has. The page loads again after it. */
+function showToken(token) {
+  const dialog = document.getElementById("new-token");
+  document.getElementById("token").textContent = token;
+  dialog.addEventListener("close", () => location.reload());
+  dialog.showModal();
 }
 
 /** Closes each open "Reassign" box when a click or the focus goes outside it, and on Escape. */

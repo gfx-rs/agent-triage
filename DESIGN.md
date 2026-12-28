@@ -186,6 +186,8 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 - A user who opens many PRs can use up the runs of a day: each new PR gets a first run, and first
   runs go before `retry` and `head` runs. Then the requests of maintainers wait too.
 - A stolen maintainer session can raise the limits of the runs. The audit log shows it.
+- A stolen maintainer session can make an API token, which reads the private part of each PR also
+  after the session ends, until the reviewer replaces or deletes it. The audit log shows it.
 - `overlapping_prs` is as fresh as the last facts refresh. `triage run` on a database that no poll
   filled has no overlapping PRs.
 - A steered model can drop each path label of the PR, and add each free tag, which is each
@@ -316,7 +318,6 @@ of the daemon for the row of a run whose end could not be written.
 | `poll [--max-runs N] [--max-concurrent-runs N]`                | One poll, and no assigner step. `--max-runs N` (0 or more) makes at most N runs of any trigger. `--max-concurrent-runs N` (1 to 16) replaces the setting for this poll. |
 | `run <owner/name> <n> [--dry-run]`                             | Refreshes one PR's facts and makes one `manual` run on it, with no check of the due rule or the runs a day.                                                             |
 | `labels`                                                       | Prints each label whose description on GitHub is not the one of the config. It takes no lock.                                                                           |
-| `token <login>`                                                | Prints a new API token of a reviewer ("API"). It takes no lock and no GitHub token.                                                                                     |
 | `docs`                                                         | Brings the doc store up to date. It takes no lock and no GitHub token.                                                                                                  |
 
 `scripts/compare_prompts.py` replays stored runs with the prompt, the model and the effort of the
@@ -452,7 +453,7 @@ tries in 24 hours.
 transaction. A model run holds no transaction: it writes its run row at the start and at the end.
 Each run of a poll runs in its own thread with its own connection; no connection goes to another
 thread. `sync`, each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so
-two dispatches cannot take the same PR. `serve`, `poll`, `run` and `token` create the overseer tables
+two dispatches cannot take the same PR. `serve`, `poll` and `run` create the overseer tables
 (`store.init`) and the assigner tables (`triage.assigner.init`) at start.
 
 ## Runs
@@ -1431,6 +1432,8 @@ fetches would use up the rate limit of a visitor.
 | `POST /queues/reviewers`                           | maintainer | The fields of any reviewer: the body maps `login.field` to a value, with the fields of `/me` but not `timezone` or `theme`.                                          |
 | `POST /queues/{login}/fill`                        | maintainer | A `fill` dispatch for a reviewer that is not paused, by the logged-in maintainer.                                                                                    |
 | `GET /me`, `POST /me`                              | maintainer | Own `queue_limit` (0 to 50), `timezone` (an IANA name), `schedule`, `paused`, `inherit_assignments` and `apply_to_github` (`"0"` or `"1"`) and `theme` (`system`, `light` or `dark`). |
+| `POST /me/token`                                   | maintainer | Makes an API token and answers with it (`token`). See "API".                                                                                                                          |
+| `POST /me/token/delete`                            | maintainer | Deletes the API token.                                                                                                                                                                |
 | `GET /settings`, `POST /settings`                  | maintainer | Each setting, with a chart of the shares, and the chart and the formula of each factor. The GitHub writes are checkboxes; with no GitHub App, they are disabled.     |
 | `GET /audit`                                       | maintainer | The newest 500 audit rows.                                                                                                                                           |
 | `GET /dispatches`, `GET /dispatches/{id}`          | maintainer | The newest 500 dispatches; one dispatch with all its stored data and its replay result.                                                                              |
@@ -1458,8 +1461,9 @@ fetches would use up the rate limit of a visitor.
   `review`, `labels` and `priority`, which are not null also for an injection verdict.
 
 The access is that of the PR page: a session, or dev login. A tool with no session sends
-`Authorization: Bearer <token>`. `triage token LOGIN` prints a new token of a reviewer and ends their
-old one. The database holds only its SHA-256 and the account ID. A token does not expire and opens
+`Authorization: Bearer <token>`. A reviewer makes a token at `/me`, which ends their old one, and
+deletes it there. Only the answer of that POST has the token: the database holds its SHA-256 and the
+account ID. Each of the two changes writes an `audit` row. A token does not expire and opens
 the `/api/` routes only. It works while the reviewer is in the config that the service read at its
 start. An error is `{"error": "<message>"}` with 401 (the token is not valid), 404, 405 or 429. The
 texts are of the model or of GitHub, with no escapes: the reader must handle them as hostile.

@@ -17,6 +17,8 @@ from urllib.parse import urlencode
 import httpx
 
 from .. import store
+from ..assigner import tables
+from ..config import Reviewer
 
 AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
@@ -142,12 +144,29 @@ def csrf_ok(session: dict, given: str | None) -> bool:
     return hmac.compare_digest(given.encode(), expected.encode())
 
 
-def new_api_token(db: sqlite3.Connection, reviewer_id: int) -> str:
-    """Store the hash of a new API token of a reviewer and return the token. The old one ends."""
+def new_api_token(db: sqlite3.Connection, reviewer: Reviewer) -> str:
+    """Store the hash of a new API token of `reviewer` and return the token. The old one ends."""
     token = secrets.token_urlsafe(32)
     with store.write(db):
-        db.execute("INSERT OR REPLACE INTO api_token VALUES (?, ?)", (reviewer_id, _sha256(token)))
+        db.execute("INSERT OR REPLACE INTO api_token VALUES (?, ?)", (reviewer.id, _sha256(token)))
+        _audit(db, reviewer, "new")
     return token
+
+
+def delete_api_token(db: sqlite3.Connection, reviewer: Reviewer) -> None:
+    with store.write(db):
+        if db.execute("DELETE FROM api_token WHERE reviewer_id = ?", (reviewer.id,)).rowcount:
+            _audit(db, reviewer, "deleted")
+
+
+def has_api_token(db: sqlite3.Connection, reviewer: Reviewer) -> bool:
+    query = "SELECT 1 FROM api_token WHERE reviewer_id = ?"
+    return db.execute(query, (reviewer.id,)).fetchone() is not None
+
+
+def _audit(db: sqlite3.Connection, reviewer: Reviewer, change: str) -> None:
+    at, login = store.ts(store.now()), reviewer.login
+    tables.audit(db, at, login, "reviewer", login, None, {"api_token": change})
 
 
 def api_user(db: sqlite3.Connection, header: str) -> int | None:

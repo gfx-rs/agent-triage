@@ -26,7 +26,6 @@ from . import (
     service,
     store,
 )
-from .web import auth
 from .web.app import create_app
 
 # The variables that `main` takes out of the environment, so that no child process gets them.
@@ -126,16 +125,6 @@ def _serve(cfg, client, read_token, writer, env, args) -> None:
     service.serve(app, args.host, args.port, wakes, {} if args.web_only else loops)
 
 
-def _token(cfg, login: str) -> None:
-    """Print a new API token. It takes no lock, so that it can run beside the service."""
-    if (reviewer := cfg.reviewer(login)) is None:
-        raise SystemExit(f"{login} is not a login of [[reviewer]] in the config")
-    with contextlib.closing(store.connect(store.path(cfg))) as db:
-        store.init(db)
-        assigner.init(db, cfg)
-        print(auth.new_api_token(db, reviewer.id))
-
-
 def _dry_run(cfg, client, args) -> None:
     """Print the system prompt and the user message that a run would give the model."""
     db = store.read_only(store.path(cfg))
@@ -200,8 +189,6 @@ def main(argv: list[str] | None = None) -> None:
     )
     sub.add_parser("docs", help="fetch the docs that changed to the doc store")
     sub.add_parser("labels", help="compare the label descriptions of GitHub to the config")
-    token = sub.add_parser("token", help="print a new API token of a reviewer; the old one ends")
-    token.add_argument("login", help="a login of [[reviewer]]")
     args = p.parse_args(argv)
     setup_logging()
     _stop_on_signals()
@@ -211,8 +198,6 @@ def main(argv: list[str] | None = None) -> None:
         if failed := docs.build(cfg):
             raise SystemExit(f"the fetch of these docs failed: {', '.join(failed)}")
         return None
-    if args.command == "token":
-        return _token(cfg, args.login)
     if app := github_app.tokens([r.slug for r in cfg.repos], secrets["TRIAGE_APP_KEY"]):
         read_token, write_token = app
     else:

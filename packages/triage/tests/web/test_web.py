@@ -1683,7 +1683,8 @@ def test_the_api_gives_the_private_part_to_a_maintainer_only(client, github, db,
     assert status == 200 and public["private"] is None and public["review"]["findings"]
     assert public["url"] == f"https://github.com/{REPO}/pull/1" and public["head_sha"] == "h"
     assert (public["refreshed_at"], public["stale"]) == (None, True)
-    old, token = auth.new_api_token(db, 1), auth.new_api_token(db, 1)
+    alice = cfg.reviewer("alice")
+    old, token = auth.new_api_token(db, alice), auth.new_api_token(db, alice)
     status, value = get(token)
     private = value["private"]
     assert (status, value | {"private": None}) == (200, public)
@@ -1702,6 +1703,38 @@ def test_the_api_gives_the_private_part_to_a_maintainer_only(client, github, db,
     assert get()[1] == value and get("x") == invalid
     cfg.reviewers = [r for r in cfg.reviewers if r.id != 1]
     assert get(token) == invalid
+    assert token not in "".join(db.iterdump())
+
+
+def test_a_reviewer_makes_and_deletes_an_api_token(client, github, db, cfg):
+    seed_private(db)
+
+    def private(token):
+        answer = client.get(f"/api/pr/{REPO}/1", headers={"Authorization": f"Bearer {token}"})
+        return answer.status_code == 200 and bool(answer.json()["private"])
+
+    log_in(client, github, "mallory")
+    for path in ("/me/token", "/me/token/delete"):
+        assert post(client, path).status_code == 404
+    log_in(client, github)
+    assert client.post("/me/token", json={}).status_code == 403
+    assert not db.execute("SELECT 1 FROM api_token").fetchone()
+    assert "/me/token/delete" not in client.get("/me").text
+    old = post(client, "/me/token").json()["token"]
+    assert private(old)
+    page = client.get("/me").text
+    assert "/me/token/delete" in page and old not in page
+    token = post(client, "/me/token").json()["token"]
+    assert private(token) and not private(old)
+    # The delete of no token writes no audit row.
+    for _ in range(2):
+        assert post(client, "/me/token/delete").json() == {"ok": True}
+    assert not private(token)
+    rows = db.execute("SELECT * FROM audit WHERE new LIKE '%api_token%'").fetchall()
+    assert all(store.parse(r["at"]) for r in rows)
+    assert [(r["actor"], r["subject"], r["new"]) for r in rows] == [
+        ("alice", "alice", f'{{"api_token": "{change}"}}') for change in ("new", "new", "deleted")
+    ]
     assert token not in "".join(db.iterdump())
 
 

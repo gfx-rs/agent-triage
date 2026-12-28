@@ -764,7 +764,18 @@ def me(page: Page) -> Response:
         themes=assigner.THEMES,
         schedules=views.SCHEDULE_NAMES,
         can_write=page.request.app.state.can_write,
+        api_token=auth.has_api_token(page.db, page.cfg.reviewer(page.maintainer)),
     )
+
+
+def me_token(page: Page) -> Response:
+    """Make an API token. Only this answer has it."""
+    return answer({}, token=auth.new_api_token(page.db, page.cfg.reviewer(page.maintainer)))
+
+
+def me_token_delete(page: Page) -> Response:
+    auth.delete_api_token(page.db, page.cfg.reviewer(page.maintainer))
+    return answer({})
 
 
 def me_post(page: Page) -> Response:
@@ -917,6 +928,8 @@ ROUTES = [
     ("POST", "/queues/{login}/fill", fill_for, MAINTAINER),
     ("GET", "/me", me, MAINTAINER),
     ("POST", "/me", me_post, MAINTAINER),
+    ("POST", "/me/token", me_token, MAINTAINER),
+    ("POST", "/me/token/delete", me_token_delete, MAINTAINER),
     ("GET", "/settings", settings, MAINTAINER),
     ("POST", "/settings", settings_post, MAINTAINER),
     ("GET", "/audit", audit, MAINTAINER),

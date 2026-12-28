@@ -46,5 +46,17 @@
 </select></span>
 </div>
 </fieldset>
+<fieldset class="card">
+<legend>API token</legend>
+<div class="act">
+<button type="button" class="btn small" data-act="/me/token"{% if api_token %} data-confirm="Confirm: replace the token"{% endif %}>New token</button>
+{% if api_token %}<button type="button" class="btn small" data-act="/me/token/delete" data-confirm="Confirm">Delete</button>{% endif %}
+<span class="act-error" role="alert"></span>
+</div>
+</fieldset>
 </form>
+<dialog class="dispatch" id="new-token" aria-label="API token">
+<header><h2>API token</h2><form method="dialog"><button class="btn small">Close</button></form></header>
+<p class="act"><code id="token"></code> <button type="button" class="btn small" data-copy="token">Copy</button></p>
+</dialog>
 {% endblock %}
