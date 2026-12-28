@@ -126,7 +126,7 @@ def dispatch(
                 wanted,
                 json.dumps(s),
                 "{}",
-                json.dumps(entries),
+                store.pack(json.dumps(entries)),
                 json.dumps(excluded),
                 json.dumps(picks),
                 "[]",

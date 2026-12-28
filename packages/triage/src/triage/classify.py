@@ -252,7 +252,7 @@ def _attempt(
     row = {
         "run_id": run_id,
         "n": n,
-        "transcript": store.json_text(transcript.entries),
+        "transcript": store.pack(store.json_text(transcript.entries)),
         "tool_calls": store.json_text(trace),
     }
     store.insert(db, "attempt", row | values)
@@ -480,8 +480,8 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
         {
             "base_sha": p["base"],
             "prompt_sha": hashlib.sha256(system.encode()).hexdigest()[:12],
-            "system_prompt": system,
-            "input": text,
+            "system_prompt": store.pack(system),
+            "input": store.pack(text),
             "schema": json.dumps(schema),
             "trees": store.json_text(
                 {name: tree.commit for name, tree in p["context"].trees.items()}

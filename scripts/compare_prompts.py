@@ -71,8 +71,8 @@ def replay(
         "started_at": store.ts(store.now()),
         "model": cfg.model,
         "effort": cfg.effort,
-        "system_prompt": system,
-        "input": text,
+        "system_prompt": store.pack(system),
+        "input": store.pack(text),
         "schema": json.dumps(schema),
     }
     with contextlib.closing(store.connect(new)) as db:

@@ -2,7 +2,7 @@
 name = "triage"
 version = "0.1.0"
 description = "The triage of the pull requests of wgpu: the classification by an LLM, the assignment of reviewers and the web interface."
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 license = "MIT OR Apache-2.0"
 dependencies = [
     "httpx>=0.28",

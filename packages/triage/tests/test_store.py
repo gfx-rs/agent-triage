@@ -40,6 +40,22 @@ def test_an_old_database_gets_the_later_columns_and_the_version(db):
     assert store.version(db) == len(store.STEPS)
 
 
+def test_the_long_texts_are_compressed(db):
+    add_pr(db)
+    text = "é" * 1000
+    run_id = add_run(db, system_prompt=text, input=text)
+    db.execute(
+        "INSERT INTO attempt VALUES (?, 1, NULL, '[]', ?, '[]', NULL, NULL, 1)", (run_id, text)
+    )
+    db.execute("PRAGMA user_version = 1")
+    for _ in range(2):
+        store.init(db)
+        sizes = "SELECT length(system_prompt), length(input), length(transcript) FROM run, attempt"
+        assert max(tuple(db.execute(sizes).fetchone())) < 100
+        run, attempt = (db.execute(f"SELECT * FROM {t}").fetchone() for t in ("run", "attempt"))
+        assert run["system_prompt"] == dict(run)["input"] == attempt["transcript"] == text
+
+
 def test_a_failed_step_changes_nothing(db, monkeypatch):
     old = store.version(db)
 

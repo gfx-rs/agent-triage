@@ -1005,6 +1005,9 @@ column. The sessions of the web UI are signed cookies, and its rate limits are i
 
 - Times are UTC text, `YYYY-MM-DDTHH:MM:SSZ`. A JSON column holds JSON text, with each lone
   surrogate as `?`.
+- The long texts are BLOBs, compressed with zstd: `run.system_prompt`, `run.input`,
+  `attempt.transcript` and `dispatch.pool`. `store.pack` makes them, and a `store.Row` gives the
+  text. SQL and the `sqlite3` shell cannot read them.
 - A `run`, `attempt`, `dispatch` or `audit` row does not change after it ends, and nothing deletes
   it. The one exception: `labels.applied` and `labels.missing` of an `ok` run change once, when step
   2 of a poll adds the labels.
@@ -1020,7 +1023,7 @@ column. The sessions of the web UI are signed cookies, and its rate limits are i
   `ok` run on another head. The other sections call it the newest `ok` run.
 - `PRAGMA user_version` is the schema version. At the start of a command that takes the lock,
   `store.init` makes the tables that do not exist, and runs each later step of `store.STEPS` in one
-  transaction. It refuses a later version than its own. To change a table, change its `SCHEMA` and
+  transaction, then a `VACUUM`. It refuses a later version than its own. To change a table, change its `SCHEMA` and
   add a step; a new table needs a step too, which can do nothing. Do not delete `var/triage.sqlite`
   in place of a step: only the PR facts come back at the next poll. The run history, the settings,
   the assignments, the dispatches and the audit log do not.

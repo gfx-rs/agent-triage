@@ -1,6 +1,7 @@
 """The shared database `var/triage.sqlite`: the PR and run tables, times, and the reads of runs.
 
-See DESIGN.md, "Storage". `triage.assigner` creates its own tables. A JSON column holds JSON text.
+See DESIGN.md, "Storage". `triage.assigner` creates its own tables. A JSON column holds JSON text. A
+column with the comment "zstd" holds a BLOB of `pack`, which a `Row` gives as text.
 """
 
 import contextlib
@@ -11,11 +12,15 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from compression import zstd
+
 from .config import Config
 
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # The error of a run that was `running` when its process stopped.
 INTERRUPTED = "interrupted"
+# 10% smaller than at the default level, 3, for 1 ms more a run.
+ZSTD_LEVEL = 9
 # The start of the error of a run that a failure of the Claude CLI itself ended.
 CLI_ERROR = "cli: "
 # The hours for which a failure that is not of the PR counts toward `max_failures`.
@@ -93,8 +98,8 @@ CREATE TABLE IF NOT EXISTS run (
   model TEXT NOT NULL,             -- the model that the CLI reports, else the config value
   effort TEXT NOT NULL,
   prompt_sha TEXT,                 -- first 12 hex digits of the SHA-256 of system_prompt
-  system_prompt TEXT,              -- exact text; NULL if the run failed before step 4
-  input TEXT,                      -- exact user message: sections, see "Input"
+  system_prompt TEXT,              -- zstd; exact text; NULL if the run failed before step 4
+  input TEXT,                      -- zstd; exact user message: sections, see "Input"
   schema TEXT,                     -- exact --json-schema value
   trees TEXT,                      -- {"name": "commit"}
   docs TEXT,                       -- {"doc": "version"}
@@ -113,7 +118,7 @@ CREATE TABLE IF NOT EXISTS attempt (
   n INTEGER NOT NULL,              -- 1 or 2
   raw_output TEXT,                 -- structured_output as the CLI gave it
   errors TEXT NOT NULL,            -- ["schema error", ...]
-  transcript TEXT NOT NULL,        -- [{"kind", ...}], see "Model process"
+  transcript TEXT NOT NULL,        -- zstd; [{"kind", ...}], see "Model process"
   tool_calls TEXT NOT NULL,        -- [{"tool", "args", "chars", "items", "error"}]
   usage TEXT,                      -- {"token kind": count}
   cost_usd REAL,
@@ -161,11 +166,26 @@ def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
     db = sqlite3.connect(path, isolation_level=None)
-    db.row_factory = sqlite3.Row
+    db.row_factory = Row
     db.execute("PRAGMA journal_mode = WAL")
     db.execute("PRAGMA busy_timeout = 5000")
     db.execute("PRAGMA foreign_keys = ON")
     return db
+
+
+class Row(sqlite3.Row):
+    """A row that gives the text of a BLOB of `pack`. The database has no other BLOB."""
+
+    __slots__ = ()
+
+    def __getitem__(self, key):
+        value = super().__getitem__(key)
+        return zstd.decompress(value).decode() if isinstance(value, bytes) else value
+
+
+def pack(text: str) -> bytes:
+    """Return the value of a long text to store."""
+    return zstd.compress(text.encode(), ZSTD_LEVEL)
 
 
 def _step_1(db: sqlite3.Connection) -> None:
@@ -198,9 +218,24 @@ def _step_1(db: sqlite3.Connection) -> None:
     db.execute("DELETE FROM daemon")
 
 
+def _step_2(db: sqlite3.Connection) -> None:
+    """Compress the long texts."""
+    db.create_function("pack", 1, pack, deterministic=True)
+    packed = {
+        "run": ("system_prompt", "input"),
+        "attempt": ("transcript",),
+        "dispatch": ("pool",),
+    }
+    for table, columns in packed.items():
+        # A new database has no assigner table here.
+        have = {c["name"] for c in db.execute(f"PRAGMA table_info({table})")}
+        for name in have.intersection(columns):
+            db.execute(f"UPDATE {table} SET {name} = pack({name}) WHERE typeof({name}) = 'text'")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1]
+STEPS = [_step_1, _step_2]
 
 
 def version(db: sqlite3.Connection) -> int:
@@ -221,6 +256,9 @@ def init(db: sqlite3.Connection) -> None:
         for step in STEPS[old:]:
             step(db)
         db.execute(f"PRAGMA user_version = {len(STEPS)}")
+    if old < len(STEPS):
+        # A step can free much space.
+        db.execute("VACUUM")
 
 
 @contextlib.contextmanager
@@ -302,7 +340,7 @@ def read_only(path: Path) -> sqlite3.Connection | None:
     if not path.exists():
         return None
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
-    db.row_factory = sqlite3.Row
+    db.row_factory = Row
     db.execute("PRAGMA busy_timeout = 5000")
     return db
 

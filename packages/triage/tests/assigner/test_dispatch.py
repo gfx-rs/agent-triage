@@ -99,6 +99,7 @@ def test_fill_takes_free_slots_without_replacement(db, cfg, add_pr, add_run, now
     picked = {p["number"] for p in json.loads(first["picks"])}
     assert len(picked) == 3
     assert len(json.loads(first["pool"])) == 5
+    assert db.execute("SELECT typeof(pool) FROM dispatch").fetchone()[0] == "blob"
     queue = assigner.queue(db, "alice")
     assert [(a["number"], a["source"], a["state"]) for a in queue] == [
         (p["number"], "dispatch", "active") for p in json.loads(first["picks"])
