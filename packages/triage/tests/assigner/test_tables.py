@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from triage import assigner
+from triage import assigner, store
 from triage.config import Reviewer
 
 
@@ -114,6 +114,8 @@ def test_an_old_database_gets_the_github_writes_off(db, cfg):
     assert (s["write_labels"], s["write_label_descriptions"]) == (0, 0)
     db.execute("ALTER TABLE reviewer DROP COLUMN apply_to_github")
     db.execute("DROP TABLE on_github")
+    db.execute("PRAGMA user_version = 0")
+    store.init(db)
     assigner.init(db, cfg)
     assert [r["apply_to_github"] for r in assigner.reviewers(db, cfg)] == [False] * 3
     assert db.execute("SELECT * FROM on_github").fetchall() == []
@@ -264,27 +266,29 @@ def test_set_reviewer_changes_only_the_given_fields(db, cfg):
     assert assigner.reviewer(db, cfg, "alice")["paused"] is True
 
 
-def test_init_adds_the_later_columns_to_an_old_reviewer_table(db, cfg):
+def test_an_old_reviewer_table_gets_the_later_columns(db, cfg):
     db.execute("ALTER TABLE reviewer DROP COLUMN theme")
     db.execute("ALTER TABLE reviewer DROP COLUMN schedule")
     db.execute("ALTER TABLE reviewer DROP COLUMN resumed_at")
     db.execute("ALTER TABLE reviewer DROP COLUMN apply_to_github")
     db.execute("ALTER TABLE reviewer DROP COLUMN inherit_assignments")
+    db.execute("PRAGMA user_version = 0")
     before = [tuple(r) for r in db.execute("SELECT * FROM reviewer")]
     for _ in range(2):
-        assigner.init(db, cfg)
+        store.init(db)
         rows = [tuple(r) for r in db.execute("SELECT * FROM reviewer")]
         assert rows == [(*r, "system", "daily", "", 0, 0) for r in before]
 
 
-def test_init_adds_the_later_column_to_an_old_assignment_table(db, cfg):
+def test_an_old_assignment_table_gets_the_later_column(db, cfg):
     db.execute(
         "INSERT INTO assignment (repo, number, reviewer, source, state, created_at, active_since)"
         " VALUES ('o/r', 1, 'alice', 'dispatch', 'active', 'x', 'x')"
     )
     db.execute("ALTER TABLE assignment DROP COLUMN other_reviewer")
+    db.execute("PRAGMA user_version = 0")
     for _ in range(2):
-        assigner.init(db, cfg)
+        store.init(db)
         [row] = db.execute("SELECT * FROM assignment")
         assert (row["reviewer"], row["other_reviewer"]) == ("alice", None)
 

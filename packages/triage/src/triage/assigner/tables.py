@@ -171,20 +171,6 @@ def init(db: sqlite3.Connection, cfg) -> None:
     db.executescript(SCHEMA)
     at = _now()
     with store.write(db):
-        # `SCHEMA` does not change a table that exists.
-        columns = {c["name"] for c in db.execute("PRAGMA table_info(reviewer)")}
-        for name, sql_type in (
-            ("theme", "TEXT NOT NULL DEFAULT 'system'"),
-            ("schedule", "TEXT NOT NULL DEFAULT 'daily'"),
-            ("resumed_at", "TEXT NOT NULL DEFAULT ''"),
-            ("apply_to_github", "INTEGER NOT NULL DEFAULT 0"),
-            ("inherit_assignments", "INTEGER NOT NULL DEFAULT 0"),
-        ):
-            if name not in columns:
-                db.execute(f"ALTER TABLE reviewer ADD COLUMN {name} {sql_type}")
-        columns = {c["name"] for c in db.execute("PRAGMA table_info(assignment)")}
-        if "other_reviewer" not in columns:
-            db.execute("ALTER TABLE assignment ADD COLUMN other_reviewer TEXT")
         for key, value in cfg.defaults.items():
             try:
                 value = check_setting(key, value)

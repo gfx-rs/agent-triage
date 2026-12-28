@@ -158,21 +158,57 @@ def connect(path: Path) -> sqlite3.Connection:
     return db
 
 
+def _step_1(db: sqlite3.Connection) -> None:
+    """Add the columns that a database of version 0 can lack."""
+    added = {
+        "pr": {
+            "size_test": "INTEGER",
+            "size_generated": "INTEGER",
+            "additions": "INTEGER",
+            "additions_test": "INTEGER",
+            "additions_generated": "INTEGER",
+            "committed_at": "TEXT",
+        },
+        "reviewer": {
+            "theme": "TEXT NOT NULL DEFAULT 'system'",
+            "schedule": "TEXT NOT NULL DEFAULT 'daily'",
+            "resumed_at": "TEXT NOT NULL DEFAULT ''",
+            "apply_to_github": "INTEGER NOT NULL DEFAULT 0",
+            "inherit_assignments": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "assignment": {"other_reviewer": "TEXT"},
+    }
+    for table, columns in added.items():
+        have = {c["name"] for c in db.execute(f"PRAGMA table_info({table})")}
+        # A new database has no assigner table here.
+        for name, sql_type in columns.items():
+            if have and name not in have:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+
+
+# Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
+# the steps on a new database too, so a step must accept a table that is missing or new.
+STEPS = [_step_1]
+
+
+def version(db: sqlite3.Connection) -> int:
+    """Return the schema version of the database. The version of this code is `len(STEPS)`."""
+    return db.execute("PRAGMA user_version").fetchone()[0]
+
+
 def init(db: sqlite3.Connection) -> None:
-    """Create the tables of `SCHEMA` that do not exist, and the later columns of `pr`."""
+    """Create the tables of `SCHEMA` that do not exist, and make the missing `STEPS`.
+
+    Raise `SystemExit` if the schema version is later than the one of this code.
+    """
+    old = version(db)
+    if old > len(STEPS):
+        raise SystemExit(f"the database has schema version {old}, this code has {len(STEPS)}")
     db.executescript(SCHEMA)
     with write(db):
-        columns = {c["name"] for c in db.execute("PRAGMA table_info(pr)")}
-        for name, sql_type in (
-            ("size_test", "INTEGER"),
-            ("size_generated", "INTEGER"),
-            ("additions", "INTEGER"),
-            ("additions_test", "INTEGER"),
-            ("additions_generated", "INTEGER"),
-            ("committed_at", "TEXT"),
-        ):
-            if name not in columns:
-                db.execute(f"ALTER TABLE pr ADD COLUMN {name} {sql_type}")
+        for step in STEPS[old:]:
+            step(db)
+        db.execute(f"PRAGMA user_version = {len(STEPS)}")
 
 
 @contextlib.contextmanager

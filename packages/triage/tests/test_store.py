@@ -27,20 +27,35 @@ def test_connect(cfg, db):
     store.init(db)  # Again: the tables exist.
 
 
-def test_init_adds_the_later_columns_to_an_old_pr_table(db):
+def test_an_old_database_gets_the_later_columns_and_the_version(db):
     add_pr(db)
-    for name in (
-        "size_test",
-        "size_generated",
-        "additions",
-        "additions_test",
-        "additions_generated",
-        "committed_at",
-    ):
+    for name in ("size_test", "additions", "committed_at"):
         db.execute(f"ALTER TABLE pr DROP COLUMN {name}")
+    db.execute("PRAGMA user_version = 0")
     store.init(db)
     row = pr_row(db)
     assert row["size_test"] is None and row["additions"] is None and row["committed_at"] is None
+    assert store.version(db) == len(store.STEPS)
+
+
+def test_a_failed_step_changes_nothing(db, monkeypatch):
+    old = store.version(db)
+
+    def fail(db):
+        db.execute("ALTER TABLE pr ADD COLUMN half TEXT")
+        raise RuntimeError
+
+    monkeypatch.setattr(store, "STEPS", [*store.STEPS, fail])
+    with pytest.raises(RuntimeError):
+        store.init(db)
+    assert store.version(db) == old
+    assert "half" not in {c["name"] for c in db.execute("PRAGMA table_info(pr)")}
+
+
+def test_init_refuses_a_later_version(db):
+    db.execute(f"PRAGMA user_version = {len(store.STEPS) + 1}")
+    with pytest.raises(SystemExit, match="schema version"):
+        store.init(db)
 
 
 def test_write_rolls_back(db):

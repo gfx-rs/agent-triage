@@ -210,7 +210,6 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
   review request comes from these events too.
 - A poll stop error (for example a network error) after a run started ends that run as `failed`,
   and it counts toward `max_failures`.
-- No schema migration but added columns (see "Storage").
 - A `reviewed` assignment stays until the PR closes or rule 3 of the sync makes it `active`.
 - A public page shows the assignees of a PR with an injection verdict, and GitHub shows that the bot
   set one. So a visitor can see that the PR had an `ok` run whose texts the page hides.
@@ -967,13 +966,12 @@ column. The sessions of the web UI are signed cookies, and its rate limits are i
   check-in replaces it. `api_token` has at most one row for each reviewer.
 - The classification of a PR is its newest `ok` run on the current head. With none, it is its newest
   `ok` run on another head. The other sections call it the newest `ok` run.
-- Each table is made with `CREATE TABLE IF NOT EXISTS`, so a changed table does not change in an old
-  database. `store.init` adds the later columns `size_*`, `additions*` and `committed_at` of `pr`,
-  and `triage.assigner.init` the later columns `theme`, `schedule`, `resumed_at`, `apply_to_github`
-  (0) and `inherit_assignments` (0) of `reviewer` and `other_reviewer` of `assignment`. There is no
-  other migration, so another change of a table must come with its own. Do not delete
-  `var/triage.sqlite` in place of that: only the PR facts come back at the next poll. The run
-  history, the settings, the assignments, the dispatches and the audit log do not.
+- `PRAGMA user_version` is the schema version. At the start of a command that takes the lock,
+  `store.init` makes the tables that do not exist, and runs each later step of `store.STEPS` in one
+  transaction. It refuses a later version than its own. To change a table, change its `SCHEMA` and
+  add a step; a new table needs a step too, which can do nothing. Do not delete `var/triage.sqlite`
+  in place of a step: only the PR facts come back at the next poll. The run history, the settings,
+  the assignments, the dispatches and the audit log do not.
 
 `triage.assigner.init` inserts each missing setting and each missing reviewer from the config, with
 an `audit` row (actor `config`). It never overwrites a database value. A new reviewer row gets the
