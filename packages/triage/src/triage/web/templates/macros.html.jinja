@@ -177,10 +177,9 @@ context`. #}
 {% for name, x in by_class.items() if x.size or (name == "Source" and x.size is not none) %}{{ " · " if not loop.first }}{{ name | lower }} {{ diff(x) }}{% endfor %}
 {%- endmacro %}
 
-{# The `views.changed_lines` of a PR as the cells of the columns Source, Test and Generated. #}
-{% macro line_cells(by_class) -%}
-{% for name, x in by_class.items() %}<td role="cell" data-label="{{ name }}" class="num" data-sort="{{ x.size if x.size is not none }}">{{ diff(x) }}</td>
-{% endfor %}
+{# The cell of the column Source: the source lines of `views.changed_lines` of a PR. #}
+{% macro source_cell(x) -%}
+<td role="cell" data-label="Source" class="num" data-sort="{{ x.size if x.size is not none }}">{{ diff(x) }}</td>
 {%- endmacro %}
 
 {# A row of `views.dismissals`, with no PR. Import it `with context`. #}

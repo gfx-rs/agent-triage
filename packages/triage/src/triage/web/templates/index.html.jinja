@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import pr_link, run_link, error_text, run_request, empty, chips, phase_badge, review_badges, rounded, share, line_cells, freshness, reviewer, user with context %}
+{% from "macros.html.jinja" import pr_link, run_link, error_text, run_request, empty, chips, phase_badge, review_badges, rounded, share, source_cell, freshness, reviewer, user with context %}
 {% block fresh %}<p class="fresh">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</p>{% endblock %}
 {% block main %}
 <h1>Open PRs</h1>
@@ -18,13 +18,13 @@
 </div>
 <div class="scroll">
 <table class="cards" role="table">
-<thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader" class="num">Source</th><th role="columnheader" class="num">Test</th><th role="columnheader" class="num">Generated</th><th role="columnheader" class="num">Wait</th><th role="columnheader">Review</th><th role="columnheader" class="num">Weight</th></tr></thead>
+<thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader" class="num">Source</th><th role="columnheader" class="num">Wait</th><th role="columnheader">Review</th><th role="columnheader" class="num">Weight</th></tr></thead>
 <tbody role="rowgroup">
 {% for p in items %}
 <tr role="row" data-state="{{ p.phase }}">
 <td role="cell" class="head title">{{ pr_link(p.repo, p.number, p.title) }}{% if p.labels %}<div>{{ chips(p.labels, colors.get(p.repo, {})) }}</div>{% endif %}</td>
 <td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}{% if p.text and p.text.authorship %}<div class="muted">{{ p.text.authorship }}</div>{% endif %}</td>
-{{ line_cells(p.lines) }}
+{{ source_cell(p.lines.Source) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
 <td role="cell" data-label="Review">{% set phase = phase_badge(p.phase, p.reviewers) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in p.reviewers %}<div>{{ reviewer(a.login) }} {{ review_badges(a) }}</div>{% endfor %}</td>
 <td role="cell" data-label="Weight" class="num" data-sort="{{ p.weight }}">{{ rounded(p.weight) }}</td>
@@ -44,13 +44,13 @@
 </div>
 <div class="scroll">
 <table class="cards" role="table">
-<thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader" class="num">Source</th><th role="columnheader" class="num">Test</th><th role="columnheader" class="num">Generated</th><th role="columnheader" class="state">State</th>{% if maintainer %}<th role="columnheader">Run</th>{% endif %}</tr></thead>
+<thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader" class="num">Source</th><th role="columnheader" class="state">State</th>{% if maintainer %}<th role="columnheader">Run</th>{% endif %}</tr></thead>
 <tbody role="rowgroup">
 {% for p in others %}
 <tr role="row">
 <td role="cell" class="head title">{{ pr_link(p.repo, p.number, p.title) }}{% if p.draft %} <span class="muted">(draft)</span>{% endif %}</td>
 <td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}</td>
-{{ line_cells(p.lines) }}
+{{ source_cell(p.lines.Source) }}
 {% if maintainer %}{% set r = reasons[(p.repo, p.number)] %}
 <td role="cell" data-label="State">{{ r.text }}{% if r.run %} <span class="muted">({{ run_link(r.run.id) }})</span>{% if r.run.status == "failed" %}<div class="muted">{{ error_text(r.run.error) }}</div>{% endif %}{% endif %}</td>
 <td role="cell" data-label="Run">{% if r.text != "running" %}{{ run_request(p.repo, p.number, requests.get((p.repo, p.number))) }}{% endif %}</td>

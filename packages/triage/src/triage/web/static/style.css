@@ -685,18 +685,16 @@ td.title {
     width: 10rem;
   }
 
-  .category th:nth-child(3),
-  .category th:nth-child(4),
-  .category th:nth-child(5) {
+  .category th:nth-child(3) {
     width: 7.5rem;
   }
 
-  .category th:nth-child(6),
-  .category th:nth-child(8) {
+  .category th:nth-child(4),
+  .category th:nth-child(6) {
     width: 5.5rem;
   }
 
-  .category th:nth-child(7),
+  .category th:nth-child(5),
   .category th.state {
     width: 11rem;
   }
@@ -706,8 +704,9 @@ td.title {
   }
 }
 
-/* Phone: each row of a `cards` table is a card, each cell a line with its column name. */
-@media (max-width: 720px) {
+/* Phone and small tablet: each row of a `cards` table is a card, each cell a line with its column
+   name. The columns of the PR list need more than this width. */
+@media (max-width: 850px) {
   .scroll:has(table.cards) {
     border: 0;
     background: none;

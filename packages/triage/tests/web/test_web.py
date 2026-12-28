@@ -2608,12 +2608,10 @@ def test_lines_by_class(client, github, db):
 
     assert "· source +5 −2 · test +20 −0 · ready" in text(client.get(f"/pr/{REPO}/1").text)
     assert "· source 8 · ready" in text(client.get(f"/pr/{REPO}/2").text)
+    # The list has the source lines only.
     cell = r'data-label="(Source|Test|Generated)" class="num" data-sort="(\d*)">(.*?)</td>'
     cells = [(name, key, text(x)) for name, key, x in re.findall(cell, client.get("/").text)]
-    assert sorted(cells) == sorted(
-        [("Source", "7", "+5 −2"), ("Test", "20", "+20 −0"), ("Generated", "0", "0")]
-        + [("Source", "8", "8"), ("Test", "", ""), ("Generated", "", "")]
-    )
+    assert sorted(cells) == [("Source", "7", "+5 −2"), ("Source", "8", "8")]
 
 
 def test_only_the_logo_links_to_a_pr_on_github(client, github, db):
