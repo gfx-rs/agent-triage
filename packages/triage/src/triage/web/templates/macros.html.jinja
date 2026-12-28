@@ -196,11 +196,6 @@ context`. #}
 <p class="empty">{{ caller() }}</p>
 {%- endmacro %}
 
-{# A JSON value on one line that wraps. #}
-{% macro json(value) -%}
-<code class="json">{{ value | compact }}</code>
-{%- endmacro %}
-
 {# The short text of the inputs of a priority entry. #}
 {% macro inputs_line(i) -%}
 {{ i.author_class }}{% if i.author_merged is not none %}, {{ i.author_merged }} merged{% endif %}, {{ i.size }} source lines, rank {{ i.rank }}, {{ i.days | num }} days; {{ i.type }} ({{ i.type_source }}), {{ i.impact or "no impact" }}{% if i.impact %} ({{ i.impact_source }}){% endif %}

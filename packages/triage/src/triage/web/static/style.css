@@ -373,10 +373,6 @@ ul.plain {
   margin-top: 0.75rem;
 }
 
-h1 + .card {
-  margin-top: 1rem;
-}
-
 .empty {
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius);
@@ -385,23 +381,12 @@ h1 + .card {
   background: var(--surface);
 }
 
-.notice,
 .error {
   border-radius: var(--radius);
   padding: 0.6rem 0.9rem;
   margin: 0.75rem 0;
-  border: 1px solid;
-}
-
-.notice {
-  background: var(--ok-soft);
-  border-color: var(--ok);
-  color: var(--ok);
-}
-
-.error {
+  border: 1px solid var(--bad);
   background: var(--bad-soft);
-  border-color: var(--bad);
   color: var(--bad);
 }
 
@@ -961,10 +946,6 @@ form.settings legend {
   font-weight: 700;
   padding: 0 0.35rem;
   margin-left: -0.35rem;
-}
-
-form.settings fieldset > .muted {
-  margin-top: 0;
 }
 
 .fields-and-chart {
@@ -1571,11 +1552,6 @@ svg.curve {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 0.3rem;
-}
-
-p.chips {
-  display: flex;
-  margin: 0.25rem 0;
 }
 
 .chip {
