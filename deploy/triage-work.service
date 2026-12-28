@@ -22,13 +22,18 @@ TimeoutStopSec=60
 OOMPolicy=continue
 MemoryMax=1500M
 
-# `bwrap` makes the sandbox of the tools in this unit. So there is no RestrictNamespaces, and no
-# option that puts a mount below /proc.
+# `bwrap` makes the sandbox of the tools in this unit, so there is no RestrictNamespaces.
 NoNewPrivileges=yes
+CapabilityBoundingSet=
 ProtectSystem=strict
 ReadWritePaths=/var/lib/triage
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
 
 [Install]
 WantedBy=multi-user.target

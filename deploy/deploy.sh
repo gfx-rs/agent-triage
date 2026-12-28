@@ -16,7 +16,7 @@ main() {
     git log -1 --oneline "$commit"
     echo "Model runs that this stops; they start again after the deploy:"
     runuser -u triage-work -- sqlite3 $db \
-        "SELECT repo || '#' || number FROM run WHERE status = 'running'" || true
+        "SELECT repo || '#' || number FROM run WHERE status = 'running'" 2>/dev/null || true
     printf "Deploy? [y/N] "
     read -r answer
     [ "$answer" = y ] || { echo "Not deployed." >&2; exit 1; }

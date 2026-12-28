@@ -140,19 +140,6 @@ and with new other secrets.
     Stop `triage-work` once to see that the alarm arrives. A backup that is 3 hours late is also an
     alarm.
 
-If `journalctl -u triage-work` says that the sandbox does not work, AppArmor can be the cause: Ubuntu
-lets only programs with a profile make a user namespace. If `/etc/apparmor.d` has no profile for
-`bwrap`, write this one to `/etc/apparmor.d/bwrap` and run `systemctl reload apparmor`:
-
-```
-abi <abi/4.0>,
-include <tunables/global>
-profile bwrap /usr/bin/bwrap flags=(unconfined) {
-  userns,
-  include if exists <local/bwrap>
-}
-```
-
 After some days, read `systemctl show -p MemoryPeak triage-work`. It shows if `max_concurrent_runs` in
 `/settings` can be higher. The unit gets at most 1.5 GB.
 
@@ -277,7 +264,10 @@ Restore test, before the launch and then each quarter, on your own computer. Nev
 2. Stop the service there, and make sure that it does not start again.
 3. `sqlite3 var/triage.sqlite ".backup moved.sqlite"`, and copy the file to `/var/backups/triage/` of
    the server.
-4. Put it in place as above.
+4. Copy `var/docs`, without `metal-api`, to `/var/lib/triage/docs`, and run
+   `chown -R triage-work:triage /var/lib/triage/docs`. Khronos refuses the requests of some servers
+   (403), and a doc whose fetch fails keeps its old copy.
+5. Put the database in place as above.
 
 ## A new version of the claude CLI
 
