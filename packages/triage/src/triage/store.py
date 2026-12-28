@@ -98,14 +98,14 @@ CREATE TABLE IF NOT EXISTS run (
   model TEXT NOT NULL,             -- the model that the CLI reports, else the config value
   effort TEXT NOT NULL,
   prompt_sha TEXT,                 -- first 12 hex digits of the SHA-256 of system_prompt
-  system_prompt TEXT,              -- zstd; exact text; NULL if the run failed before step 4
+  system_prompt TEXT,              -- zstd; exact text; NULL if the run failed before it had one
   input TEXT,                      -- zstd; exact user message: sections, see "Input"
   schema TEXT,                     -- exact --json-schema value
   trees TEXT,                      -- {"name": "commit"}
   docs TEXT,                       -- {"doc": "version"}
   output TEXT,                     -- validated output; NULL unless ok
   cuts TEXT,                       -- ["name", ...]
-  labels TEXT,                     -- see "Labels"
+  labels TEXT,                     -- see `classify.labels`
   cost_usd REAL,                   -- sum of the attempts
   error TEXT,                      -- at most 1,000 characters
   FOREIGN KEY (repo, number) REFERENCES pr (repo, number)
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS attempt (
   n INTEGER NOT NULL,              -- 1 or 2
   raw_output TEXT,                 -- structured_output as the CLI gave it
   errors TEXT NOT NULL,            -- ["schema error", ...]
-  transcript TEXT NOT NULL,        -- zstd; [{"kind", ...}], see "Model process"
+  transcript TEXT NOT NULL,        -- zstd; [{"kind", ...}], see `claude.Transcript`
   tool_calls TEXT NOT NULL,        -- [{"tool", "args", "chars", "items", "error"}]
   usage TEXT,                      -- {"token kind": count}
   cost_usd REAL,

@@ -75,7 +75,14 @@ def labels(repo: Repo, value: dict, changed: list[str], pr_labels: list[str]) ->
     """Return the labels of a run, less `applied` and `missing`. See DESIGN.md, "Labels".
 
     `value` is the validated output, `changed` the changed paths, and `pr_labels` the labels of
-    the PR. Labels of the PR compare by `config.label_key`.
+    the PR. Labels of the PR compare by `config.label_key`. The keys:
+
+    - `by_path`: the path labels of the changed files. `by_model`: the free tags and field tags.
+    - `withheld`: true with an injection verdict: no label of `by_model` goes on.
+    - `dropped`: the labels of `by_path` that the model dropped.
+    - `skipped`: field tags of a field that a label of the PR sets. `virtual`: virtual tags.
+    - `new`: the labels to add. Later, `applied` is true if the write ran, and `missing` has the
+      labels that do not exist in the repository.
     """
     by_path = document.path_labels(repo, changed)
     selected = [repo.field_tag(f"type.{value['type']['value']}")]

@@ -10,7 +10,7 @@ from triage.config import Config, Repo, Reviewer, Tag, Web
 
 REPO = "o/r"
 
-# The `[defaults]` of DESIGN.md, "Config".
+# A `[defaults]` for the tests.
 DEFAULTS = {
     "queue_limit": 3,
     "dispatch_hour": 3,

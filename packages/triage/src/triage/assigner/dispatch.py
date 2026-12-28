@@ -24,7 +24,7 @@ KINDS = ("scheduled", "one_more", "fill")
 
 
 def choose(entries: list[dict], seed: int, wanted: int, s: dict) -> tuple[list[float], list[dict]]:
-    """Steps 4 to 6 of a dispatch: the keys and the picks. `s` holds the share of each category."""
+    """Return the keys and the picks of a dispatch. `s` holds the share of each category."""
     rng = random.Random(seed)
     keys = []
     for e in entries:
@@ -49,7 +49,7 @@ def choose(entries: list[dict], seed: int, wanted: int, s: dict) -> tuple[list[f
 
 
 def replay(row) -> list[dict]:
-    """The picks of steps 4 to 6 on the stored pool, seed and settings of a `dispatch` row."""
+    """The picks of `choose` on the stored pool, seed and settings of a `dispatch` row."""
     pool, settings = json.loads(row["pool"]), json.loads(row["settings"])
     return choose(pool, row["seed"], row["wanted"], settings)[1]
 

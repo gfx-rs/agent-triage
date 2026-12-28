@@ -228,8 +228,7 @@ def _batched(slug: str, what: str, keys: list, args: list, size: int, read) -> d
 
 
 def refresh(db: sqlite3.Connection, cfg: Config, client: github.Client, now: datetime) -> None:
-    """Refresh the `pr` rows and the `label` rows of each repository of the config: step 1 of a
-    poll.
+    """Refresh the `pr` rows and the `label` rows of each repository of the config.
 
     An error of one PR that `github.stops` does not match is logged, and the PR keeps its old row.
     The same goes for the label read of a repository and its old rows. If at least

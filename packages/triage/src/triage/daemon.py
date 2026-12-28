@@ -213,7 +213,7 @@ def make_runs(
     read_usage: Callable[[bool], None] | None = None,
     parallel: int | None = None,
 ) -> None:
-    """Steps 2 and 3 of a poll: the GitHub writes that are on, then the due runs.
+    """The poll after the facts refresh: the label writes that are on, then the due runs.
 
     Read the due runs again before each hand-out, so that a new request goes next. A PR gets one
     run, and one more for each request. Hand out at most `max_runs` runs, or no limit if None, with

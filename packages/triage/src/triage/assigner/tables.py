@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS dispatch (
   wanted INTEGER NOT NULL,
   settings TEXT NOT NULL,          -- {"key": value} of each setting
   write_free TEXT NOT NULL,        -- {}, unused
-  pool TEXT NOT NULL,              -- zstd; [pool entry], in pool order; see "Priority"
+  pool TEXT NOT NULL,              -- zstd; [pool entry], in pool order; see `priority`
   excluded TEXT NOT NULL,          -- [{"repo", "number", "reason"}], open non-draft PRs not in pool
   picks TEXT NOT NULL,             -- [{"repo", "number"}]
   skips TEXT NOT NULL              -- [], unused

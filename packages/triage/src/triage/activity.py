@@ -3,7 +3,7 @@
 A thread names its loop with `loop`, and then each part of its work with `step`. Below that,
 `advance` counts. Outside of a `loop`, as in `triage poll`, `step` and `advance` do nothing. The
 state is in memory. `publish` copies it to the database, where the web UI, which can be another
-process, reads it with `stored_loops` and `stored_lines`. See DESIGN.md, "Activity".
+process, reads it with `stored_loops` and `stored_lines`.
 """
 
 import contextlib
