@@ -2249,6 +2249,21 @@ def test_review_with_no_pair(db, cfg):
     assert got == ["No reviewer", "Waiting for author", "Review requested"]
 
 
+def test_the_pr_list_uses_the_classification(db, cfg, now):
+    def category() -> str:
+        [[pr], _] = views.index(db, cfg, assigner.settings(db), now)
+        return pr["category"]
+
+    add_pr(db, 1, head_sha="new")
+    enhancement = output(type={"value": "enhancement", "confidence": "high", "reason": ""})
+    add_run(db, 1, out=enhancement)
+    assert category() == "WebGPU enhancement"
+    # A run on the current head goes before a newer run on another head.
+    add_run(db, 1, head="new")
+    add_run(db, 1, out=enhancement)
+    assert category() == "WebGPU bug"
+
+
 def test_the_page_shows_what_the_dispatch_drew_from(client, github, db, cfg):
     for n in range(1, 4):
         add_pr(db, n, author_class="maintainer" if n < 3 else "contributor", author="erin")

@@ -594,18 +594,9 @@ def index(db, cfg: Config, settings: dict, now: datetime) -> tuple[list[dict], l
     `CATEGORIES`, then highest weight first. The second group holds each other open PR, newest
     `ready_at` first.
     """
-    # With `GROUP BY`, SQLite takes each bare column from the row that has `max(run.id)`.
-    runs = db.execute(
-        "SELECT run.repo, run.number, max(run.id) AS id, run.head_sha,"
-        f" {store.JUDGED}, {store.PUBLIC}"
-        f" FROM run JOIN pr USING (repo, number) {store.DISMISSAL}"
-        " WHERE run.status = 'ok' AND pr.state = 'open'"
-        " GROUP BY run.repo, run.number"
-    )
-    by_pr = {(r["repo"], r["number"]): r for r in runs}
     classified, others = [], []
     for pr in sorted(store.open_prs(db, cfg), key=lambda p: p["ready_at"], reverse=True):
-        run = by_pr.get((pr["repo"], pr["number"]))
+        run = store.classification(db, pr["repo"], pr["number"])
         entry = weigh(db, cfg, pr, run, settings, now)
         view = public_pr(pr, run, entry, cfg, review(db, cfg, pr))
         (classified if view["classified"] else others).append(view)
