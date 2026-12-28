@@ -1321,7 +1321,8 @@ does not replace an approval or a request for changes. "New commits" shows if th
 review is not the head of the PR. A reviewer with no review, whose assignment the review of the
 co-reviewer cleared, has no status, and "New commits" goes by the review of the co-reviewer. The same
 holds for an `active` assignment with an `other_reviewer`. The list of the reviewers of a PR, also
-in the public view, then has the `other_reviewer` too, with the status of its review.
+in the public view, then has each other reviewer of the config who reviewed the PR and did not write
+it, with the status of the newest review.
 
 Each open assignment also has a phase: "Review requested" while it is `active` with no
 `other_reviewer`, "Approved" after an approval, else "Waiting for author". A review of the
@@ -1329,7 +1330,8 @@ co-reviewer decides the phase of both, and a review of the `other_reviewer` of o
 first. `/` gives the phase of each classified PR and a filter by it (`triage.web.views.review`): the
 first of "Review requested", "Waiting for author" and "Approved" that a reviewer of the PR is in. An
 approval with no write access alone counts as "Review requested". A PR with no open assignment is
-"Waiting for author" if the pool rule says so, else "No reviewer".
+"Waiting for author" if the pool rule says so, "Approved" if the newest review of a write reviewer
+approves it, else "No reviewer".
 
 The queue pages and `/queues` group the PRs of a reviewer (`triage.web.views.GROUPS`): "First
 review" and "Re-review", which use the slots, then "Reviewed by someone else", "Waiting for author",

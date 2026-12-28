@@ -236,20 +236,38 @@ def label_colors(db) -> dict[str, dict[str, str]]:
 
 
 def review(db, cfg: Config, pr) -> dict:
-    """The `reviewers` of a PR, and its `phase`: the first of `PHASES` that one of them is in.
+    """The `reviewers` of a PR and its `phase`.
 
-    A PR with no reviewer has "Waiting for author" or "No reviewer". An approval with no write
+    The `reviewers` are those of the open assignments, each with its `review_status`, then the
+    `other_reviews`. The `phase` is the first of `PHASES` that an open assignment is in. With no
+    assignment, it is "Waiting for author", "Approved" or "No reviewer". An approval with no write
     access alone does not make a PR "Approved".
     """
-    found = reviewers(db, pr)
-    if not found:
-        waiting = assigner.waits_on_author(pr, cfg)
-        return {"reviewers": [], "phase": PHASES[1] if waiting else "No reviewer"}
-    phase = min((r["phase"] for r in found), key=PHASES.index)
-    write = any(getattr(cfg.reviewer(r["login"]), "write", False) for r in found)
-    if phase == "Approved" and not write:
-        phase = PHASES[0]
-    return {"reviewers": found, "phase": phase}
+    rows = db.execute(
+        "SELECT * FROM assignment WHERE repo = ? AND number = ? AND state != 'ended' ORDER BY id",
+        (pr["repo"], pr["number"]),
+    ).fetchall()
+    by_id = {a["id"]: a for a in rows}
+    found = [
+        {"login": a["reviewer"]} | review_status(pr, a, by_id.get(a["partner_id"])) for a in rows
+    ]
+    others = other_reviews(cfg, pr, rows)
+
+    def write(logins) -> bool:
+        return any(getattr(cfg.reviewer(x), "write", False) for x in logins if x)
+
+    if rows:
+        phase = min((r["phase"] for r in found), key=PHASES.index)
+        if phase == "Approved" and not write(
+            x for a in rows for x in (a["reviewer"], a["other_reviewer"])
+        ):
+            phase = PHASES[0]
+    elif assigner.waits_on_author(pr, cfg):
+        phase = PHASES[1]
+    else:
+        approved = write(r["login"] for r in others if r["status"] == "Approved")
+        phase = "Approved" if approved else "No reviewer"
+    return {"reviewers": found + others, "phase": phase}
 
 
 def origins(by_path, by_model) -> list[dict]:
@@ -312,24 +330,17 @@ def review_status(pr, a, partner=None) -> dict:
     return own | {"phase": decides["phase"]}
 
 
-def other_reviews(pr, assignments) -> list[dict]:
-    """The login and the `newest_review` of each `other_reviewer` of `assignments`."""
-    logins = sorted({a["other_reviewer"] for a in assignments if a["other_reviewer"]})
-    return [{"login": x} | newest_review(pr, x) for x in logins]
-
-
-def reviewers(db, pr) -> list[dict]:
-    """The reviewers of the open assignments of a PR, each with its `review_status`, then the
-    `other_reviews`.
+def other_reviews(cfg: Config, pr, assignments) -> list[dict]:
+    """The login and the `newest_review` of each reviewer of the config that reviewed the PR and has
+    none of `assignments`, its open ones. The author of the PR is not in it.
     """
-    rows = db.execute(
-        "SELECT * FROM assignment WHERE repo = ? AND number = ? AND state != 'ended' ORDER BY id",
-        (pr["repo"], pr["number"]),
-    ).fetchall()
-    by_id = {a["id"]: a for a in rows}
+    by = {x["by"].lower() for x in json.loads(pr["reviews"])}
+    by -= {pr["author"].lower(), *(a["reviewer"].lower() for a in assignments)}
     return [
-        {"login": a["reviewer"]} | review_status(pr, a, by_id.get(a["partner_id"])) for a in rows
-    ] + other_reviews(pr, rows)
+        {"login": r.login} | newest_review(pr, r.login)
+        for r in cfg.reviewers
+        if r.login.lower() in by
+    ]
 
 
 # A path from the model that can go into a link: names of plain characters, none of only dots.
@@ -674,7 +685,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
         ids,
     ).fetchall()
     said = model_said(db, cfg, run)
-    held = any(a["state"] != "ended" for a in assignments)
+    held = [a for a in assignments if a["state"] != "ended"]
     return {
         "said": said,
         "review": said and public_review(cfg, pr, run, said["findings"]),
@@ -693,7 +704,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
             | (review_status(pr, a, by_id.get(a["partner_id"])) if a["state"] != "ended" else {})
             for a in assignments
         ],
-        "other_reviews": other_reviews(pr, assignments),
+        "other_reviews": other_reviews(cfg, pr, held),
         "blocked": blocked(assignments),
         "dismissed": dismissals(db, pr=(repo, number)),
         "can_assign": pr["state"] == "open" and not pr["draft"] and not held,
@@ -1110,7 +1121,7 @@ def _result(entry: dict | None) -> dict | None:
     return entry | {"lines": lines, "short": _short(text)}
 
 
-def queue(db, login: str) -> list[dict]:
+def queue(db, cfg: Config, login: str) -> list[dict]:
     """The assignments of a reviewer that are not ended, with the title, the author and its class,
     the size and the draft flag of each PR, its `review_status`, the `other_reviews`, the reviewer
     of its partner, `again`: the reviewer or its partner has a review of an earlier round, and the
@@ -1124,6 +1135,7 @@ def queue(db, login: str) -> list[dict]:
         run = store.classification(db, a["repo"], a["number"])
         output = json.loads(run["output"]) if run else {}
         partner = partners.get(a["partner_id"])
+        pair = [x for x in (a, partner) if x]
         items.append(
             dict(a)
             | {
@@ -1133,7 +1145,7 @@ def queue(db, login: str) -> list[dict]:
                 "lines": changed_lines(pr) if pr else None,
                 "draft": bool(pr["draft"]) if pr else False,
                 "partner": partner and partner["reviewer"],
-                "other_reviews": other_reviews(pr, [a]) if pr else [],
+                "other_reviews": other_reviews(cfg, pr, pair) if pr else [],
                 "again": bool(pr) and reviewed_before(pr, a, partner),
                 "summary": output.get("summary", ""),
                 "flags": flags(output),
@@ -1227,14 +1239,14 @@ def fill_slots(reviewer: dict, items: list[dict]) -> dict:
     }
 
 
-def board(db, reviewer: dict, now: datetime, hour: int) -> dict:
+def board(db, cfg: Config, reviewer: dict, now: datetime, hour: int) -> dict:
     """A reviewer with its `fill_slots`, its last dispatch and its next scheduled dispatch."""
     last = db.execute(
         "SELECT id, at, kind, picks FROM dispatch WHERE reviewer = ? ORDER BY id DESC LIMIT 1",
         (reviewer["login"],),
     ).fetchone()
     return reviewer | {
-        **fill_slots(reviewer, queue(db, reviewer["login"])),
+        **fill_slots(reviewer, queue(db, cfg, reviewer["login"])),
         "last_dispatch": last and dict(last) | {"picks": len(json.loads(last["picks"]))},
         "next_dispatch": next_dispatch(db, reviewer, hour, now),
         "local": now.astimezone(ZoneInfo(reviewer["timezone"])),
@@ -1244,7 +1256,7 @@ def board(db, reviewer: dict, now: datetime, hour: int) -> dict:
 def boards(db, cfg: Config, now: datetime) -> list[dict]:
     """The `board` of each reviewer of the config."""
     hour = int(assigner.settings(db)["dispatch_hour"])
-    return [board(db, r, now, hour) for r in assigner.reviewers(db, cfg)]
+    return [board(db, cfg, r, now, hour) for r in assigner.reviewers(db, cfg)]
 
 
 # The fields of a reviewer and of an assignment on the public queues.
@@ -1261,7 +1273,7 @@ def public_boards(db, cfg: Config, now: datetime) -> list[dict]:
     shown = {(v["repo"], v["number"]) for v in classified + others if v["reviewers"]}
     out = []
     for r in assigner.reviewers(db, cfg):
-        items = [a for a in queue(db, r["login"]) if (a["repo"], a["number"]) in shown]
+        items = [a for a in queue(db, cfg, r["login"]) if (a["repo"], a["number"]) in shown]
         filled = fill_slots(r, items)
         groups = {
             name: [{k: a[k] for k in PUBLIC_ASSIGNMENT} for a in group]

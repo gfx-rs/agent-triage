@@ -462,7 +462,7 @@ def queue(page: Page) -> Response:
     except ValueError:
         return page.error(404, "Not found.")
     hour = int(assigner.settings(page.db)["dispatch_hour"])
-    board = views.board(page.db, me, store.now(), hour)
+    board = views.board(page.db, page.cfg, me, store.now(), hour)
     fresh = views.freshness(page.db, page.cfg, store.now())
     everyone = assigner.reviewers(page.db, page.cfg)
     return page.render("queue.html.jinja", me=board, reviewers=everyone, fresh=fresh)

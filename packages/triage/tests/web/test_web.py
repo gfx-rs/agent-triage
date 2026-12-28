@@ -1941,7 +1941,7 @@ def test_board_with_limit_0(db, cfg, now):
     add_pr(db, 1)
     add_assignment(db, 1, "alice")
     alice = assigner.reviewer(db, cfg, "alice") | {"queue_limit": 0}
-    b = views.board(db, alice, now, 3)
+    b = views.board(db, cfg, alice, now, 3)
     assert (b["empty"], [a["over"] for a in b["slots"]["First review"]]) == (0, [True])
 
 
@@ -2242,6 +2242,46 @@ def test_review_with_no_pair(db, cfg):
     got = [views.review(db, cfg, views.find_pr(db, REPO, n))["phase"] for n in (1, 2, 3)]
     # An approval with no write access waits for a co-reviewer.
     assert got == ["No reviewer", "Waiting for author", "Review requested"]
+
+
+def test_a_review_with_no_assignment_shows(client, github, db):
+    at = "2026-12-16T00:00:00Z"
+    reviews = [
+        {"by": "carol", "at": at, "state": "COMMENTED", "head": "h"},
+        {"by": "bob", "at": at, "state": "COMMENTED", "head": "old"},
+        {"by": "bob", "at": at, "state": "APPROVED", "head": "h"},
+        {"by": "stranger", "at": at, "state": "APPROVED", "head": "h"},
+    ]
+    add_pr(db, 1, reviews=reviews)
+    add_pr(db, 2, author="Bob", reviews=reviews[:2])
+    for n in (1, 2):
+        add_run(db, n)
+    approved = '<span class="badge ok">Approved</span>'
+
+    def shown(number):
+        """The people of the review cell of the list and of the reviewers of the PR page."""
+        cell = client.get("/").text.split(f"/pr/{REPO}/{number}")[1].split("</tr>")[0]
+        page = client.get(f"/pr/{REPO}/{number}").text
+        people = re.findall(r'<ul class="reviewers">(.*?)</ul>', page, re.S)
+        return re.search(r'data-label="Review">(.*?)</td>', cell)[1], "".join(people).strip()
+
+    cell, people = shown(1)
+    assert cell == f"<div>{user('Bob')} {approved}</div>"
+    assert people == f"<li><b>{user('Bob')}</b> {approved}</li>"
+    # An author is not a reviewer of the own PR.
+    assert shown(2) == ("", "")
+    states = re.findall(r'data-state="([^"]+)"', client.get("/").text)
+    assert sorted(states) == ["Approved", "No reviewer"]
+    log_in(client, github)
+    cell, people = shown(1)
+    assert people == f"<li><b>{reviewer('Bob')}</b> {approved}</li>"
+    assert f'data-act="/pr/{REPO}/1/assign"' in client.get(f"/pr/{REPO}/1").text
+    # The review stays on the queue and the page of a new assignment.
+    a = add_assignment(db, 1, "alice")
+    assert f"{reviewer('Bob')} {approved}" in client.get("/queue").text
+    page = client.get(f"/pr/{REPO}/1").text
+    assert f"/assignment/{a}/give-back" in page and f"{reviewer('Bob')}</b> {approved}" in page
+    assert 'data-state="Review requested"' in client.get("/").text
 
 
 def test_duration():

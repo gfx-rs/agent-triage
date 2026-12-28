@@ -16,10 +16,10 @@
 {% if private %}
 {% set current = private.assignments | rejectattr("state", "equalto", "ended") | list %}
 {% set ended = private.assignments | selectattr("state", "equalto", "ended") | list %}
-{% if current or private.can_assign or private.blocked %}
+{% if current or private.other_reviews or private.can_assign or private.blocked %}
 <h2>{{ "Reviewer" if (current + private.other_reviews) | length < 2 else "Reviewers" }}</h2>
 {% endif %}
-{% if current %}
+{% if current or private.other_reviews %}
 <ul class="reviewers">
 {% for a in current %}
 <li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}{% if a.waits %} · no co-reviewer yet{% endif %}</span>
@@ -29,7 +29,8 @@
 <li><b>{{ reviewer(r.login) }}</b> {{ review_badges(r) }}</li>
 {% endfor %}
 </ul>
-{% elif private.can_assign %}
+{% endif %}
+{% if private.can_assign %}
 <div class="act">
 <select aria-label="Reviewer">{{ reviewer_options(reviewers, [pr.author] + private.blocked | map(attribute="login") | list, maintainer) }}</select>
 <button type="button" class="btn small" data-act="/pr/{{ pr.repo }}/{{ pr.number }}/assign">Assign</button>
