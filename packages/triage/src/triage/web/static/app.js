@@ -214,20 +214,21 @@ function slashKey(event) {
 /**
  * Fetches the page again every `LIVE_EVERY` ms while the tab is visible, and puts each
  * `[data-live]` region of the new page in place of the region of the same name. `#updated` shows
- * the time of the load or of the last update. An error, or a new page that lacks a region (for
- * example a PR page after the session ended), stops the updates and the mark says "not live".
- * Gives a function that updates now, or nothing if the page has no live region.
+ * the time of the load or of the last fetch that updated all regions. After an error it says "not
+ * live", and the next fetch tries again, but not after a 4xx answer or a new page that lacks a region
+ * (for example a PR page after the session ended). Gives a function that updates now, or nothing if
+ * the page has no live region.
  */
 function live() {
   const mark = document.getElementById("updated");
   if (!mark) return null;
-  const stamp = () => (mark.textContent = `updated ${new Date().toTimeString().slice(0, 8)}`);
-  stamp();
-  if (!document.querySelector("[data-live]")) return null;
+  const clock = () => new Date().toTimeString().slice(0, 8);
+  let updated = clock();
   let timer = 0;
   let busy = false;
   let stopped = false;
   let last = Date.now();
+  show();
   next();
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && Date.now() - last >= LIVE_EVERY) update();
@@ -240,12 +241,15 @@ function live() {
     if (!stopped) timer = setTimeout(update, LIVE_EVERY);
   }
 
+  function show(error = "") {
+    mark.classList.toggle("off", error !== "");
+    mark.textContent = error ? "not live" : `updated ${updated}`;
+    mark.title = error;
+  }
+
   function stop(reason) {
     stopped = true;
-    clearTimeout(timer);
-    mark.classList.add("off");
-    mark.textContent = "not live";
-    mark.title = `Updates stopped: ${reason}. Load the page again.`;
+    show(`Updates stopped: ${reason}. Load the page again.`);
   }
 
   async function update() {
@@ -262,22 +266,25 @@ function live() {
     try {
       page = await load(location.href);
     } catch (error) {
-      return stop(error.message);
+      return error.status < 500 ? stop(error.message) : show(error.message);
     }
     const pairs = [...document.querySelectorAll("[data-live]")].map((region) => [
       region,
       page.querySelector(`[data-live="${CSS.escape(region.dataset.live)}"]`),
     ]);
     if (pairs.some(([, fresh]) => !fresh)) return stop("the page changed");
-    let changed = false;
+    let all = true;
     for (const [region, fresh] of pairs) {
-      if (inUse(region)) continue;
+      if (inUse(region)) {
+        all = false;
+        continue;
+      }
       region.replaceWith(fresh);
       localTimes(fresh);
       labelColors(fresh);
-      changed = true;
     }
-    if (changed) stamp();
+    if (all) updated = clock();
+    show();
   }
 }
 

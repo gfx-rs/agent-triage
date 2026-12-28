@@ -2023,11 +2023,12 @@ def test_each_page_has_the_time_of_its_data(client, github, db):
     seed_private(db)
     log_in(client, github)
     updated = '<span id="updated"></span>'
-    for path in (f"/pr/{REPO}/1", "/queue", "/queues", "/status", "/settings", "/audit"):
-        assert client.get(path).text.count(updated) == 1, path
+    for path in (f"/pr/{REPO}/1", "/queue", "/queues", "/status", "/settings"):
+        page = client.get(path).text
+        assert page.count(updated) == 1 and "data-live" in page, path
     page = client.get("/").text
     assert updated not in page and page.index('<p class="fresh">') < page.index("<h1>")
-    for path in ("/me", "/nope"):
+    for path in ("/me", "/nope", "/audit"):
         assert 'class="fresh"' not in client.get(path).text, path
     # A PR page has the last read of its repository, also for a visitor.
     db.execute(
@@ -2035,8 +2036,10 @@ def test_each_page_has_the_time_of_its_data(client, github, db):
     )
     assert "3 min ago</time>" in client.get(f"/pr/{REPO}/1").text
     post(client, "/logout")
-    page = client.get(f"/pr/{REPO}/1").text
-    assert f"<span>{REPO}: read " in page and "3 min ago</time>" in page and updated not in page
+    for path in (f"/pr/{REPO}/1", "/queues"):
+        page = client.get(path).text
+        assert f"<span>{REPO}: read " in page and "3 min ago</time>" in page, path
+        assert updated not in page, path
 
 
 def test_input_sections():

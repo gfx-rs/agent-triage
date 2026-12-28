@@ -1,6 +1,7 @@
 {% extends "base.html.jinja" %}
 {% from "macros.html.jinja" import JOB, ago, soon, run_link, pr_link with context %}
 {% block title %}Status{% endblock %}
+{% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block main %}
 <h1>Status</h1>
 <div data-live="system">

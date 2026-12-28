@@ -1,6 +1,7 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import board, reviewer, zone_options with context %}
+{% from "macros.html.jinja" import board, freshness, reviewer, zone_options with context %}
 {% block title %}Queues{% endblock %}
+{% block fresh %}<p class="fresh">{% if maintainer %}<span id="updated"></span>{% else %}{% for f in fresh %}{{ freshness(f) }}{% endfor %}{% endif %}</p>{% endblock %}
 {% block main %}
 <h1>Queues</h1>
 {% if maintainer %}

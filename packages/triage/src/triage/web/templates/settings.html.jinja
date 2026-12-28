@@ -1,6 +1,7 @@
 {% extends "base.html.jinja" %}
 {% from "macros.html.jinja" import formula, curve, share_bars %}
 {% block title %}Settings{% endblock %}
+{% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block main %}
 <h1>Settings</h1>
 <form action="/settings" class="settings">

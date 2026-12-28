@@ -679,8 +679,12 @@ def _dispatch(page: Page, login: str, kind: str) -> Response:
 
 def queues(page: Page) -> Response:
     if not page.maintainer:
-        boards = views.public_boards(page.db, page.cfg, store.now())
-        return page.render("queues.html.jinja", reviewers=boards)
+        now = store.now()
+        return page.render(
+            "queues.html.jinja",
+            reviewers=views.public_boards(page.db, page.cfg, now),
+            fresh=views.freshness(page.db, page.cfg, now),
+        )
     return page.render(
         "queues.html.jinja",
         reviewers=views.boards(page.db, page.cfg, store.now()),

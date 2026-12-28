@@ -1338,15 +1338,15 @@ Some regions of maintainer pages are live. Each has a `data-live` attribute with
 while the tab is visible, the script fetches the page's URL again, parses it with `DOMParser` (which
 runs no script), and puts each region of the new page in place of the region of the same name. One
 fetch runs at a time. It does not replace a region that has the focus, an open `<details>` or
-selected text. An answer that is not 2xx, no answer, or a page that lacks a region stops the
-updates, and the page says "not live". The fetch goes through the same route and access as the page,
-so it gets only what the page shows to that user. Public pages have no live region, so only
-maintainer pages poll, and maintainers have no rate limit. A live region holds no filtered list: a
-swap would drop the filter box.
+selected text. After a failed fetch the page says "not live", and the next fetch tries again. A 4xx
+answer or a page that lacks a region stops the updates. The fetch goes through the same route and
+access as the page, so it gets only what the page shows to that user. Public pages have no live
+region, so only maintainer pages poll, and maintainers have no rate limit. A live region holds no
+filtered list: a swap would drop the filter box.
 
-The top right of each page, opposite the title, has a time: on `/` and a PR page the last read of
-the repository from GitHub; on each other page, the load or the last update of the live regions.
-`/me`, `/log` and the error pages have none. `/queue` and the PR page of a maintainer have the times
+The top right of a page, opposite the title, has the time of its data: on `/`, a PR page and the
+public `/queues`, the last read of the repository from GitHub; on a page with live regions, the load
+or the last fetch that updated all of them. `/queue` and the PR page of a maintainer have the times
 of both, and the "Refresh" button.
 
 ### Activity
