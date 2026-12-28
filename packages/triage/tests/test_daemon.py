@@ -580,30 +580,6 @@ def test_apply_stored(cfg, db, fakes, monkeypatch):
     assert len(added) == 1
 
 
-def test_apply_stored_adds_the_labels_of_a_dismissal(cfg, db, fakes, monkeypatch):
-    add_pr(db, 1)
-    old = {"new": ["docs"], "applied": False, "missing": []}
-    run = add_run(db, 1, labels=json.dumps(old))
-    set_writes(db, cfg, "write_labels")
-    added = []
-
-    def add_labels(self, db, client, slug, node_id, labels):
-        added.append(labels)
-        if len(added) == 1:
-            # A maintainer dismisses the injection verdict during the write.
-            new = json.dumps(old | {"new": ["docs", "area: core"]})
-            db.execute("INSERT INTO dismissal VALUES (?, 'alice', 'at', ?)", (run, new))
-        return []
-
-    monkeypatch.setattr(github.Writer, "add_labels", add_labels)
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
-    for _ in range(3):
-        daemon.apply_stored(db, cfg, None, WRITER)
-    assert added == [["docs"], ["docs", "area: core"]]
-    found = [db.execute(f"SELECT labels FROM {t}").fetchone()[0] for t in ("run", "dismissal")]
-    assert [json.loads(x)["applied"] for x in found] == [True, True]
-
-
 def test_describe_labels(cfg, db, fakes, monkeypatch, caplog):
     set_writes(db, cfg, "write_label_descriptions")
     cfg.repos = [Repo("o/r", tags=[Tag("a", "New a."), Tag("gone", "G.")]), Repo("o/s")]

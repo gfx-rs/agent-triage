@@ -104,13 +104,6 @@ CREATE TABLE IF NOT EXISTS run (
 CREATE INDEX IF NOT EXISTS run_pr ON run (repo, number, id);
 CREATE INDEX IF NOT EXISTS run_started ON run (started_at);
 
-CREATE TABLE IF NOT EXISTS dismissal (
-  run_id INTEGER PRIMARY KEY REFERENCES run (id),  -- the run whose injection verdict is wrong
-  actor TEXT NOT NULL,             -- the maintainer that dismissed the verdict
-  at TEXT NOT NULL,
-  labels TEXT NOT NULL             -- `run.labels` as with no injection verdict
-);
-
 CREATE TABLE IF NOT EXISTS attempt (
   run_id INTEGER NOT NULL REFERENCES run (id),
   n INTEGER NOT NULL,              -- 1 or 2
@@ -261,14 +254,6 @@ def read_only(path: Path) -> sqlite3.Connection | None:
     return db
 
 
-# The output and the labels of a run, for a query with `DISMISSAL`. A dismissed injection verdict
-# reads as false.
-JUDGED = (
-    "iif(dismissal.run_id IS NULL, run.output,"
-    " json_set(run.output, '$.injection.verdict', json('false'))) AS output,"
-    " coalesce(dismissal.labels, run.labels) AS labels"
-)
-DISMISSAL = "LEFT JOIN dismissal ON dismissal.run_id = run.id"
 # The columns of a `run` query that tell which texts the model wrote as public, from the schema of
 # the run: `reviewed` is 1 for the findings, and `described` is 1 for the other public texts.
 PUBLIC = (
@@ -280,11 +265,10 @@ def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Ro
     """Return the classification of a PR: its newest `ok` run on the current head, else on any head.
 
     The row has the columns that the readers of a classification use, not the large texts, with
-    `JUDGED`, `PUBLIC` and `dismissed`: true if its injection verdict is dismissed.
+    `PUBLIC`.
     """
     query = (
-        f"SELECT id, repo, number, head_sha, status, {JUDGED}, {PUBLIC},"
-        f" dismissal.run_id IS NOT NULL AS dismissed FROM run {DISMISSAL}"
+        f"SELECT id, repo, number, head_sha, status, output, labels, {PUBLIC} FROM run"
         " WHERE repo = ? AND number = ? AND status = 'ok'"
         " ORDER BY head_sha = (SELECT head_sha FROM pr"
         " WHERE pr.repo = run.repo AND pr.number = run.number) DESC, id DESC"

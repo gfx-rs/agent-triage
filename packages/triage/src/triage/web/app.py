@@ -541,16 +541,6 @@ def request_run(page: Page) -> Response:
     return answer({})
 
 
-def dismiss_injection(page: Page) -> Response:
-    """Dismiss the injection verdict of the run of the path."""
-    run_id = page.request.path_params["id"]
-    try:
-        assigner.dismiss_injection(page.db, run_id, page.maintainer, store.now())
-    except ValueError as e:
-        return answer({"run": str(e)})
-    return answer({})
-
-
 def dispatch_button(kind: str):
     """The handler of a dispatch button: a dispatch of `kind` for the logged-in maintainer only. The
     answer has the id of the dispatch and its picks.
@@ -788,8 +778,7 @@ def security(page: Page) -> Response:
 
 def needs_look(page: Page) -> Response:
     items = assigner.needs_look(page.db, page.cfg, store.now())
-    dismissed = views.dismissals(page.db)
-    return page.render("needs_look.html.jinja", items=items, dismissed=dismissed)
+    return page.render("needs_look.html.jinja", items=items)
 
 
 def disagreements(page: Page) -> Response:
@@ -862,7 +851,6 @@ ROUTES = [
     ("POST", "/pr/{owner}/{name}/{number:int}/assign", assign, MAINTAINER),
     ("POST", "/pr/{owner}/{name}/{number:int}/triage", request_run, MAINTAINER),
     ("POST", "/pr/{owner}/{name}/{number:int}/unblock/{login}", unblock, MAINTAINER),
-    ("POST", "/run/{id:int}/dismiss-injection", dismiss_injection, MAINTAINER),
     ("POST", "/refresh", refresh, MAINTAINER),
     ("GET", "/status", status, MAINTAINER),
     ("GET", "/activity", activity_state, MAINTAINER),

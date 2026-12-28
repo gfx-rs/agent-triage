@@ -70,8 +70,6 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
     run = store.classification(db, pr["repo"], pr["number"])
     if run is None:
         return "no ok run", None
-    if json.loads(run["output"])["injection"]["verdict"]:
-        return f"run {run['id']} has an injection verdict", None
     approved = approvals(pr, cfg)
     held = [
         a
@@ -144,7 +142,7 @@ def pool_reason(db: sqlite3.Connection, cfg, repo: str, number: int, now: dateti
 
 
 def needs_look(db: sqlite3.Connection, cfg, now: datetime) -> list[dict]:
-    """Open PRs whose classification has an injection verdict, or that failed too often.
+    """Open PRs with an injection verdict on the current head, or that failed too often.
 
     Each item has `repo`, `number`, `title`, `url`, `kind` (`injection` or `failures`), `run_id`
     and `text`: the quote, or the error of the last failed run. A failed run counts if
@@ -154,7 +152,7 @@ def needs_look(db: sqlite3.Connection, cfg, now: datetime) -> list[dict]:
     for pr in store.open_prs(db, cfg):
         item = {"repo": pr["repo"], "number": pr["number"], "title": pr["title"], "url": pr["url"]}
         run = store.classification(db, pr["repo"], pr["number"])
-        if run is not None:
+        if run is not None and run["head_sha"] == pr["head_sha"]:
             injection = json.loads(run["output"])["injection"]
             if injection["verdict"]:
                 text = injection["quote"]

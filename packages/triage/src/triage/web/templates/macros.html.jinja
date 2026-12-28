@@ -186,16 +186,6 @@ context`. #}
 <td role="cell" data-label="Source" class="num" data-sort="{{ x.size if x.size is not none }}">{{ diff(x) }}</td>
 {%- endmacro %}
 
-{# A row of `views.dismissals`, with no PR. Import it `with context`. #}
-{% macro dismissal(d) -%}
-<span class="badge">Injection dismissed</span> {{ d.quote }} <span class="muted">{{ user(d.actor) }} · {{ d.at | when }}</span>
-{%- endmacro %}
-
-{# The button that dismisses the injection verdict of a run. #}
-{% macro dismiss_injection(run_id) -%}
-<span class="act"><button type="button" class="btn small" data-act="/run/{{ run_id }}/dismiss-injection" data-confirm="Confirm: not an injection">Not an injection</button><span class="act-error" role="alert"></span></span>
-{%- endmacro %}
-
 {% macro empty() -%}
 <p class="empty">{{ caller() }}</p>
 {%- endmacro %}

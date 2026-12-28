@@ -47,7 +47,7 @@ def test_pool_rules(db, cfg, add_pr, add_run, now):
         "PR is merged",
         "PR is a draft",
         "no ok run",
-        "run 2 has an injection verdict",
+        None,
         "reviewed assignment of alice",
         "waits on its author: changes requested by ALICE at 2026-12-12T00:00:00Z",
         "waits on its author: changes requested by ALICE at 2026-12-12T00:00:00Z",
@@ -61,7 +61,7 @@ def test_pool_rules(db, cfg, add_pr, add_run, now):
     assert reason(db, cfg, 7, now).startswith("waits on its author")
     add_pr(7, reviews=[review], requests=[later])
     assert reason(db, cfg, 7, now) is None
-    assert [e["number"] for e in assigner.pool(db, cfg, now)] == [7, 8]
+    assert [e["number"] for e in assigner.pool(db, cfg, now)] == [4, 7, 8]
 
 
 def test_a_review_after_an_approval_with_no_write_access(db, cfg, add_pr, add_run, now):
@@ -107,6 +107,8 @@ def test_needs_look(db, cfg, add_pr, add_run, now):
     add_run(4, injection=True)
     add_pr(5)
     add_run(5, status="failed")
+    add_pr(7, head_sha="new")
+    add_run(7, injection=True)
     add_pr(6)
     for error in ("interrupted", "cli: exit 1", "cli: timeout"):
         run = add_run(6, status="failed")

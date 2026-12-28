@@ -1,5 +1,5 @@
-"""The changes that a maintainer makes: give back, keep, move, assign, unblock and clear, the run
-requests, and the dismissal of an injection verdict.
+"""The changes that a maintainer makes: give back, keep, move, assign, unblock and clear, and the
+run requests.
 
 Each function runs in one `BEGIN IMMEDIATE` transaction and writes an `audit` row with the login of
 the maintainer for each change. It raises `ValueError` with a message for the user if it refuses,
@@ -11,7 +11,6 @@ import sqlite3
 from datetime import datetime
 
 from .. import store
-from ..config import label_key
 from .sync import apply_rules, change, end, no_other
 from .tables import (
     assignment,
@@ -174,39 +173,6 @@ def request_run(
             (repo, number, actor, at),
         )
         audit(db, at, actor, "request", f"{repo}#{number}", None, None, f"run requested by {actor}")
-
-
-def dismiss_injection(db: sqlite3.Connection, run_id: int, actor: str, now: datetime) -> None:
-    """Dismiss the injection verdict of the run `run_id`, the classification of its PR.
-
-    The run does not change. The labels of the `dismissal` row are those of the run with the
-    withheld labels and drops as normal ones, and `applied` false, so that a poll adds them while
-    the setting `write_labels` is on.
-    """
-    at = store.ts(now)
-    with store.write(db):
-        row = db.execute("SELECT repo, number FROM run WHERE id = ?", (run_id,)).fetchone()
-        run = row and store.classification(db, row["repo"], row["number"])
-        if run is None or run["id"] != run_id:
-            raise ValueError(f"run {run_id} is not the newest ok run of its PR")
-        output = json.loads(run["output"])
-        if not output["injection"]["verdict"]:
-            raise ValueError(f"run {run_id} has no injection verdict")
-        labels = json.loads(run["labels"])
-        by_path, by_model = labels["by_path"], labels["by_model"]
-        dropped = [d["label"] for d in output.get("drop", []) if d["label"] in by_path]
-        pr = find_pr_row(db, run["repo"], run["number"])
-        out = {x["name"] for x in json.loads(pr["labels"])}
-        out = {label_key(x) for x in (*out, *labels["skipped"], *labels["virtual"], *dropped)}
-        new = [x for x in dict.fromkeys(by_path + by_model) if label_key(x) not in out]
-        labels |= {"withheld": False, "dropped": dropped, "new": new, "applied": False}
-        db.execute(
-            "INSERT INTO dismissal (run_id, actor, at, labels) VALUES (?, ?, ?, ?)",
-            (run_id, actor, at, store.json_text(labels)),
-        )
-        subject = f"{run['repo']}#{run['number']}"
-        reason = f"injection verdict of run {run_id} dismissed by {actor}"
-        audit(db, at, actor, "request", subject, None, None, reason)
 
 
 def _open(db, assignment_id: int) -> dict:

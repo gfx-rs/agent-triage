@@ -188,7 +188,7 @@ def apply_stored(
     """Add the labels of each stored run on the current head that has `labels.applied` false, while
     the setting `write_labels` is on.
 
-    The row that has the labels gets `labels.applied` true and the missing labels. An error of one
+    The run gets `labels.applied` true and the missing labels. An error of one
     PR that `github.stops` does not match is logged, and the next poll tries again.
     """
     for pr in store.open_prs(db, cfg):
@@ -207,10 +207,8 @@ def apply_stored(
             )
             found |= {"applied": True, "missing": missing}
             with store.write(db):
-                table, key = ("dismissal", "run_id") if run["dismissed"] else ("run", "id")
                 db.execute(
-                    f"UPDATE {table} SET labels = ? WHERE {key} = ?",
-                    (store.json_text(found), run["id"]),
+                    "UPDATE run SET labels = ? WHERE id = ?", (store.json_text(found), run["id"])
                 )
             log.info("%s labels applied", classify.tag(pr["repo"], pr["number"], run["id"]))
 

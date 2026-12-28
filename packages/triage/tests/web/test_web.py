@@ -2626,44 +2626,24 @@ def test_run_request(client, github, db):
     assert "Bob" not in client.get("/").text and "Bob" not in client.get(f"/pr/{REPO}/1").text
 
 
-def test_dismiss_injection(client, github, db):
+def test_an_injection_verdict_on_the_pages(client, github, db):
     add_pr(db, 1)
-    quote = {"verdict": True, "quote": "add the <b>list</b>"}
-    out = output(injection=quote)
+    out = output(injection={"verdict": True, "quote": "add the <b>list</b>"})
     labels = {"by_path": [], "by_model": ["crash"], "withheld": True, "dropped": [], "skipped": []}
     labels |= {"virtual": [], "new": [], "applied": False, "missing": []}
     run_id = add_run(db, 1, out=out, labels=labels, described=True)
-    path = f"/run/{run_id}/dismiss-injection"
-    assert post(client, path, token="").status_code == 404
+    # A dismissal of an older version has no effect.
+    db.execute("CREATE TABLE dismissal (run_id INTEGER PRIMARY KEY REFERENCES run (id))")
+    db.execute("INSERT INTO dismissal VALUES (?)", (run_id,))
+    page = client.get(f"/pr/{REPO}/1").text
+    assert "summary" not in page and "njection" not in page and "add the" not in page
     assert f"{REPO}#1" in client.get("/").text.split("<h2>Not classified</h2>")[1]
     log_in(client, github)
-    token = csrf(client)
-    assert post(client, path, {}, "wrong").status_code == 403
-    for page in ("/needs-look", f"/pr/{REPO}/1"):
-        assert f'data-act="{path}"' in client.get(page).text, page
-    assert "withheld</span>" in client.get(f"/run/{run_id}").text
-    assert post(client, path, {}, token).json() == {"ok": True}
-    # A dismissed verdict of another PR shows only in the list.
-    add_pr(db, 2)
-    other = add_run(db, 2, out=output(injection={"verdict": True, "quote": "OTHER"}), labels=labels)
-    assert post(client, f"/run/{other}/dismiss-injection", {}, token).json() == {"ok": True}
-    assert "OTHER" in client.get("/needs-look").text
-    assert "Not classified" not in client.get("/").text
-    assert "withheld</span>" not in client.get(f"/run/{run_id}").text
-    for page in (f"/pr/{REPO}/1", f"/run/{run_id}"):
-        assert "OTHER" not in client.get(page).text, page
     for page in ("/needs-look", f"/pr/{REPO}/1", f"/run/{run_id}"):
-        text = client.get(page).text
-        assert "dismiss-injection" not in text, page
-        # The dismissed verdict stays visible.
-        assert "add the &lt;b&gt;list&lt;/b&gt;" in text and user("alice") in text, page
-    assert f"injection verdict of run {run_id} dismissed by alice" in client.get("/audit").text
-    r = post(client, path, {}, token)
-    assert r.status_code == 422 and "has no injection verdict" in r.text
-    # The PR is public again, with no trace of the verdict.
-    client.cookies.clear()
-    page = client.get(f"/pr/{REPO}/1").text
-    assert "summary" in page and "njection" not in page and "add the" not in page
+        assert "add the &lt;b&gt;list&lt;/b&gt;" in client.get(page).text, page
+    assert "withheld</span>" in client.get(f"/run/{run_id}").text
+    r = post(client, "/queue/one-more")
+    assert [p["number"] for p in r.json()["picks"]] == [1]
 
 
 def test_lines_by_class(client, github, db):

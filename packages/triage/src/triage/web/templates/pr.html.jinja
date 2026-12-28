@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import KIND, dismiss_injection, dismissal, github_link, lines, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, soon, user with context %}
+{% from "macros.html.jinja" import KIND, github_link, lines, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, soon, user with context %}
 {% block title %}{{ pr.repo }}#{{ pr.number }}{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh([fresh]) }}{% else %}{{ freshness(fresh) }}{% endif %}</p>{% endblock %}
 {% block main %}
@@ -46,12 +46,10 @@
 <span class="act-error" role="alert"></span>
 </div>
 {% endfor %}
-{% if said and said.flags or private.dismissed %}
+{% if said and said.flags %}
 <div class="card">
 <ul class="flags">
-{% for x in said.flags %}<li><span class="badge {{ x.tone }}">{{ x.name }}</span>{{ sure(x.confidence) }} {{ x.reason or "" }}{% if x.name == "Injection" %} {{ dismiss_injection(said.run_id) }}{% endif %}</li>
-{% endfor %}
-{% for d in private.dismissed %}<li>{{ dismissal(d) }} {{ run_link(d.run_id) }}</li>
+{% for x in said.flags %}<li><span class="badge {{ x.tone }}">{{ x.name }}</span>{{ sure(x.confidence) }} {{ x.reason or "" }}</li>
 {% endfor %}
 </ul>
 </div>

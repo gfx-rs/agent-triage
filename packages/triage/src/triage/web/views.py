@@ -417,8 +417,8 @@ def public_pr(
     free tags and the path labels of the config that the run holds, less the path labels that the
     model dropped. `review` is the result of `review`: its `reviewers` and its `phase`. A draft gets
     the facts and the `reviewers` only. A PR with no `ok` run, or whose run has an injection
-    verdict, gets the facts only: a dispatched PR had an `ok` run with no injection verdict, so its
-    reviewer would show which of the two it is.
+    verdict, gets the facts only: a dispatched PR had an `ok` run, so its reviewer would show which
+    of the two it is.
     """
     view = {
         "repo": str(pr["repo"]),
@@ -610,19 +610,6 @@ def freshness(db, cfg: Config, now: datetime) -> list[dict]:
     ]
 
 
-def dismissals(db, run: int | None = None, pr: tuple[str, int] | None = None) -> list[dict]:
-    """The dismissed injection verdicts, newest first: all, or those of a run or of a PR."""
-    rows = db.execute(
-        "SELECT d.*, run.repo, run.number, pr.title,"
-        " json_extract(run.output, '$.injection.quote') AS quote"
-        " FROM dismissal d JOIN run ON run.id = d.run_id JOIN pr USING (repo, number)"
-        " WHERE ? IN (run.id, 0) AND ? IN (run.repo, '') AND ? IN (run.number, 0)"
-        " ORDER BY d.at DESC, d.run_id DESC LIMIT ?",
-        (run or 0, *(pr or ("", 0)), LIMIT),
-    )
-    return [dict(r) for r in rows]
-
-
 def not_classified(db, cfg: Config, pr, now: datetime) -> dict:
     """Why an open PR of the second group of `index` has no public classification.
 
@@ -684,7 +671,6 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
         ],
         "other_reviews": other_reviews(cfg, pr, held),
         "blocked": blocked(assignments),
-        "dismissed": dismissals(db, pr=(repo, number)),
         "can_assign": pr["state"] == "open" and not pr["draft"] and not held,
         "audit": [dict(a) for a in audit_rows],
         "runs": [dict(r) | {"seconds": seconds(r)} for r in reversed(runs)],
@@ -812,8 +798,6 @@ def run_page(db, cfg: Config, run_id: int) -> dict | None:
             attempt["transcript"], attempt["tool_calls"], lambda r, n: pr_href(db, cfg, r, n)
         )
         attempts.append(attempt)
-    dismissed = dismissals(db, run=run_id)
-    judged = dict(run) | ({"labels": dismissed[0]["labels"]} if dismissed else {})
     sections = input_sections(run["input"] or "")
     files = {s["path"]: s["id"] for s in sections if s.get("path")}
     key = (run["repo"], run["number"], run_id)
@@ -828,8 +812,7 @@ def run_page(db, cfg: Config, run_id: int) -> dict | None:
         "attempts": attempts,
         "sections": sections,
         "said": model_said(db, cfg, run, files),
-        "labels": run_labels(judged) if run["output"] else None,
-        "dismissed": dismissed,
+        "labels": run_labels(run) if run["output"] else None,
         "usage": usage(attempts),
         "seconds": seconds(run),
         "before": before,

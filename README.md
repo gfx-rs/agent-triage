@@ -25,7 +25,7 @@ The model gets three inputs, and nothing else:
 What it can change: the labels that it proposes (only from the config list), the path labels of the
 PR that it drops (they do not go on, and none comes off GitHub), the `type` and `webgpu` fields that
 pick the priority category (a wgpu-native PR has no `webgpu` field), the injection verdict that
-takes a PR out of the pool, and the texts of its output, most of which are public.
+hides its texts from the public, and the texts of its output, most of which are public.
 
 To see the exact text for a PR, with no model run:
 
