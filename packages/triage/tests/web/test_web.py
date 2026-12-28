@@ -1997,7 +1997,7 @@ def test_times(client, github, db, cfg):
     seed_private(db)
     when = web.templates().from_string("{{ t | when }}|{{ t | when('Asia/Tokyo', short=True) }}")
     assert when.render(zone="UTC", t="2026-12-17T00:00:00Z") == (
-        '<time datetime="2026-12-17T00:00:00Z">2026-12-17 00:00 UTC</time>|Thu 09:00 JST'
+        '<time datetime="2026-12-17T00:00:00Z">2026-12-17 00:00 UTC</time>|Thu 09:00'
     )
     assert when.render(zone="UTC", t="<b>x") == "&lt;b&gt;x|&lt;b&gt;x"
     log_in(client, github, "alice")
@@ -2009,8 +2009,8 @@ def test_times(client, github, db, cfg):
     yesterday = datetime(2026, 12, 16, 14, tzinfo=UTC)
     assigner.dispatch(db, cfg, "Bob", "scheduled", "daemon", yesterday)
     alice, bob, _ = re.split(r'<div class="board[ "]', client.get("/queues").text)[1:]
-    assert 'title="UTC">Thu 12:00 UTC<' in alice and "2026-12-17 09:00 JST" in alice
-    assert 'title="Asia/Tokyo">Thu 21:00 JST<' in bob and "Next: Thu 23:00 JST, in 2 h." in bob
+    assert 'title="UTC">Thu 12:00<' in alice and "2026-12-17 09:00 JST" in alice
+    assert 'title="Asia/Tokyo">Thu 21:00<' in bob and "Next: Thu 23:00, in 2 h." in bob
 
 
 def test_filter_boxes(client, github, db):

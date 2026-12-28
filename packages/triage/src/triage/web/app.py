@@ -249,8 +249,9 @@ def when(context, value, zone: str | None = None, short: bool = False):
     Other text stays as it is.
 
     With `zone`, the result is plain text in that zone; `short` gives the weekday instead of the
-    date. With no `zone`, it is a `<time>` element whose text is in the time zone of the page,
-    and `app.js` shows it in the time zone of the browser.
+    date, and no zone: Firefox takes a page with many "EST" for French. With no `zone`, it is a
+    `<time>` element whose text is in the time zone of the page, and `app.js` shows it in the time
+    zone of the browser.
     """
     if not isinstance(value, datetime):
         try:
@@ -258,7 +259,7 @@ def when(context, value, zone: str | None = None, short: bool = False):
         except (TypeError, ValueError):
             return "" if value is None else str(value)
     local = value.astimezone(zoneinfo.ZoneInfo(zone or context["zone"]))
-    text = local.strftime("%a %H:%M %Z" if short else "%Y-%m-%d %H:%M %Z")
+    text = local.strftime("%a %H:%M" if short else "%Y-%m-%d %H:%M %Z")
     if zone:
         return text
     # `format` escapes each part: a time in a fixed format and a zone abbreviation.
