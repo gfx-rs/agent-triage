@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
@@ -165,6 +166,15 @@ def test_co_reviewer(db, cfg, add_pr, add_run, now):
     assert [r["free"] for r in assigner.reviewers(db, cfg)] == [1, 2, 0]
 
 
+def test_the_author_is_no_co_reviewer(db, cfg, add_pr, add_run, now):
+    """alice wrote the PR and is the only write reviewer with free slots."""
+    prs(add_pr, add_run, [1], author="alice", author_class="maintainer")
+    assigner.set_reviewer(db, cfg, "Bob", paused=True, actor="a")
+    d = row(db, assigner.dispatch(db, cfg, "dan", "fill", "dan", now, seed=3))
+    assert [p["co_reviewer"] for p in json.loads(d["picks"])] == [None]
+    assert assigner.replay(d) == json.loads(d["picks"])
+
+
 def test_a_pick_with_no_free_co_reviewer_waits(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1], author="alice", author_class="maintainer")
     prs(add_pr, add_run, [2])
@@ -287,6 +297,15 @@ def test_dispatch_refuses_and_rolls_back(db, cfg, add_pr, add_run, now):
     assert db.execute("SELECT count(*) FROM dispatch").fetchone()[0] == 1
     assert db.execute("SELECT count(*) FROM assignment").fetchone()[0] == 1
     assert not db.in_transaction
+
+
+def test_a_dispatch_that_fails_leaves_nothing(db, cfg, add_pr, add_run, now):
+    prs(add_pr, add_run, [1])
+    db.execute("CREATE TEMP TRIGGER t BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'no'); END")
+    with pytest.raises(sqlite3.IntegrityError):
+        assigner.dispatch(db, cfg, "alice", "fill", "alice", now, seed=3)
+    for table in ("dispatch", "assignment"):
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
 
 
 def test_scheduled_dispatch_checks_in_its_transaction(db, cfg, now):
