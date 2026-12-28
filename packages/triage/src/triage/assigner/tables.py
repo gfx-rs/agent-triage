@@ -162,8 +162,8 @@ def _now() -> str:
 def init(db: sqlite3.Connection, cfg) -> None:
     """Create the assigner tables and insert each missing setting and reviewer of the config.
 
-    A new reviewer row gets the `queue_limit` setting. Raises `ValueError` for a `[defaults]`
-    value that is not valid.
+    A new reviewer row gets the `queue_limit` setting and is paused. Raises `ValueError` for a
+    `[defaults]` value that is not valid.
     """
     db.executescript(SCHEMA)
     at = _now()
@@ -196,13 +196,13 @@ def init(db: sqlite3.Connection, cfg) -> None:
             if find_reviewer_row(db, r.login) is not None:
                 continue
             db.execute(
-                "INSERT INTO reviewer (login, queue_limit, timezone) VALUES (?, ?, ?)",
+                "INSERT INTO reviewer (login, queue_limit, timezone, paused) VALUES (?, ?, ?, 1)",
                 (r.login, limit, r.timezone),
             )
             new = {
                 "queue_limit": limit,
                 "timezone": r.timezone,
-                "paused": False,
+                "paused": True,
                 "theme": "system",
                 "schedule": "daily",
                 "apply_to_github": False,

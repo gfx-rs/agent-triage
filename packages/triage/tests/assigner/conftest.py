@@ -66,10 +66,11 @@ def cfg(tmp_path) -> Config:
 
 @pytest.fixture
 def db(cfg):
-    """A database with the overseer and the assigner tables."""
+    """A database with the overseer and the assigner tables. No reviewer is paused."""
     db = store.connect(store.path(cfg))
     store.init(db)
     assigner.init(db, cfg)
+    db.execute("UPDATE reviewer SET paused = 0")
     yield db
     db.close()
 

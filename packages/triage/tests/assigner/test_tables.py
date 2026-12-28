@@ -18,7 +18,7 @@ def test_init_inserts_missing_values_and_never_overwrites(db, cfg):
     assert json.loads(first["new"]) == {
         "queue_limit": 3,
         "timezone": "UTC",
-        "paused": False,
+        "paused": True,
         "theme": "system",
         "schedule": "daily",
         "apply_to_github": False,
@@ -33,13 +33,14 @@ def test_init_inserts_missing_values_and_never_overwrites(db, cfg):
     assigner.init(db, cfg)
     assert assigner.settings(db)["size_half"] == 100
     assert assigner.settings(db)["new_setting"] == 2
-    rows = db.execute("SELECT login, queue_limit, timezone FROM reviewer ORDER BY login")
-    # A new row gets the current `queue_limit` setting; a row that exists does not change.
+    rows = db.execute("SELECT login, queue_limit, timezone, paused FROM reviewer ORDER BY login")
+    # A new row gets the current `queue_limit` setting and is paused; a row that exists does not
+    # change.
     assert [tuple(r) for r in rows] == [
-        ("alice", 3, "UTC"),
-        ("Bob", 3, "Asia/Tokyo"),
-        ("dan", 3, "America/New_York"),
-        ("erin", 5, "America/New_York"),
+        ("alice", 3, "UTC", 0),
+        ("Bob", 3, "Asia/Tokyo", 0),
+        ("dan", 3, "America/New_York", 0),
+        ("erin", 5, "America/New_York", 1),
     ]
     assert len(audits(db, "setting")) == len(cfg.defaults) + 2
     assert audits(db, "reviewer")[-1]["subject"] == "erin"

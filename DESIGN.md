@@ -331,10 +331,6 @@ logged and does not skip the assigner steps. A failed refresh is logged and skip
 loop. Then the loop sleeps `poll_minutes` or until a wake: also when the run budget or the usage
 limits stop step 3, and when the refresh or step 3 raised.
 
-`scheduled_dispatches` waits while a `first` run is due, so that a backlog gives no dispatch from a
-part of the pool. It also waits while a usage limit holds a `first` run. A `retry` or `head` run
-that the budget stops does not hold it. The buttons of the web UI do not wait.
-
 The daemon checks in at the start of each step, at each run that it hands out, at the sleep and when
 it stops (`daemon.checker`): it writes the step, the time, the time when the next check-in is due
 (`daemon.STEP_MINUTES`, or the end of the sleep), and the steps whose last try raised to the
@@ -920,7 +916,8 @@ limits are in memory.
 
 `triage.assigner.init` inserts each missing setting and each missing reviewer from the config, with
 an `audit` row (actor `config`). It never overwrites a database value. A new reviewer row gets the
-`queue_limit` setting as its limit and the config's `timezone`. It refuses a `[defaults]` value that
+`queue_limit` setting as its limit and the config's `timezone`, and is paused, so that a new database
+with a small pool makes no dispatch before a maintainer ends the pause. It refuses a `[defaults]` value that
 `check_setting` refuses. A reviewer that is not in the config gets no dispatch, is not a
 co-reviewer and is not a maintainer; its row stays, and `sync` ends its assignments (`removed`).
 `sync` also ends the assignments of a repository that is not in `[[repo]]` (`removed`), as the
@@ -1444,8 +1441,8 @@ The settings are the keys of `[defaults]` (`config.SETTINGS`: the category share
 settings, `queue_limit`, `dispatch_hour`, `expire_days`, `max_session_percent`,
 `max_weekly_percent`, `max_concurrent_runs`, `write_labels` and `write_label_descriptions`) and each
 reviewer's queue limit, time zone, schedule, pause, theme and "Apply assignments to GitHub".
-`[defaults]` and `[[reviewer]]` give their start values; a schedule starts as `daily`, a theme as
-`system`, and "Apply assignments to GitHub" as off. A page with no maintainer
+`[defaults]` and `[[reviewer]]` give their start values; a pause starts as on, a schedule
+as `daily`, a theme as `system`, and "Apply assignments to GitHub" as off. A page with no maintainer
 (the public view) and the 404 of an unknown path use `system`. `README.md`, "What you can change",
 maps each file to what it controls, and `README.md`, "Run it", lists the environment variables.
 

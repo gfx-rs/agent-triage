@@ -111,6 +111,7 @@ uv run triage serve --port 8000                   # the service: the web UI on 1
 ```
 
 Only one `serve`, `poll` or `run` can run at a time. Ctrl-C stops the service and its model runs.
+Each new reviewer starts paused: end the pause at `/me` to get the scheduled dispatches.
 
 To write to GitHub, set up a GitHub App (below). Then turn on the label writes at `/settings`,
 "GitHub writes", and "Apply assignments to GitHub" of a reviewer at `/me` or `/queues`. A change

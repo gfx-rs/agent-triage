@@ -816,7 +816,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
     assert usage_errors == [None] + ["codexbar is not on PATH"] * 6
 
 
-def test_the_dispatches_wait_for_the_first_runs(cfg, db, fakes, monkeypatch):
+def test_a_due_first_run_does_not_hold_the_dispatches(cfg, db, fakes, monkeypatch):
     calls, noop = [], lambda *args: None
     fake = SimpleNamespace(
         init=noop, sync=noop, scheduled_dispatches=lambda *args: calls.append("dispatches") or []
@@ -826,19 +826,14 @@ def test_the_dispatches_wait_for_the_first_runs(cfg, db, fakes, monkeypatch):
     # No run is made, as while a usage limit holds the runs.
     monkeypatch.setattr(daemon, "make_runs", noop)
     add_pr(db, 1)
-    add_pr(db, 2)
-    add_run(db, 2, status="failed")
 
     def sleep(seconds):
-        calls.append("sleep")
-        if calls.count("sleep") == 2:
-            raise Stop
-        add_run(db, 1)
+        raise Stop
 
-    # The retry of #2 stays due. It does not hold the dispatches.
     with pytest.raises(Stop):
         daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
-    assert calls == ["sleep", "dispatches", "sleep"]
+    assert daemon.due(db, cfg, NOW)[0][1] == "first"
+    assert calls == ["dispatches"]
 
 
 def test_daemon_sleeps_when_the_budget_blocks_the_next_run(cfg, db, fakes, monkeypatch):

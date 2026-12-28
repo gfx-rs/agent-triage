@@ -98,9 +98,11 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def hub(cfg, db, clock):
-    """The fake GitHub. The switches of `eve` and `bob` are on, and that of `Dan` is off."""
+    """The fake GitHub. The switches of `eve` and `bob` are on, and that of `Dan` is off. No
+    reviewer is paused."""
     cfg.reviewers.append(Reviewer("bob", 3))
     assigner.init(db, cfg)
+    db.execute("UPDATE reviewer SET paused = 0")
     for login in ("eve", "bob"):
         assigner.set_reviewer(db, cfg, login, queue_limit=9, apply_to_github=True, actor="eve")
     return Hub()

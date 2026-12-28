@@ -465,8 +465,7 @@ def daemon(
     set or `poll_minutes` are over. Set `wake_push` after the sync and after the assigner steps.
     When `claude.STOP` is set, return or raise `claude.Stopped`.
 
-    The assigner steps run only if no refresh raised. The scheduled dispatches wait
-    while a `first` run is due, so that they see the full pool.
+    The assigner steps run only if no refresh raised.
     Each step, each run handed out, the sleep and the stop are a check-in (`checker`).
     """
     assigner.init(db, cfg)
@@ -518,9 +517,8 @@ def daemon(
                     now = store.now()
                     activity.step("Dispatch")
                     assigner.sync(db, cfg, now)
-                    if all(trigger != "first" for _, trigger in due(db, cfg, now)):
-                        for made in assigner.scheduled_dispatches(db, cfg, now):
-                            _log_dispatch(db, made)
+                    for made in assigner.scheduled_dispatches(db, cfg, now):
+                        _log_dispatch(db, made)
                 wake_push.set()
             log.info("daemon: sleep %d min", cfg.poll_minutes)
             activity.step("")
