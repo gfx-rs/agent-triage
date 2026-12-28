@@ -206,11 +206,13 @@ def test_the_runs_a_day_hold_each_run(cfg, db, fakes, caplog):
     assert store.day_runs(db, NOW + timedelta(days=2)) == empty
 
 
-def test_the_runs_a_day_leave_out_interrupted_runs_and_cli_errors(cfg, db):
+def test_the_runs_a_day_leave_out_outages(cfg, db):
     assigner.init(db, cfg)
     add_pr(db)
     for error in ["interrupted", "cli: x", "cli: y"]:
         add_run(db, status="failed", error=error)
+    # A git error before the model.
+    add_run(db, status="failed", error="CalledProcessError: x", system_prompt=None)
     add_run(db, status="failed", error="invalid output")
     add_run(db, status="running")
     assert store.day_runs(db, NOW)["count"] == 2

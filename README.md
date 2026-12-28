@@ -85,6 +85,7 @@ The design assumes that a PR author steers the model. These hold even then:
   but the limit does not stop it.
 - Usage limits: no run starts while the Claude subscription's session or weekly window is at or
   over its setting (80% at the start). With no reading, or an old one under the limits, they are off.
+  `triage run` goes on if the reading is over 30 minutes old.
 
 Each of these rules has a test. See the table in `DESIGN.md`, "Safety moats", and its known gaps.
 The largest gap: the web UI is in the process that holds the Claude login and the key of the GitHub
@@ -124,9 +125,9 @@ The package `agent-docs` of the wgpu repository has the list of the specs and fe
 
 The first poll makes a run for each open PR and takes hours. At most `max_concurrent_runs` runs (a
 setting, 5 at the start; `poll --max-concurrent-runs N` replaces it) go at one time. The daemon
-makes the scheduled dispatches after the last first run. It sleeps when no run is due, when a limit
-holds the due runs, and after an error. `/status` shows when the daemon last checked in and when each
-job is next.
+makes the scheduled dispatches after the due runs of a loop. It sleeps when no run is due, when a
+limit holds the due runs, and after an error. `/status` shows when the daemon last checked in and
+when each job is next.
 
 | Variable                                           | Content                                                                                          |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |

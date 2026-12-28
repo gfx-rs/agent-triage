@@ -248,3 +248,11 @@ def test_report_stores_the_usage_of_a_run(db, monkeypatch, caplog):
         usage.report(db, info)
         assert "no Claude usage from the run" in caplog.text
     assert dict(db.execute("SELECT * FROM usage").fetchone()) == dict(row)
+    # An event with one window keeps the other one.
+    five = {"five_hour": {"utilization": 0.2, "resetsAt": 1798507200}}
+    usage.report(db, {"unifiedWindows": five})
+    data = json.loads(db.execute("SELECT data FROM usage").fetchone()["data"])
+    assert [(w["key"], w["used_percent"]) for w in data["windows"]] == [
+        ("primary", 20),
+        ("secondary", 57),
+    ]

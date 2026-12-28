@@ -1051,6 +1051,18 @@ def test_settings_validation(client, github, db):
     assert '<label for="s-share_native_enhancement">Native enhancement</label>' in page
 
 
+def test_a_changed_limit_of_the_runs_wakes_the_loop(client, github, db):
+    log_in(client, github)
+    token, wake = csrf(client), client.app.app.state.wake
+    for body, woken in (
+        ({"max_runs_per_day": "100"}, False),
+        ({"queue_limit": "4"}, False),
+        ({"max_runs_per_day": "101"}, True),
+    ):
+        assert post(client, "/settings", body, token).status_code == 200
+        assert wake.is_set() == woken, body
+
+
 def test_the_github_writes(client, github, db):
     log_in(client, github)
     boxes = [f'<input type="checkbox" name="{key}" value="1"' for key in WRITES]
@@ -2931,8 +2943,9 @@ def test_daemon_jobs(client, github, db, cfg):
     window = {"key": "primary", "label": "Session", "used_percent": 99, "window_minutes": 300}
     window |= {"resets_at": "2026-12-17T15:00:00Z", "pace_stage": None, "pace_summary": None}
     add_usage(db, windows=[window])
-    assert jobs()["runs"][1] == jobs()["dispatches"][1] == "2026-12-17T15:00:00Z"
-    # The dispatches wait for the first runs only.
+    assert jobs()["runs"][1] == "2026-12-17T15:00:00Z"
+    # The dispatches do not wait for runs that a limit holds.
+    assert jobs()["dispatches"][1] == loop
     add_run(db, 1)
     assert jobs()["runs"][1] is None and jobs()["dispatches"][1] == loop
     # A daemon that does not run has no next times.

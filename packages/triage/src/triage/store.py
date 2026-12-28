@@ -292,20 +292,20 @@ def json_text(value) -> str:
     return clean(json.dumps(value, ensure_ascii=False))
 
 
-def is_interrupted_or_cli_error(run: sqlite3.Row) -> bool:
-    """True if a failed run ended with `INTERRUPTED` or an error that starts with `CLI_ERROR`."""
+def is_outage(run: sqlite3.Row) -> bool:
+    """True if a run failed for a reason that is not of the PR: `INTERRUPTED`, an error that starts
+    with `CLI_ERROR`, or a failure before the model, such as in a git fetch (no `system_prompt`)."""
+    if run["status"] != "failed":
+        return False
     error = run["error"] or ""
-    return run["status"] == "failed" and (error == INTERRUPTED or error.startswith(CLI_ERROR))
+    return error == INTERRUPTED or error.startswith(CLI_ERROR) or run["system_prompt"] is None
 
 
 def is_failure(run: sqlite3.Row, now: datetime) -> bool:
     """True if a run counts toward `max_failures`. See DESIGN.md, "Errors"."""
-    if run["status"] != "failed":
-        return False
-    # A run with no prompt failed before the model, for example in a git fetch.
-    if is_interrupted_or_cli_error(run) or run["system_prompt"] is None:
+    if is_outage(run):
         return now < parse(run["started_at"]) + timedelta(hours=FAILURE_HOURS)
-    return True
+    return run["status"] == "failed"
 
 
 def run_state(
@@ -345,20 +345,21 @@ def day_runs(
     """Return `{"count", "limit", "held", "until"}`: the runs that started in the last 24 hours, and
     the `max_runs_per_day` setting.
 
-    The runs that `is_interrupted_or_cli_error` matches do not count. `held` is true if the count is
-    at the limit; then `until` is when it is under the limit again, or None if the limit is 0.
+    The runs that `is_outage` matches do not count. `held` is true if the count is at the limit;
+    then `until` is when it is under the limit again, or None if the limit is 0.
     `handed` holds the start times (`ts`) of the runs that a poll handed out, which can have no row
     yet. The rows with an id over `last_id` are of these runs, so they do not count again.
     """
     start = ts(now - timedelta(days=1))
     # SQLite reads the large texts before `error` in a row to get to it, so only for a failed run.
     rows = db.execute(
-        "SELECT id, status, started_at, CASE status WHEN 'failed' THEN error END AS error FROM run"
+        "SELECT id, status, started_at, CASE status WHEN 'failed' THEN error END AS error,"
+        " CASE status WHEN 'failed' THEN system_prompt END AS system_prompt FROM run"
         " WHERE started_at > ?",
         (start,),
     )
     old = [r for r in rows if last_id is None or r["id"] <= last_id]
-    starts = [r["started_at"] for r in old if not is_interrupted_or_cli_error(r)]
+    starts = [r["started_at"] for r in old if not is_outage(r)]
     starts = sorted(starts + [t for t in handed if t > start])
     query = "SELECT value FROM setting WHERE key = 'max_runs_per_day'"
     limit = json.loads(db.execute(query).fetchone()["value"])
@@ -376,9 +377,9 @@ def usage_holds(db: sqlite3.Connection, now: datetime) -> list[dict] | None:
     """The windows of the usage read that hold all runs, each with its setting as `limit`.
 
     A window of `USAGE_LIMITS` holds the runs if its used percent is at or over its setting, until
-    its reset time: the use of a window does not go down before that. With an unknown reset time, it
-    holds the runs until the read is stale. Return None if the usage limits are off: there is no
-    read, or the read is stale and holds no runs.
+    its reset time, also if the read is stale: with no `codexbar`, only a run gives a new read. With
+    an unknown reset time, it holds the runs until the read is stale. Return None if the usage
+    limits are off: there is no read, or the read is stale and holds no runs.
     """
     row = db.execute("SELECT read_at, data FROM usage").fetchone()
     if row is None:

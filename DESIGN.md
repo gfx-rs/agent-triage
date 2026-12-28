@@ -234,8 +234,8 @@ the daemon loop (`triage.daemon`) and the push loop (`triage.push`) run in one b
 each, with its own database connection. The MCP server stays a process of its own for each model
 run.
 
-- The loop sleeps on an event, `wake`. "Triage now" sets it, so the next poll starts at once. A wake
-  during a poll starts one more poll after it.
+- The loop sleeps on an event, `wake`. "Triage now" and a change of a setting of the model runs set it,
+  so the next poll starts at once. A wake during a poll starts one more poll after it.
 - The push loop sleeps until its event, `wake_push`, then makes a push (see "GitHub writes"). The
   daemon loop sets this event after each assigner sync, and the web UI after each POST that
   succeeds. So a push does not wait for the model runs, and the start of the service makes none. A
@@ -349,7 +349,9 @@ A poll reads it at its start and at its end (`poll` also after an error), and st
 before a run if the last read, good or failed, is `daemon.USAGE_REREAD` (30 s) or more old. `run`
 reads it once, before its run. If that CLI is not on `PATH`, the source is the model runs: each
 `rate_limit_event` of a process gives the use of the session and the weekly window (`usage.report`),
-also if the run fails later. It has no plan, no pace, no cost and no other window.
+also if the run fails later. A window that the event lacks keeps its stored value. With parallel runs,
+an older reading can replace a newer one until the next event. The events have no plan, no pace, no
+cost and no other window.
 
 `usage.parse` keeps a fixed shape: the plan, the update time, each rate window (key, label, used
 percent from 0 to 100, reset time, window minutes, pace stage and summary) and the cost (used,
@@ -479,10 +481,10 @@ outside that lock.
 
 `max_runs_per_day` (a setting) limits the runs of all triggers in the last 24 hours. Before a poll
 hands out each run, it counts the rows of `run` that started in that time, less the failed runs with
-the error `interrupted` or `cli: ` (a restart or a lost login must not use up the day), plus the runs
-that this poll handed out and that have no row yet (`store.day_runs`). At the limit, the poll makes no
-more runs and logs the count. A `request` row stays, and a later poll makes its run first. `run`
-counts, but the limit does not stop it.
+the error `interrupted` or `cli: ` or with no `system_prompt` (a restart, a lost login or a git outage
+must not use up the day), plus each run that this poll handed out (`store.day_runs`). At the
+limit, the poll makes no more runs and logs the count. A `request` row stays, and a later poll makes
+its run first. `run` counts, but the limit does not stop it.
 
 ### Usage limits
 
@@ -490,11 +492,12 @@ The usage limits keep the runs under the limits of the Claude subscription. Two 
 `max_session_percent` for the session window (key `primary`, 5 h) and `max_weekly_percent` for the
 weekly window (key `secondary`, 7 days). Each other window, such as "Fable only", has no limit. A
 window holds all runs if its used percent in the `usage` row is at or over its setting, until its
-reset time, also when the row is old: the use of a window does not go down before its reset. A window
+reset time, also when the row is old: with no `codexbar`, only a run gives a new reading. A window
 with no reset time holds them until the row is `store.USAGE_STALE_MINUTES` (30) old
 (`store.usage_holds`). Before a poll hands out each run, of each trigger, it checks the row; while a
 window holds the runs, it makes no more runs. `run` reads the usage, then checks the row and exits
-with the reason.
+with the reason, but not if the row is older than those 30 minutes. So `triage run` gives a new
+reading, for example after a change of the login or the plan.
 
 The limits are off with no row, and with an older row that holds no runs: a failed read does not stop
 the runs. The use can go over a limit by the runs in flight, at most `max_concurrent_runs`, and by the

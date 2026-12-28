@@ -736,7 +736,7 @@ def settings(page: Page) -> Response:
 
 def settings_post(page: Page) -> Response:
     """Save each setting of the body, or none if one is not valid. The answer names the settings
-    that changed.
+    that changed. A change of a limit of the model runs wakes the daemon loop.
     """
     current = assigner.settings(page.db)
     errors = {}
@@ -756,6 +756,8 @@ def settings_post(page: Page) -> Response:
             changed = assigner.set_settings(page.db, page.body, page.maintainer)
         except ValueError as e:
             errors["form"] = str(e)
+    if set(changed) & set(views.SETTING_GROUPS["Model runs"]):
+        page.request.app.state.wake.set()
     return answer(errors, changed=changed)
 
 

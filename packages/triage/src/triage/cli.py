@@ -69,9 +69,14 @@ def setup_logging() -> None:
 
 
 def _run(db, cfg, client, read_token, writer, args) -> None:
-    """Read the Claude usage, then make one `manual` run unless the usage limits hold the runs."""
+    """Read the Claude usage, then make one `manual` run unless the usage limits hold the runs.
+
+    A stale read does not stop it, so that the run can give a new one.
+    """
     daemon.usage_reader(db)(True)
-    if reason := daemon.usage_hold(db, store.now()):
+    now = store.now()
+    reason = daemon.usage_hold(db, now)
+    if reason and not store.usage_stale(db.execute("SELECT read_at FROM usage").fetchone()[0], now):
         raise SystemExit(f"runs held at the usage limits: {reason}")
     if not facts.refresh_pr(db, cfg, client, args.repo, args.number):
         raise SystemExit(f"{args.repo}#{args.number} does not exist")

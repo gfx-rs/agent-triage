@@ -117,7 +117,12 @@ def report(db: sqlite3.Connection, info) -> None:
     if installed():
         return
     try:
-        _store(db, parse(_from_event(info)))
+        found = parse(_from_event(info))
+        # An event can lack a window. The stored one stays, because it can hold the runs.
+        lacks = LABELS.keys() - {w["key"] for w in found["windows"]}
+        for row in db.execute("SELECT data FROM usage").fetchall():
+            found["windows"] += [w for w in json.loads(row["data"])["windows"] if w["key"] in lacks]
+        _store(db, found)
     except Exception as e:
         log.warning("no Claude usage from the run: %r", e)
 
