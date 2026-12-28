@@ -442,7 +442,7 @@ def pr(page: Page) -> Response:
         fresh=next(f for f in views.freshness(page.db, page.cfg, now) if f["repo"] == row["repo"]),
         settings=settings,
         colors=colors,
-        logins=logins(page.cfg),
+        reviewers=assigner.reviewers(page.db, page.cfg),
     )
 
 
@@ -464,12 +464,8 @@ def queue(page: Page) -> Response:
     hour = int(assigner.settings(page.db)["dispatch_hour"])
     board = views.board(page.db, me, store.now(), hour)
     fresh = views.freshness(page.db, page.cfg, store.now())
-    return page.render("queue.html.jinja", me=board, logins=logins(page.cfg), fresh=fresh)
-
-
-def logins(cfg: Config) -> list[str]:
-    """The logins of `[[reviewer]]`, the choices of a move or an assign."""
-    return [r.login for r in cfg.reviewers]
+    everyone = assigner.reviewers(page.db, page.cfg)
+    return page.render("queue.html.jinja", me=board, reviewers=everyone, fresh=fresh)
 
 
 def give_back(block: bool):

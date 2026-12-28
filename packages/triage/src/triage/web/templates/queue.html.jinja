@@ -23,7 +23,7 @@
 </div>
 <div class="acts">
 <a class="btn small" href="/pr/{{ a.repo }}/{{ a.number }}" aria-label="Details of {{ a.repo }}#{{ a.number }}">Details</a>
-{{ assignment_actions(a, logins) }}
+{{ assignment_actions(a, reviewers, a.author) }}
 </div>
 </li>
 {% endfor %}

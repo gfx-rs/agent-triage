@@ -2457,7 +2457,10 @@ def test_assignment_changes(client, github, db):
     assert f"{REPO}#1&nbsp; · dan (assignment {a})" in audit
     # The PR has no open assignment: the page offers "Assign to", with the login first chosen.
     page = client.get(f"/pr/{REPO}/1").text
-    assert f'data-act="/pr/{REPO}/1/assign"' in page and "<option selected>Bob</option>" in page
+    assert (
+        f'data-act="/pr/{REPO}/1/assign"' in page
+        and '<option value="Bob" selected>Bob</option>' in page
+    )
     r = post(client, f"/pr/{REPO}/1/assign", {"reviewer": "alice"}, token)
     new = r.json()["assignment"]
     assert db.execute("SELECT source FROM assignment WHERE id = ?", (new,)).fetchone()[0] == (
@@ -2493,6 +2496,28 @@ def test_maintainers_see_the_verdict_and_an_outdated_run(client, github, db):
     add_assignment(db, 1, "Bob")
     log_in(client, github, "Bob")
     assert '1 finding</a> <span class="badge">Outdated</span>' in client.get("/queue").text
+
+
+def test_the_choices_of_a_reviewer(client, github, db, cfg):
+    add_pr(db, 1, author="Alice")
+    a = add_assignment(db, 1, "dan")
+    assigner.set_reviewer(db, cfg, "Bob", paused=True, actor="test")
+    log_in(client, github)
+    for path in ("/queue/dan", f"/pr/{REPO}/1"):
+        # Neither the author nor the reviewer; a paused reviewer has a mark.
+        [options] = re.findall(
+            r'<select aria-label="Reassign [^>]*>(.*?)</select>', client.get(path).text
+        )
+        assert options == '<option value="Bob">Bob (paused)</option>', path
+    # A blocked reviewer is not a choice before the unblock.
+    db.execute("UPDATE pr SET author = 'carol'")
+    db.execute(
+        "UPDATE assignment SET reviewer = 'alice', state = 'ended', end_reason = 'given_back'"
+    )
+    page = client.get(f"/pr/{REPO}/1").text
+    [options] = re.findall(r'<select aria-label="Reviewer">(.*?)</select>', page)
+    assert re.findall('value="([^"]+)"', options) == ["Bob", "dan"] and "selected" not in options
+    assert "/unblock/alice" in page and f"/assignment/{a}/" not in page
 
 
 def test_run_request(client, github, db):
