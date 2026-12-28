@@ -151,12 +151,12 @@ only `security` names it.
   it. Two to four sentences. No guess, also not about the cause: say only what the code shows.
 - blocking: true if the PR must not merge before this is fixed. You must be able to name what fails:
   a build, a test or another CI check, or a valid API call or shader that crashes, is refused, has
-  undefined behavior or gives a wrong result. Missing validation is also blocking. false if only an
-  experimental feature, a rare driver or a contrived input reaches the problem, or if the base
-  branch has the same gap. false also for a compiler warning that no CI check refuses, a comment,
-  doc or reported value that is not exact with no call that fails, a gap in a test harness that
-  makes no test fail, a part of the goal that the PR does not reach, or a cost in speed or memory
-  with no failure. The rule for doubt does not apply.
+  undefined behavior or gives a wrong result. Missing validation is also blocking. An unusual
+  shader or call counts too. false if only an experimental feature or a rare driver reaches the
+  problem, or if the base branch has the same gap. false also for a compiler warning that no CI
+  check refuses, a comment, doc or reported value that is not exact with no call that fails, a gap
+  in a test harness that makes no test fail, a part of the goal that the PR does not reach, or a
+  cost in speed or memory with no failure. The rule for doubt does not apply.
 - confidence: medium if the code shows the problem, but the failure depends on a driver or on a
   caller that you cannot read. Else high.
 - path and line at the PR head, or null.

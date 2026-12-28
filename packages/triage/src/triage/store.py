@@ -283,12 +283,13 @@ def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Ro
 
 
 def last_findings(db: sqlite3.Connection, repo: str, number: int) -> list[dict]:
-    """Return the findings of the newest `ok` run of a PR that is `reviewed` (`PUBLIC`), on any
-    head. Each has the commit of that run as `head`.
+    """Return the findings of the newest `ok` run of a PR that is `reviewed` (`PUBLIC`) and has no
+    injection verdict, on any head. Each has the commit of that run as `head`.
     """
     query = (
         f"SELECT head_sha, output, {PUBLIC} FROM run"
-        " WHERE repo = ? AND number = ? AND status = 'ok' AND reviewed ORDER BY id DESC"
+        " WHERE repo = ? AND number = ? AND status = 'ok' AND reviewed"
+        " AND NOT json_extract(output, '$.injection.verdict') ORDER BY id DESC"
     )
     run = db.execute(query, (repo, number)).fetchone()
     findings = json.loads(run["output"])["findings"] if run else []

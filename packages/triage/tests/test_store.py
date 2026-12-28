@@ -72,13 +72,15 @@ def test_last_findings_are_of_the_newest_ok_run_that_reviewed_the_pr(db):
     add_pr(db)
     assert store.last_findings(db, SLUG, 1) == []
 
-    def reviewed(title, schema='{"blocking"}', **over):
-        output = json.dumps({"findings": [{"title": title}]})
+    def reviewed(title, schema='{"blocking"}', injection=False, **over):
+        injection = {"verdict": injection}
+        output = json.dumps({"findings": [{"title": title}], "injection": injection})
         return add_run(db, output=output, schema=schema, **over)
 
     reviewed("a")
     reviewed("b", head="o" * 40)
     reviewed("c", schema="{}")
+    reviewed("d", injection=True)
     add_run(db, status="failed")
     assert store.last_findings(db, SLUG, 1) == [{"title": "b", "head": "o" * 40}]
 

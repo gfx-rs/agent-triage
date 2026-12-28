@@ -302,7 +302,7 @@ def test_a_run_gets_the_findings_of_the_last_run(cfg, db, setup):
     lost = {"path": "core/a.rs", "line": 1, "title": "No check", "text": "It panics."}
     lost |= {"blocking": True, "confidence": "high"}
     security = {"verdict": True, "reach": "web", "confidence": "high", "reason": "SECRET-1"}
-    private = {"security": security, "injection": {"verdict": True, "quote": "SECRET-2"}}
+    private = {"security": security, "injection": {"verdict": False, "quote": ""}}
     private["serious_fix"] = {"verdict": True, "confidence": "high", "reason": "SECRET-3"}
     answers.append(([], result(output_value(findings=[lost], **private))))
     run(db, cfg)

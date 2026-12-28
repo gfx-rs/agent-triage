@@ -607,8 +607,8 @@ U+2029, U+0085). Each part:
   do not parse also go to `omitted`. `files` and `omitted` are by class, then by path. The document
   holds the first 50 entries of `omitted` whose path has at most 300 characters, and
   `omitted_count`, which counts all. `complete` is true only if `omitted` is empty.
-- `earlier_findings`: each finding of the newest `ok` run that reviewed the PR
-  (`store.last_findings`), on any head: the title, the text, the place, `blocking`, and the head of
+- `earlier_findings`: each finding of the newest `ok` run that reviewed the PR and has no injection
+  verdict (`store.last_findings`), on any head: the title, the text, the place, `blocking`, and the head of
   that run. No other field of that run goes in, so that `security` and `injection` cannot get into a
   public text. `max_output_tokens` of that run bounds the size.
 
@@ -784,8 +784,7 @@ uses it. A field that is not marked private is public ("Public view").
   is not a finding.
 - `blocking`: do not merge before this is fixed. It is true for a problem that makes a CI check, a
   valid API call or a shader fail, and for missing validation. It is false if only an experimental
-  feature, a rare driver or a contrived input reaches the problem, or if the base branch has the
-  same gap.
+  feature or a rare driver reaches the problem, or if the base branch has the same gap.
 - `related`: `blocked_by` is an open issue or PR without which this PR cannot build, work or merge.
   `superseded_by` is also a merged PR that already makes the same change.
 - `authorship`: only what the PR states: the description, the comments of the author and the commit
