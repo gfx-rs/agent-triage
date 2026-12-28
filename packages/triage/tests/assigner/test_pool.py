@@ -85,12 +85,64 @@ def test_a_review_after_an_approval_with_no_write_access(db, cfg, add_pr, add_ru
 
 
 def test_github_assignees(db, cfg, add_pr, add_run, now):
-    assignee = {"login": "zed", "by": "zed", "at": "2026-12-12T00:00:00Z", "human": True}
-    add_pr(1, assignees=[assignee])
+    zed = {"login": "zed", "by": "zed", "at": "2026-12-12T00:00:00Z", "human": True}
+    author = zed | {"login": "CAROL"}
+    bot = {"login": "alice", "by": "triage-bot", "at": zed["at"], "human": False}
+    add_pr(1, assignees=[author, bot])
     add_run(1)
     assert reason(db, cfg, 1, now) is None
-    cfg.simulate_no_assignments = False
-    assert reason(db, cfg, 1, now) == "GitHub assignee zed"
+    add_pr(1, assignees=[author, zed, bot, zed | {"login": "alice"}])
+    assert reason(db, cfg, 1, now) == "GitHub assignee zed, alice"
+
+
+def test_an_open_review_request(db, cfg, add_pr, add_run, now):
+    ask = {"by": "carol", "reviewer": "dan", "human": True, "open": True}
+    ask["at"] = "2026-11-26T12:00:01Z"
+    add_pr(1)
+    add_run(1)
+    for over, want in (
+        ({}, "review requested from dan at 2026-11-26T12:00:01Z"),
+        ({"at": "2026-11-26T12:00:00Z"}, None),
+        ({"open": False}, None),
+        ({"human": False}, None),
+        ({"reviewer": "zed"}, None),
+    ):
+        add_pr(1, requests=[ask | over])
+        assert reason(db, cfg, 1, now) == want, over
+    assert assigner.reviewer(db, cfg, "dan")["active"] == 0
+
+
+def test_an_approval_with_write_access(db, cfg, add_pr, add_run, now):
+    approved = {"by": "ALICE", "at": "2026-12-12T00:00:00Z", "state": "APPROVED", "head": "old"}
+    later = approved | {"at": "2026-12-13T00:00:00Z"}
+    held = "approved by alice at 2026-12-12T00:00:00Z"
+    add_pr(1)
+    add_run(1)
+    for over, want in (
+        ({"reviews": [approved]}, held),
+        ({"reviews": [approved, later | {"state": "COMMENTED"}]}, held),
+        ({"reviews": [approved, later | {"state": "DISMISSED"}]}, None),
+        ({"reviews": [approved | {"by": "zed"}]}, None),
+        ({"reviews": [approved], "author": "alice"}, None),
+    ):
+        add_pr(1, **over)
+        assert reason(db, cfg, 1, now) == want, over
+
+
+def test_new_commits_after_changes_requested(db, cfg, add_pr, add_run, now):
+    review = {"by": "alice", "at": "2026-12-12T00:00:00Z", "state": "CHANGES_REQUESTED"}
+    waits = "waits on its author: changes requested by alice at 2026-12-12T00:00:00Z"
+    add_pr(1)
+    add_run(1)
+    for head, committed_at, want in (
+        ("old", "2026-12-14T12:00:00Z", None),
+        ("old", "2026-12-14T12:00:01Z", waits),
+        ("old", None, waits),
+        ("h", "2026-12-11T00:00:00Z", waits),
+        (None, "2026-12-14T12:00:00Z", waits),
+    ):
+        add_pr(1, reviews=[review | {"head": head}], committed_at=committed_at)
+        assert reason(db, cfg, 1, now) == want, (head, committed_at)
 
 
 def test_needs_look(db, cfg, add_pr, add_run, now):

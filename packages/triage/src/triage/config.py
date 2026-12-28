@@ -181,7 +181,6 @@ class Config:
     max_runs_per_hour: int = 10
     max_runs_per_day: int = 60
     max_failures: int = 3
-    simulate_no_assignments: bool = True
 
     @property
     def var(self) -> Path:
@@ -289,7 +288,6 @@ def load(path: Path) -> Config:
         "max_runs_per_hour",
         "max_runs_per_day",
         "max_failures",
-        "simulate_no_assignments",
     )
     for key in ("max_output_tokens", "max_thinking_tokens"):
         value = raw.get(key)

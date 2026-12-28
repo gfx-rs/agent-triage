@@ -429,7 +429,7 @@ def pr(page: Page) -> Response:
     settings = assigner.settings(page.db)
     run = store.classification(page.db, row["repo"], row["number"])
     entry = views.weigh(page.db, page.cfg, row, run, settings, now)
-    public = views.public_pr(row, run, entry, page.cfg, views.review(page.db, page.cfg, row))
+    public = views.public_pr(row, run, entry, page.cfg, views.review(page.db, page.cfg, row, now))
     if text := public.get("text"):
         text["related"] = views.linked(page.db, page.cfg, text["related"])
     private = None
@@ -601,7 +601,8 @@ def reviewers_post(page: Page) -> Response:
 
 
 # The fields of a reviewer that each maintainer can change.
-REVIEWER_FIELDS = ("queue_limit", "schedule", "paused", "apply_to_github")
+SWITCHES = ("paused", "apply_to_github", "inherit_assignments")
+REVIEWER_FIELDS = ("queue_limit", "schedule", *SWITCHES)
 
 
 def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str]:
@@ -618,7 +619,7 @@ def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str
             errors["queue_limit"] = str(e)
     if "timezone" in body and body["timezone"] not in zoneinfo.available_timezones():
         errors["timezone"] = f"{body['timezone']} is not an IANA time zone"
-    switches = [key for key in ("paused", "apply_to_github") if key in body]
+    switches = [key for key in SWITCHES if key in body]
     errors |= {key: f"{key} must be 0 or 1" for key in switches if body[key] not in ("0", "1")}
     if body.get("theme", "system") not in assigner.THEMES:
         errors["theme"] = "theme must be system, light or dark"
@@ -631,6 +632,8 @@ def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str
         assigner.set_reviewer(page.db, page.cfg, login, actor=page.maintainer, **body)
     except ValueError as e:
         errors["form"] = str(e)
+    if "inherit_assignments" in body:
+        assigner.sync(page.db, page.cfg, store.now())
     return errors
 
 

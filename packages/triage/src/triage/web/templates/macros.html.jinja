@@ -157,7 +157,7 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 
 {# The cells of the audit `columns` of a row. A value of more than 6 fields starts closed. #}
 {% macro audit_cells(a, columns) -%}
-{% for c in columns %}<td role="cell" data-label="{{ c | capitalize }}"{% if c != "reason" %} class="change"{% endif %}>{% if a[c] %}{% set text = a[c] if c == "reason" else a[c] | fields %}{% set lines = text.count("\n") + 1 %}{% if lines > 6 and c != "reason" %}<details class="more"><summary>{{ lines }} fields</summary><span class="fields">{{ text }}</span></details>{% else %}<span class="fields">{{ text }}</span>{% endif %}{% endif %}</td>{% endfor %}
+{% for c in columns %}<td role="cell" data-label="{{ c | capitalize }}"{% if c != "reason" %} class="change"{% endif %}>{% if a[c] %}{% set text = a[c] if c == "reason" else a[c] | fields %}{% set lines = text.count("\n") + 1 %}{% if lines > 7 and c != "reason" %}<details class="more"><summary>{{ lines }} fields</summary><span class="fields">{{ text }}</span></details>{% else %}<span class="fields">{{ text }}</span>{% endif %}{% endif %}</td>{% endfor %}
 {%- endmacro %}
 
 {# An error: its first line, and the rest in a closed block. #}

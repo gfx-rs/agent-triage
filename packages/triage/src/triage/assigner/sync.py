@@ -5,16 +5,15 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from .. import store
-from .pool import human_requests, rank
-from .priority import priority
+from .pool import human_requests
 from .tables import (
-    IN_A_SLOT,
     assignment,
     audit,
     find_pr_row,
     find_reviewer_row,
     insert_assignment,
     open_assignments,
+    reviewers,
     settings,
 )
 
@@ -30,9 +29,8 @@ def sync(db: sqlite3.Connection, cfg, now: datetime) -> None:
         ids = [r[0] for r in db.execute(query)]
         for assignment_id in ids:
             apply_rules(db, cfg, assignment_id, s, now, at)
-        if not cfg.simulate_no_assignments:
-            _human_assignees(db, cfg, s, now, at)
-            _unassigned(db, at)
+        _human_assignees(db, cfg, s, now, at)
+        _unassigned(db, at)
 
 
 def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) -> None:
@@ -121,15 +119,17 @@ def end(db, a: dict, end_reason: str, reason: str, at: str, actor: str = ACTOR) 
 
 
 def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
-    """Rule 6: a `human` assignment for each human assignee that is a reviewer of the config.
+    """Rule 6: a `human` assignment for each human assignee that is a reviewer of the config and
+    inherits assignments.
 
-    The author of the PR gets none. Rules 2 and 3 apply to the assignment before the slot count,
-    and rule 4 again to the other assignments of the PR.
+    The author of the PR gets none. The rules apply to the assignment, and again to the other
+    assignments of the PR.
     """
+    inherit = {r["login"].lower() for r in reviewers(db, cfg) if r["inherit_assignments"]}
     for pr in (p for p in store.open_prs(db, cfg) if not p["draft"]):
         for x in json.loads(pr["assignees"]):
             r = cfg.reviewer(x["login"])
-            if not x["human"] or r is None or r.login.lower() == pr["author"].lower():
+            if not x["human"] or x["login"].lower() not in inherit - {pr["author"].lower()}:
                 continue
             held = open_assignments(db, pr["repo"], pr["number"])
             if any(a["reviewer"].lower() == r.login.lower() for a in held):
@@ -142,49 +142,19 @@ def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
             audit(db, at, ACTOR, "assignment", new_id, None, assignment(db, new_id), reason)
             for assignment_id in (new_id, *(a["id"] for a in held)):
                 apply_rules(db, cfg, assignment_id, s, now, at)
-            if assignment(db, new_id)["state"] == "active":
-                _return_over_limit(db, cfg, r.login, new_id, s, now, at)
-
-
-def _return_over_limit(db, cfg, login: str, human_id: int, s: dict, now, at: str) -> None:
-    """Rule 6: end active `dispatch` assignments of an over-limit reviewer as `returned`.
-
-    The category with the lowest share goes first, then the lowest current weight; ties by the
-    newest assignment.
-    """
-    limit = find_reviewer_row(db, login)["queue_limit"]
-    active = db.execute(f"{IN_A_SLOT} AND reviewer = ?", (login,)).fetchall()
-    over = len(active) - limit
-    if over <= 0:
-        return
-    bot = [a for a in active if a["source"] == "dispatch"]
-    weighed = [(*_share_and_weight(db, cfg, a, s, now), -a["id"]) for a in bot]
-    for _, weight, minus_id in sorted(weighed)[:over]:
-        a = assignment(db, -minus_id)
-        reason = (
-            f"rule 6: {login} is over the limit {limit} after human assignment {human_id};"
-            f" lowest category share, then lowest current weight; weight {weight:.2f}"
-        )
-        end(db, a, "returned", reason, at)
-
-
-def _share_and_weight(db, cfg, a, s: dict, now: datetime) -> tuple[float, float]:
-    """The category share and the current weight of the PR of an assignment. Both are 0 for
-    a PR with no `ok` run."""
-    pr = find_pr_row(db, a["repo"], a["number"])
-    run = store.classification(db, a["repo"], a["number"])
-    if pr is None or run is None:
-        return 0, 0
-    entry = priority(pr, run, s, now, rank(db, pr), cfg)
-    return s[f"share_{entry['category']}"], entry["weight"]
 
 
 def _unassigned(db, at: str) -> None:
-    """Rule 7: end each `human` assignment whose reviewer is no longer an assignee of the PR."""
+    """Rule 7: end each `human` assignment whose reviewer is no longer an assignee of the PR, or no
+    longer inherits assignments."""
     rows = db.execute(
         "SELECT * FROM assignment WHERE source = 'human' AND state != 'ended' ORDER BY id"
     ).fetchall()
     for a in rows:
+        if not find_reviewer_row(db, a["reviewer"])["inherit_assignments"]:
+            reason = f"rule 7: {a['reviewer']} does not inherit assignments"
+            end(db, dict(a), "unassigned", reason, at)
+            continue
         pr = find_pr_row(db, a["repo"], a["number"])
         if pr is None:
             continue

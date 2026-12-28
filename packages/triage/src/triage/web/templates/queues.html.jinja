@@ -20,7 +20,7 @@
 <form action="/queues/reviewers" class="settings">
 <div class="scroll">
 <table class="reviewer-fields">
-<thead><tr><th>Reviewer</th><th>Queue limit</th><th>Refill</th><th>Paused</th><th>Apply to GitHub{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</th></tr></thead>
+<thead><tr><th>Reviewer</th><th>Queue limit</th><th>Refill</th><th>Paused</th><th>Inherit assignments</th><th>Apply to GitHub{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</th></tr></thead>
 <tbody>
 {% for r in reviewers %}
 <tr>
@@ -30,6 +30,7 @@
 {% for value, name in schedules.items() %}<option value="{{ value }}"{% if value == r.schedule %} selected{% endif %}>{{ name }}</option>{% endfor %}
 </select></span></td>
 <td class="field"><span class="control"><input name="{{ r.login }}.paused" type="checkbox" value="1"{% if r.paused %} checked{% endif %} aria-label="Pause {{ r.login }}"></span></td>
+<td class="field"><span class="control"><input name="{{ r.login }}.inherit_assignments" type="checkbox" value="1"{% if r.inherit_assignments %} checked{% endif %} aria-label="{{ r.login }} inherits assignments"></span></td>
 <td class="field"><span class="control"><input name="{{ r.login }}.apply_to_github" type="checkbox" value="1"{% if r.apply_to_github %} checked{% endif %}{% if not can_write %} disabled{% endif %} aria-label="Apply assignments of {{ r.login }} to GitHub"></span></td>
 </tr>
 {% endfor %}

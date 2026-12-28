@@ -28,13 +28,14 @@ def facts_node(number=1, **over) -> dict:
         "author": user("alice"),
         "headRefOid": "h" * 40,
         "baseRefName": "trunk",
-        "commits": connection([{"commit": {"oid": "h" * 40, "statusCheckRollup": None}}]),
+        "commits": connection([{"commit": {"committedDate": "2026-12-16T00:30:00Z"}}]),
         "labels": connection(),
         "assignees": connection(),
         "reviews": connection(),
         "labeled": connection(),
         "assigned": connection(),
         "requested": connection(),
+        "reviewRequests": connection(),
         "ready": connection(),
         "files": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []},
     } | over
@@ -62,6 +63,7 @@ def test_row(cfg):
         {"createdAt": "8", "actor": user("carol"), "assignee": None},
     ]
     requested = [
+        {"createdAt": "8", "actor": user("alice"), "requestedReviewer": user("dan")},
         {"createdAt": "9", "actor": user("alice"), "requestedReviewer": user("dan")},
         {"createdAt": "10", "actor": None, "requestedReviewer": {"__typename": "Team"}},
         {"createdAt": "11", "actor": user(VIEWER), "requestedReviewer": user("eve")},
@@ -88,6 +90,7 @@ def test_row(cfg):
         labeled=connection(labeled),
         assigned=connection(assigned),
         requested=connection(requested),
+        reviewRequests=connection([{"requestedReviewer": x} for x in ({"login": "Dan"}, {}, None)]),
         reviews=connection(reviews),
         ready=connection([{"createdAt": "2026-12-16T02:00:00Z"}]),
         files=connection(files),
@@ -115,9 +118,11 @@ def test_row(cfg):
             {"by": "dan", "at": "15", "state": "APPROVED", "head": "c"},
         ],
         "requests": [
-            {"by": "alice", "reviewer": "dan", "at": "9", "human": True},
-            {"by": VIEWER, "reviewer": "eve", "at": "11", "human": False},
-            {"by": "ci", "reviewer": "eve", "at": "12", "human": False},
+            # Only the newest event of a request that GitHub lists is open.
+            {"by": "alice", "reviewer": "dan", "at": "8", "human": True, "open": False},
+            {"by": "alice", "reviewer": "dan", "at": "9", "human": True, "open": True},
+            {"by": VIEWER, "reviewer": "eve", "at": "11", "human": False, "open": False},
+            {"by": "ci", "reviewer": "eve", "at": "12", "human": False, "open": False},
         ],
     }
     assert json.loads(row["files"]) == ["core/a.rs", "tests/a.rs", "Cargo.lock", "b.rs"]
@@ -135,6 +140,9 @@ def test_row(cfg):
     assert plain["ready_at"] == "2026-12-16T01:00:00Z"
     assert plain["size"] == 0 and plain["author_class"] == "maintainer" and plain["files"] == "[]"
     assert plain["seen_at"] == "2026-12-17T12:00:00Z"
+    assert plain["committed_at"] == "2026-12-16T00:30:00Z"
+    empty = facts.row(cfg, make_repo(), facts_node(commits=connection()), VIEWER, NOW)
+    assert empty["committed_at"] == "2026-12-16T01:00:00Z"
 
 
 def test_the_labels_of_a_reviewer_token_are_human(cfg):

@@ -16,8 +16,6 @@ max_runs_per_hour = 10
 max_runs_per_day = 60
 # After this count of failed runs on one head, no run is due.
 max_failures = 3
-# Pretend that no PR has a GitHub assignee.
-simulate_no_assignments = true
 
 # The start values of the settings. The settings are in the database; maintainers change them in
 # the web UI.

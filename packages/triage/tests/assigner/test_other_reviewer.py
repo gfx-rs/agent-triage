@@ -82,7 +82,9 @@ def test_a_review_of_someone_else_frees_the_slot(db, cfg, add_pr, add_run, now, 
     ids=["before active_since", "no write access", "no reviewer", "the author", "human"],
 )
 def test_reviews_that_do_not_count(db, cfg, add_pr, now, reviews, over, source):
-    add_pr(1, reviews=reviews, **over)
+    assignee = {"login": "alice", "by": "carol", "at": SINCE, "human": True}
+    add_pr(1, reviews=reviews, assignees=[assignee] if source == "human" else [], **over)
+    assigner.set_reviewer(db, cfg, "alice", inherit_assignments=True, actor="a")
     assign(db, source=source)
     assigner.sync(db, cfg, now)
     assert rows(db) == [("alice", "active", None)] and active(db, cfg) == 1
@@ -91,7 +93,7 @@ def test_reviews_that_do_not_count(db, cfg, add_pr, now, reviews, over, source):
 def test_a_reviewer_with_an_open_assignment_is_not_someone_else(db, cfg, add_pr, now):
     add_pr(1, reviews=[review("Bob")])
     assign(db)
-    bob = assign(db, "Bob", "human")
+    bob = assign(db, "Bob", "manual")
     assigner.sync(db, cfg, now)
     assert rows(db) == [("alice", "active", None), ("Bob", "reviewed", None)]
     db.execute("UPDATE assignment SET state = 'ended' WHERE id = ?", (bob,))
@@ -104,7 +106,7 @@ def test_an_assignee_on_github_is_no_longer_someone_else(db, cfg, add_pr, add_ru
     add_run(1)
     assign(db)
     assigner.sync(db, cfg, now)
-    cfg.simulate_no_assignments = False
+    assigner.set_reviewer(db, cfg, "Bob", inherit_assignments=True, actor="a")
     assignee = {"login": "Bob", "by": "carol", "at": SINCE, "human": True}
     add_pr(1, reviews=[review("Bob")], assignees=[assignee])
     assigner.sync(db, cfg, now)

@@ -42,13 +42,14 @@ CREATE TABLE IF NOT EXISTS pr (
   draft INTEGER NOT NULL,          -- 0 or 1
   ready_at TEXT NOT NULL,
   head_sha TEXT NOT NULL,
+  committed_at TEXT,               -- commit time of the head; NULL until a facts read
   base_ref TEXT NOT NULL,
   labels TEXT NOT NULL,            -- [{"name", "by", "human"}]
   assignees TEXT NOT NULL,         -- [{"login", "by", "at", "human"}]
   reviews TEXT NOT NULL,           -- [{"by", "at", "state", "head"}], oldest first; no
                                    -- PENDING and no review that only answers threads
-  requests TEXT NOT NULL,          -- [{"by", "reviewer", "at", "human"}], user reviewers only,
-                                   -- oldest first
+  requests TEXT NOT NULL,          -- [{"by", "reviewer", "at", "human", "open"}], user
+                                   -- reviewers only, oldest first; "open": waits for a review
   files TEXT NOT NULL,             -- ["path"], each changed file of the PR
   updated_at TEXT NOT NULL,        -- updatedAt of GitHub
   seen_at TEXT NOT NULL,           -- the poll that last read the facts
@@ -159,15 +160,16 @@ def init(db: sqlite3.Connection) -> None:
     db.executescript(SCHEMA)
     with write(db):
         columns = {c["name"] for c in db.execute("PRAGMA table_info(pr)")}
-        for name in (
-            "size_test",
-            "size_generated",
-            "additions",
-            "additions_test",
-            "additions_generated",
+        for name, sql_type in (
+            ("size_test", "INTEGER"),
+            ("size_generated", "INTEGER"),
+            ("additions", "INTEGER"),
+            ("additions_test", "INTEGER"),
+            ("additions_generated", "INTEGER"),
+            ("committed_at", "TEXT"),
         ):
             if name not in columns:
-                db.execute(f"ALTER TABLE pr ADD COLUMN {name} INTEGER")
+                db.execute(f"ALTER TABLE pr ADD COLUMN {name} {sql_type}")
 
 
 @contextlib.contextmanager

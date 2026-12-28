@@ -147,6 +147,21 @@ def user(login) -> str:
     return f'<span class="login"><img src="{src}" alt="">{login}</span>'
 
 
+def test_inherit_assignments(client, github, db, cfg):
+    log_in(client, github, "bob")
+    assignee = {"login": "bob", "by": "carol", "at": "2026-12-16T00:00:00Z", "human": True}
+    add_pr(db, 1, assignees=[assignee])
+    for path, name in (("/me", ""), ("/queues", "Bob.")):
+        box = f'name="{name}inherit_assignments"'
+        url = path.replace("/queues", "/queues/reviewers")
+        for value, count in (("1", 1), ("0", 0)):
+            assert post(client, url, {f"{name}inherit_assignments": value}).json() == {"ok": True}
+            assert len(assigner.queue(db, "Bob")) == count, (path, value)
+            tag = client.get(path).text.split(box)[1].split(">")[0]
+            assert ("checked" in tag) == bool(count), (path, value)
+    assert "Bob does not inherit assignments" in client.get("/audit").text
+
+
 def reviewer(login) -> str:
     """The HTML of a reviewer with the link to its queue."""
     return f'<a class="reviewer" href="/queue/{login}">{user(login)}</a>'
@@ -2020,8 +2035,8 @@ def test_the_audit_page_shows_each_field_of_a_reviewer(client, github, db):
     log_in(client, github)
     assert post(client, "/me", {"paused": "1"}).json() == {"ok": True}
     assert (
-        "paused: true\ntheme: system\nschedule: daily\napply_to_github: false</span></td>"
-        in client.get("/audit").text
+        "paused: true\ntheme: system\nschedule: daily\napply_to_github: false"
+        "\ninherit_assignments: false</span></td>" in client.get("/audit").text
     )
 
 
@@ -2148,13 +2163,13 @@ def test_queue_groups_put_new_commits_first():
     assert [a["id"] for a in views.queue_groups(items)["Waiting for author"]] == [2, 1, 3]
 
 
-def test_the_phase_of_a_pr(db, cfg):
+def test_the_phase_of_a_pr(db, cfg, now):
     by_alice = {"by": "alice", "at": "2026-12-16T00:00:00Z", "state": "CHANGES_REQUESTED"}
     add_pr(db, 1)
     add_pr(db, 2, reviews=[by_alice])
     add_pr(db, 3, reviews=[by_alice | {"by": "dan", "state": "APPROVED"}])
     add_assignment(db, 3, "dan", state="reviewed")
-    got = [views.review(db, cfg, views.find_pr(db, REPO, n))["phase"] for n in (1, 2, 3)]
+    got = [views.review(db, cfg, views.find_pr(db, REPO, n), now)["phase"] for n in (1, 2, 3)]
     # An approval with no write access does not approve the PR.
     assert got == ["No reviewer", "Waiting for author", "Review requested"]
 

@@ -31,6 +31,7 @@ COLUMNS = (
     "draft",
     "ready_at",
     "head_sha",
+    "committed_at",
     "base_ref",
     "labels",
     "assignees",
@@ -130,6 +131,12 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
         for e in node["requested"]["nodes"]
         if e and (e["requestedReviewer"] or {}).get("__typename") == "User"
     ]
+    # GitHub ends a request at a review, or when a person removes it.
+    asked = [n["requestedReviewer"] or {} for n in node["reviewRequests"]["nodes"]]
+    asked = {user["login"].casefold() for user in asked if "login" in user}
+    for q in reversed(requests):
+        q["open"] = q["reviewer"].casefold() in asked
+        asked.discard(q["reviewer"].casefold())
     files = (node["files"] or {"nodes": []})["nodes"]
     size = {"source": 0, "test": 0, "generated": 0}
     additions = dict(size)
@@ -138,6 +145,7 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
         size[file_class] += f["additions"] + f["deletions"]
         additions[file_class] += f["additions"]
     ready = node["ready"]["nodes"]
+    newest = node["commits"]["nodes"]
     values = {
         "repo": repo.slug,
         "number": node["number"],
@@ -157,6 +165,7 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
         "draft": int(node["isDraft"]),
         "ready_at": ready[-1]["createdAt"] if ready else node["createdAt"],
         "head_sha": node["headRefOid"],
+        "committed_at": newest[-1]["commit"]["committedDate"] if newest else node["createdAt"],
         "base_ref": node["baseRefName"],
         "labels": store.json_text(labels),
         "assignees": store.json_text(assignees),

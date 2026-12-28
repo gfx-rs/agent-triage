@@ -230,7 +230,7 @@ def test_a_person_who_sets_it_again_owns_it(cfg, db, hub, go, assign, clock):
 
 
 def test_a_human_assignment_gets_no_write(cfg, db, hub, go, clock):
-    cfg.simulate_no_assignments = False
+    assigner.set_reviewer(db, cfg, "eve", inherit_assignments=True, actor="eve")
     assignee = {"login": "eve", "by": "x", "at": store.ts(NOW), "human": True}
     add_pr(db, assignees=json.dumps([assignee]))
     assigner.sync(db, cfg, clock())

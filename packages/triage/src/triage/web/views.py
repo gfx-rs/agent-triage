@@ -86,6 +86,7 @@ LABELS = {
     "theme": "Theme",
     "schedule": "Refill",
     "apply_to_github": "Apply assignments to GitHub",
+    "inherit_assignments": "Inherit assignments",
 }
 # The name of each value of `assigner.SCHEDULES`.
 SCHEDULE_NAMES = {
@@ -235,7 +236,7 @@ def label_colors(db) -> dict[str, dict[str, str]]:
     return out
 
 
-def review(db, cfg: Config, pr) -> dict:
+def review(db, cfg: Config, pr, now: datetime) -> dict:
     """The `reviewers` of a PR and its `phase`.
 
     The `reviewers` are those of the open assignments, each with its `review_status`, then the
@@ -259,7 +260,7 @@ def review(db, cfg: Config, pr) -> dict:
             x for a in rows for x in (a["reviewer"], a["other_reviewer"])
         ):
             phase = PHASES[0]
-    elif assigner.waits_on_author(pr, cfg):
+    elif assigner.waits_on_author(pr, cfg, now):
         phase = PHASES[1]
     else:
         approved = write(r["login"] for r in others if r["status"] == "Approved")
@@ -586,7 +587,7 @@ def index(db, cfg: Config, settings: dict, now: datetime) -> tuple[list[dict], l
     for pr in sorted(store.open_prs(db, cfg), key=lambda p: p["ready_at"], reverse=True):
         run = store.classification(db, pr["repo"], pr["number"])
         entry = weigh(db, cfg, pr, run, settings, now)
-        view = public_pr(pr, run, entry, cfg, review(db, cfg, pr))
+        view = public_pr(pr, run, entry, cfg, review(db, cfg, pr, now))
         (classified if view["classified"] else others).append(view)
     order = list(CATEGORIES.values())
     classified.sort(key=lambda v: (order.index(v["category"]), -v["weight"]))

@@ -37,7 +37,7 @@ def test_defaults_and_reviewers(tmp_path):
     cfg = load(tmp_path, a + b)
     assert cfg.reviewers == [config.Reviewer("a", 1), config.Reviewer("b", 2, write=False)]
     assert set(cfg.defaults) == set(config.SETTINGS)
-    assert cfg.web.public_per_ip_per_minute == 60 and cfg.simulate_no_assignments
+    assert cfg.web.public_per_ip_per_minute == 60
     assert (cfg.max_output_tokens, cfg.max_thinking_tokens) == (64000, 32000)
 
 

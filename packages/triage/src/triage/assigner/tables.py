@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS reviewer (
   theme TEXT NOT NULL DEFAULT 'system',   -- of `THEMES`
   schedule TEXT NOT NULL DEFAULT 'daily',  -- of `SCHEDULES`
   resumed_at TEXT NOT NULL DEFAULT '',    -- end of the last pause or `never` schedule ('' if none)
-  apply_to_github INTEGER NOT NULL DEFAULT 0  -- 1: the bot writes their assignments to GitHub
+  apply_to_github INTEGER NOT NULL DEFAULT 0,  -- 1: the bot writes their assignments to GitHub
+  inherit_assignments INTEGER NOT NULL DEFAULT 0  -- 1: a GitHub assignee gets the PR
 );
 
 CREATE TABLE IF NOT EXISTS dispatch (
@@ -170,6 +171,7 @@ def init(db: sqlite3.Connection, cfg) -> None:
             ("schedule", "TEXT NOT NULL DEFAULT 'daily'"),
             ("resumed_at", "TEXT NOT NULL DEFAULT ''"),
             ("apply_to_github", "INTEGER NOT NULL DEFAULT 0"),
+            ("inherit_assignments", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if name not in columns:
                 db.execute(f"ALTER TABLE reviewer ADD COLUMN {name} {sql_type}")
@@ -201,6 +203,7 @@ def init(db: sqlite3.Connection, cfg) -> None:
                 "theme": "system",
                 "schedule": "daily",
                 "apply_to_github": False,
+                "inherit_assignments": False,
             }
             audit(db, at, "config", "reviewer", r.login, None, new)
 
@@ -285,6 +288,7 @@ def reviewers(db: sqlite3.Connection, cfg) -> list[dict]:
                 "schedule": row["schedule"],
                 "resumed_at": row["resumed_at"],
                 "apply_to_github": bool(row["apply_to_github"]),
+                "inherit_assignments": bool(row["inherit_assignments"]),
                 "write": r.write,
                 "active": n,
                 "free": row["queue_limit"] - n,
@@ -318,6 +322,7 @@ def set_reviewer(
     theme: str | None = None,
     schedule: str | None = None,
     apply_to_github: bool | None = None,
+    inherit_assignments: bool | None = None,
 ) -> None:
     """Change the fields of the database row of a reviewer that are not None.
 
@@ -341,12 +346,13 @@ def set_reviewer(
         "theme": theme,
         "schedule": schedule,
         "apply_to_github": apply_to_github,
+        "inherit_assignments": inherit_assignments,
     }
     with store.write(db):
         row = find_reviewer_row(db, login)
         old = {k: row[k] for k in changes}
         new = old | {k: v for k, v in changes.items() if v is not None}
-        for key in ("paused", "apply_to_github"):
+        for key in ("paused", "apply_to_github", "inherit_assignments"):
             old[key], new[key] = bool(old[key]), bool(new[key])
         if old == new:
             return

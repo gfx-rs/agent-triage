@@ -29,6 +29,12 @@ def reason(db, assignment_id):
     return [r["reason"] for r in rows]
 
 
+def inherit(db, cfg, *logins, on=True):
+    """Set "Inherit assignments" of each login, of all reviewers if there is none."""
+    for login in logins or [r.login for r in cfg.reviewers]:
+        assigner.set_reviewer(db, cfg, login, inherit_assignments=on, actor="a")
+
+
 def human(login, by="carol"):
     return {"login": login, "by": by, "at": "2026-12-15T00:00:00Z", "human": True}
 
@@ -131,7 +137,7 @@ def test_rules_2_then_3_in_one_sync(db, cfg, add_pr, now):
 
 
 def test_rule_5_keeps_human_assignments(db, cfg, add_pr, now):
-    cfg.simulate_no_assignments = False
+    inherit(db, cfg)
     add_pr(1, assignees=[human("alice")])
     a = assign(db, 1, source="human")
     assigner.set_settings(db, {"expire_days": 1}, "alice")
@@ -164,17 +170,8 @@ def test_removed_repo_ends_its_assignments_and_frees_the_slot(db, cfg, add_pr, n
     assert assigner.reviewer(db, cfg, "alice")["active"] == 0
 
 
-def test_simulate_no_assignments_ignores_assignees(db, cfg, add_pr, now):
-    add_pr(1, assignees=[human("alice")])
-    gone = assign(db, 2, source="human")
-    add_pr(2)
-    assigner.sync(db, cfg, now)
-    assert assigner.queue(db, "alice")[0]["id"] == gone
-    assert len(assigner.queue(db, "alice")) == 1
-
-
 def test_rule_6_human_assignee(db, cfg, add_pr, now):
-    cfg.simulate_no_assignments = False
+    inherit(db, cfg)
     bot = {"login": "bob", "by": "triage-bot", "at": SINCE, "human": False}
     add_pr(1, assignees=[human("ALICE"), human("zed"), bot])
     add_pr(2, draft=1, assignees=[human("alice")])
@@ -192,8 +189,47 @@ def test_rule_6_human_assignee(db, cfg, add_pr, now):
     assert db.execute("SELECT count(*) FROM assignment").fetchone()[0] == 1
 
 
+def test_rule_6_only_for_a_reviewer_that_inherits(db, cfg, add_pr, add_run, now):
+    inherit(db, cfg, "bob")
+    for n in (1, 2):
+        add_pr(n, assignees=[human("alice"), human("bob")][n - 1 :])
+        add_run(n)
+    assigner.sync(db, cfg, now)
+    query = "SELECT number, reviewer FROM assignment WHERE state = 'active' ORDER BY number"
+    assert [tuple(r) for r in db.execute(query)] == [(1, "Bob"), (2, "Bob")]
+    assert assigner.reviewer(db, cfg, "bob")["free"] == 1
+    # With the option off, the PRs are not in the pool and use no slot.
+    inherit(db, cfg, on=False)
+    assigner.sync(db, cfg, now)
+    ended = db.execute("SELECT id, end_reason FROM assignment WHERE state = 'ended'").fetchall()
+    assert [a["end_reason"] for a in ended] == ["unassigned"] * 2
+    assert reason(db, ended[0]["id"])[-1] == "rule 7: Bob does not inherit assignments"
+    assert assigner.reviewer(db, cfg, "bob")["free"] == 3
+    assert [assigner.pool_reason(db, cfg, "o/r", n, now) for n in (1, 2)] == [
+        "GitHub assignee alice, bob",
+        "GitHub assignee bob",
+    ]
+
+
+def test_rule_6_ends_nothing_over_the_limit(db, cfg, add_pr, add_run, now):
+    inherit(db, cfg)
+    assigner.set_reviewer(db, cfg, "alice", queue_limit=1, actor="a")
+    review = {"by": "alice", "at": "2026-12-15T06:00:00Z", "state": "APPROVED"}
+    add_pr(1, assignees=[human("alice")], reviews=[review])
+    add_pr(2, assignees=[human("alice")])
+    add_pr(3)
+    add_run(3)
+    kept = assign(db, 3)
+    assigner.sync(db, cfg, now)
+    (h, _) = db.execute("SELECT * FROM assignment WHERE source = 'human' ORDER BY number")
+    assert (h["state"], h["active_since"]) == ("reviewed", "2026-12-15T00:00:00Z")
+    assert reason(db, h["id"])[1] == "rule 2: review of alice at 2026-12-15T06:00:00Z"
+    assert get(db, kept)["state"] == "active"
+    assert assigner.reviewer(db, cfg, "alice")["free"] == -1
+
+
 def test_rule_6_skips_the_author_and_a_held_pr(db, cfg, add_pr, now):
-    cfg.simulate_no_assignments = False
+    inherit(db, cfg)
     add_pr(1, author="Alice", author_class="maintainer", assignees=[human("alice")])
     add_pr(2, assignees=[human("ALICE")])
     held = assign(db, 2)
@@ -204,7 +240,7 @@ def test_rule_6_skips_the_author_and_a_held_pr(db, cfg, add_pr, now):
 
 
 def test_rule_6_unknown_assign_event(db, cfg, add_pr, now):
-    cfg.simulate_no_assignments = False
+    inherit(db, cfg)
     add_pr(1, assignees=[human("alice") | {"by": None, "at": None}])
     assigner.sync(db, cfg, now)
     (a,) = db.execute("SELECT * FROM assignment").fetchall()
@@ -212,67 +248,21 @@ def test_rule_6_unknown_assign_event(db, cfg, add_pr, now):
     assert reason(db, a["id"]) == ["rule 6: GitHub assignee, the assign event is unknown"]
 
 
-def test_rule_6_returns_the_lowest_weight_first(db, cfg, add_pr, add_run, now):
-    cfg.simulate_no_assignments = False
-    assigner.set_reviewer(db, cfg, "alice", queue_limit=3, timezone="UTC", paused=False, actor="a")
-    add_pr(1, assignees=[human("alice")])
-    for n in (2, 3, 5):
-        add_pr(n, author=f"c{n}", size=0 if n == 3 else 400)
+def test_a_fact_of_github_ends_no_dispatch_assignment(db, cfg, add_pr, add_run, now):
+    request = {"by": "carol", "reviewer": "Bob", "at": SINCE, "human": True, "open": True}
+    approval = {"by": "Bob", "at": SINCE, "state": "APPROVED", "head": "h"}
+    facts = ({"assignees": [human("bob")]}, {"requests": [request]}, {"reviews": [approval]})
+    for n, over in enumerate(facts, 1):
+        add_pr(n, **over)
         add_run(n)
-    low_old = assign(db, 2)
-    high = assign(db, 3)
-    low_new = assign(db, 5)
+        assert assigner.pool_reason(db, cfg, "o/r", n, now)
+    ids = [assign(db, n) for n in (1, 2, 3)]
     assigner.sync(db, cfg, now)
-    assert get(db, high)["state"] == "active"
-    human_id = db.execute("SELECT id FROM assignment WHERE source = 'human'").fetchone()[0]
-    assert reason(db, low_new) == [
-        f"rule 6: alice is over the limit 3 after human assignment {human_id};"
-        " lowest category share, then lowest current weight; weight 0.56"
-    ]
-    returned = db.execute(
-        "SELECT subject FROM audit WHERE reason LIKE 'rule 6: alice is over%' ORDER BY id"
-    ).fetchall()
-    assert [int(r[0]) for r in returned] == [low_new]
-    assert get(db, low_old)["state"] == "active"
-    assert assigner.reviewers(db, cfg)[0]["free"] == 0
-
-
-def test_rule_6_returns_the_lowest_share_first(db, cfg, add_pr, add_run, now):
-    cfg.simulate_no_assignments = False
-    assigner.set_reviewer(db, cfg, "alice", queue_limit=3, timezone="UTC", paused=False, actor="a")
-    add_pr(1, assignees=[human("alice")])
-    add_pr(2, author="Bob", author_class="maintainer", size=9000)
-    add_pr(3, author="c3", size=4000)
-    add_pr(4, author="c4", size=0)
-    add_run(2, type="enhancement", webgpu=False)
-    add_run(3)
-    add_run(4, type="enhancement", webgpu=False)
-    maintainer, bug, enhancement = (assign(db, n) for n in (2, 3, 4))
-    assigner.sync(db, cfg, now)
-    assert get(db, enhancement)["end_reason"] == "returned"
-    assert [get(db, i)["state"] for i in (maintainer, bug)] == ["active", "active"]
-    add_pr(5, assignees=[human("alice")])
-    assigner.sync(db, cfg, now)
-    assert get(db, bug)["end_reason"] == "returned"
-    assert get(db, maintainer)["state"] == "active"
-
-
-def test_rule_6_returns_nothing_for_a_reviewed_human_assignment(db, cfg, add_pr, add_run, now):
-    cfg.simulate_no_assignments = False
-    assigner.set_reviewer(db, cfg, "alice", queue_limit=0, timezone="UTC", paused=False, actor="a")
-    review = {"by": "alice", "at": "2026-12-15T06:00:00Z", "state": "APPROVED"}
-    add_pr(1, assignees=[human("alice")], reviews=[review])
-    add_pr(2)
-    kept = assign(db, 2)
-    assigner.sync(db, cfg, now)
-    (h,) = db.execute("SELECT * FROM assignment WHERE source = 'human'").fetchall()
-    assert (h["state"], h["active_since"]) == ("reviewed", "2026-12-15T00:00:00Z")
-    assert reason(db, h["id"])[1] == "rule 2: review of alice at 2026-12-15T06:00:00Z"
-    assert get(db, kept)["state"] == "active"
+    assert [get(db, i)["state"] for i in ids] == ["active"] * 3
 
 
 def test_rule_7_unassigned(db, cfg, add_pr, now):
-    cfg.simulate_no_assignments = False
+    inherit(db, cfg)
     add_pr(1, assignees=[human("bob")])
     gone = assign(db, 1, source="human")
     kept = assign(db, 1, "Bob", source="human")

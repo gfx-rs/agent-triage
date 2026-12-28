@@ -111,8 +111,10 @@ FACT_FIELDS = (
     id number title url state isDraft createdAt updatedAt
     author { login __typename }
     headRefOid baseRefName
+    commits(last: 1) { nodes { commit { committedDate } } }
     labels(first: 100) { nodes { name } }
     assignees(first: 100) { nodes { login } }
+    reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
     reviews(last: 100) { nodes {
       author { login } state submittedAt body commit { oid }
       comments(first: 20) { nodes { replyTo { id } } }

@@ -2,11 +2,16 @@
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .. import store
 from .priority import priority
 from .tables import find_pr_row, open_assignments, settings
+
+# How long an open review request of a person keeps a PR out of the pool.
+REQUEST_AGE = timedelta(days=21)
+# The age at which new commits count as a request for a new review.
+COMMITS_AGE = timedelta(days=3)
 
 
 def rank(db: sqlite3.Connection, pr) -> int:
@@ -48,15 +53,19 @@ def approvals(pr, cfg) -> dict[str, str]:
     }
 
 
-def waits_on_author(pr, cfg) -> str | None:
+def waits_on_author(pr, cfg, now: datetime) -> str | None:
     """Why the PR waits on its author, or None.
 
-    It waits if the newest review of a reviewer, less the `COMMENTED` ones, requests changes and no
-    later request of a person asks that reviewer again.
+    It waits if one of the `decisions` requests changes, no later request of a person asks that
+    reviewer again, and the PR has no newer head of the age `COMMITS_AGE`.
     """
+    at = pr["committed_at"]
+    old = at is not None and now - store.parse(at) >= COMMITS_AGE
     asked = {q["reviewer"].lower(): q["at"] for q in human_requests(pr)}
     for r, x in decisions(pr, cfg):
-        if x["state"] == "CHANGES_REQUESTED" and asked.get(r.login.lower(), "") <= x["at"]:
+        if x["state"] != "CHANGES_REQUESTED" or asked.get(r.login.lower(), "") > x["at"]:
+            continue
+        if not old or x.get("head") in (None, pr["head_sha"]):
             return f"waits on its author: changes requested by {x['by']} at {x['at']}"
     return None
 
@@ -78,13 +87,20 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
     ]
     if held:
         return f"{held[0]['state']} assignment of {held[0]['reviewer']}", None
-    if not cfg.simulate_no_assignments:
-        assignees = json.loads(pr["assignees"])
-        if assignees:
-            return f"GitHub assignee {assignees[0]['login']}", None
-    reason = waits_on_author(pr, cfg)
+    assignees = [x["login"] for x in json.loads(pr["assignees"]) if x["human"]]
+    assignees = [x for x in assignees if x.lower() != pr["author"].lower()]
+    if assignees:
+        return f"GitHub assignee {', '.join(assignees)}", None
+    for r, x in decisions(pr, cfg):
+        if r.write and x["state"] == "APPROVED":
+            return f"approved by {r.login} at {x['at']}", None
+    reason = waits_on_author(pr, cfg, now)
     if reason:
         return reason, None
+    for q in human_requests(pr):
+        new = now - store.parse(q["at"]) < REQUEST_AGE
+        if q.get("open") and new and cfg.is_reviewer(q["reviewer"]):
+            return f"review requested from {q['reviewer']} at {q['at']}", None
     entry = priority(pr, run, s, now, rank(db, pr), cfg)
     if s[f"share_{entry['category']}"] <= 0:
         return "the share of its category is 0", None

@@ -52,7 +52,7 @@ For what config and settings are, see `DESIGN.md`, "Config".
 | Top-level keys                         | The run budget, retries, model, effort and token limits.                                                |
 | `[defaults]`                           | The start values of the settings.                                                                       |
 | Web UI, `/settings`                    | The settings: priority, queue limit, dispatch hour, expiry, usage limits, parallel runs, GitHub writes. |
-| Web UI, `/me`                          | Your own queue limit, time zone, refill days, pause, theme and "Apply assignments to GitHub".           |
+| Web UI, `/me`                          | Your own queue limit, time zone, refill days, pause, theme and switches for the assignments on GitHub.  |
 | Web UI, `/queues`                      | The same for each reviewer, but not the theme; fill or clear all queues.                                |
 
 ## Why it is safe
@@ -234,10 +234,11 @@ and when the reviewer presses "One more" or "Fill", a dispatch picks PRs from th
 reviewer with no write access approved goes first to one with write access. Each dispatch stores its
 seed and pool, so it can be replayed. On `/queue` and on a PR page, a maintainer can return a PR to
 the pool, which blocks its reviewer from it until a maintainer clears the block on the PR page,
-reassign it, or assign a PR. If another maintainer reviews the PR first, its reviewer transfers it
-to them or keeps it. For a reviewer with "Apply assignments to GitHub" on, the assignee and the
-review request on GitHub follow the assignments. `/queue/<login>` is the queue of another
-maintainer. See `DESIGN.md`, "Priority", "Pool" and "Assignment".
+reassign it, or assign a PR. A PR that a person assigned on GitHub is not in the pool; with "Inherit
+assignments" on, it is in the queue of its assignee. If another maintainer reviews the PR first, its
+reviewer transfers it to them or keeps it. For a reviewer with "Apply assignments to GitHub" on, the
+assignee and the review request on GitHub follow the assignments. `/queue/<login>` is the queue of
+another maintainer. See `DESIGN.md`, "Priority", "Pool" and "Assignment".
 
 ## Checks
 

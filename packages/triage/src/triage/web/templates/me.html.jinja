@@ -27,6 +27,9 @@
 <div class="field check">
 <label><input type="checkbox" name="paused" value="1"{% if me.paused %} checked{% endif %}> Paused</label>
 </div>
+<div class="field check">
+<label><input type="checkbox" name="inherit_assignments" value="1"{% if me.inherit_assignments %} checked{% endif %}> Inherit assignments</label>
+</div>
 </fieldset>
 <fieldset class="card">
 <legend>GitHub writes{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</legend>
