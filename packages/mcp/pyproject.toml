@@ -3,7 +3,7 @@ name = "triage-mcp"
 version = "0.1.0"
 description = "The MCP server of the read-only tools of the triage model."
 requires-python = ">=3.13"
-license = "MIT OR Apache-2.0 OR Zlib"
+license = "MIT OR Apache-2.0"
 dependencies = [
     "google-re2>=1.1",
     "httpx>=0.28",
