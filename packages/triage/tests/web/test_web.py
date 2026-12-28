@@ -152,11 +152,10 @@ def test_inherit_assignments(client, github, db, cfg):
     log_in(client, github, "bob")
     assignee = {"login": "bob", "by": "carol", "at": "2026-12-16T00:00:00Z", "human": True}
     add_pr(db, 1, assignees=[assignee])
-    for path, name in (("/me", ""), ("/queues", "Bob.")):
+    for path, name in (("/me", ""), ("/reviewers", "Bob.")):
         box = f'name="{name}inherit_assignments"'
-        url = path.replace("/queues", "/queues/reviewers")
         for value, count in (("1", 1), ("0", 0)):
-            assert post(client, url, {f"{name}inherit_assignments": value}).json() == {"ok": True}
+            assert post(client, path, {f"{name}inherit_assignments": value}).json() == {"ok": True}
             assert len(assigner.queue(db, "Bob")) == count, (path, value)
             tag = client.get(path).text.split(box)[1].split(">")[0]
             assert ("checked" in tag) == bool(count), (path, value)
@@ -1074,7 +1073,7 @@ def test_the_switch_of_each_reviewer(client, github, db, cfg):
     log_in(client, github, "bob")
     boxes = {
         "/me": '<input type="checkbox" name="apply_to_github" value="1"',
-        "/queues": '<input name="Bob.apply_to_github" type="checkbox" value="1"',
+        "/reviewers": '<input name="Bob.apply_to_github" type="checkbox" value="1"',
     }
     for path, box in boxes.items():
         page = client.get(path).text
@@ -1294,30 +1293,33 @@ def test_clear_all(client, github, db, cfg):
 def test_reviewer_fields_of_someone_else(client, github, db, cfg):
     log_in(client, github, "alice")
     token = csrf(client)
-    page = client.get("/queues").text
+    page = client.get("/reviewers").text
     assert 'name="Bob.queue_limit"' in page and 'name="Bob.paused"' in page
+    assert 'name="Bob.' not in client.get("/queues").text
+    # `dan` has no write access.
+    assert page.count("no write access") == 1
     row = "SELECT * FROM reviewer WHERE login = 'Bob'"
     before = dict(db.execute(row).fetchone())
-    changes = {"queue_limit": "7", "schedule": "weekly", "paused": "1"}
+    changes = {"queue_limit": "7", "schedule": "weekly", "paused": "1", "timezone": "Europe/Paris"}
     changes["apply_to_github"] = "1"
     for field, value in changes.items():
-        assert post(client, "/queues/reviewers", {f"Bob.{field}": value}, token).status_code == 200
-    page = client.get("/queues").text.split('name="Bob.schedule"')[1].split("</tr>")[0]
-    assert re.findall(r'value="([^"]+)" selected', page) == ["weekly"]
+        assert post(client, "/reviewers", {f"Bob.{field}": value}, token).status_code == 200
+    page = client.get("/reviewers").text.split('name="Bob.timezone"')[1].split("</tr>")[0]
+    assert re.findall(r'value="([^"]+)" selected', page) == ["Europe/Paris", "weekly"]
     assert 'name="Bob.paused" type="checkbox" value="1" checked' in page
     bob = dict(db.execute(row).fetchone())
-    new = {"queue_limit": 7, "schedule": "weekly", "paused": 1}
+    new = {"queue_limit": 7, "schedule": "weekly", "paused": 1, "timezone": "Europe/Paris"}
     new["apply_to_github"] = 1
     assert bob == before | new
     audit = db.execute(
         "SELECT actor, subject FROM audit WHERE kind = 'reviewer' AND actor != 'config'"
     ).fetchall()
-    assert [tuple(r) for r in audit] == [("alice", "Bob")] * 4
+    assert [tuple(r) for r in audit] == [("alice", "Bob")] * 5
     for key, value, message in [
         ("bob.queue_limit", "2.5", "Queue limit must be an integer"),
         ("bob.queue_limit", "51", "integer 0 to 50"),
         ("bob.queue_limit", "x", "must be a number"),
-        ("bob.timezone", "UTC", "timezone is not a field"),
+        ("bob.timezone", "Mars/Base", "is not an IANA time zone"),
         ("bob.schedule", "hourly", "Refill must be one of daily"),
         ("bob.paused", "yes", "Paused must be 0 or 1"),
         ("bob.apply_to_github", "yes", "Apply assignments to GitHub must be 0 or 1"),
@@ -1325,7 +1327,7 @@ def test_reviewer_fields_of_someone_else(client, github, db, cfg):
         ("bob", "3", "bob is not a field"),
         ("eve.queue_limit", "3", "eve is not a reviewer"),
     ]:
-        r = post(client, "/queues/reviewers", {key: value}, token)
+        r = post(client, "/reviewers", {key: value}, token)
         assert r.status_code == 422 and message in r.json()["errors"][key], key
     assert dict(db.execute(row).fetchone()) == bob
 
@@ -1561,7 +1563,7 @@ def test_header(client, github, db):
     seed_private(db)
     assert nav(client) == [*mine, ("/needs-look", "Needs a look (2)"), ("/status", "Service")]
     service = client.get("/status").text.split("<main")[1]
-    for path in ("/log", "/runs", "/dispatches", "/audit", "/settings"):
+    for path in ("/log", "/runs", "/dispatches", "/audit", "/reviewers", "/settings"):
         assert 'aria-current="true">Service</a>' in client.get(path).text
         assert f'href="{path}"' in service and client.get(path).status_code == 200, path
 
@@ -2097,7 +2099,7 @@ def test_filter_boxes(client, github, db):
         "/needs-look": 1,
         "/security": 1,
     }
-    pages |= {"/me": 0, "/status": 0, "/queues": 0, "/settings": 0}
+    pages |= {"/me": 0, "/status": 0, "/queues": 0, "/reviewers": 0, "/settings": 0}
     for path, count in pages.items():
         assert client.get(path).text.count(" data-filter=") == count, path
     # The weight sorts by its number; `/me` has the time zone button of the script.

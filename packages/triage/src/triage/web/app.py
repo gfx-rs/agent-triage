@@ -658,7 +658,7 @@ def reviewers_post(page: Page) -> Response:
 
 # The fields of a reviewer that each maintainer can change.
 SWITCHES = ("paused", "apply_to_github", "inherit_assignments")
-REVIEWER_FIELDS = ("queue_limit", "schedule", *SWITCHES)
+REVIEWER_FIELDS = ("queue_limit", "timezone", "schedule", *SWITCHES)
 
 
 def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str]:
@@ -728,7 +728,15 @@ def queues(page: Page) -> Response:
     return page.render(
         "queues.html.jinja",
         reviewers=views.boards(page.db, page.cfg, store.now()),
+    )
+
+
+def reviewers(page: Page) -> Response:
+    return page.render(
+        "reviewers.html.jinja",
+        reviewers=assigner.reviewers(page.db, page.cfg),
         limit=assigner.limit("queue_limit"),
+        timezones=views.timezones(),
         schedules=views.SCHEDULE_NAMES,
         can_write=page.request.app.state.can_write,
     )
@@ -790,7 +798,7 @@ def me_token_delete(page: Page) -> Response:
 
 def me_post(page: Page) -> Response:
     """Save the fields of the body. A field that is not in the body keeps its value."""
-    body = {k: v for k, v in page.body.items() if k in (*REVIEWER_FIELDS, "timezone", "theme")}
+    body = {k: v for k, v in page.body.items() if k in (*REVIEWER_FIELDS, "theme")}
     return answer(save_reviewer(page, page.maintainer, body))
 
 
@@ -932,8 +940,9 @@ ROUTES = [
     ("GET", "/queues", queues, ALL),
     ("POST", "/queues/fill-all", fill_all, MAINTAINER),
     ("POST", "/queues/clear-all", clear_all, MAINTAINER),
-    ("POST", "/queues/reviewers", reviewers_post, MAINTAINER),
     ("POST", "/queues/{login}/fill", fill_for, MAINTAINER),
+    ("GET", "/reviewers", reviewers, MAINTAINER),
+    ("POST", "/reviewers", reviewers_post, MAINTAINER),
     ("GET", "/me", me, MAINTAINER),
     ("POST", "/me", me_post, MAINTAINER),
     ("POST", "/me/token", me_token, MAINTAINER),

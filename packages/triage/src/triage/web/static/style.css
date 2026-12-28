@@ -1075,7 +1075,23 @@ form.settings legend {
 }
 
 .reviewer-fields input[type="number"] {
-  width: 5rem;
+  width: 4.5rem;
+}
+
+.reviewer-fields select {
+  width: 10rem;
+}
+
+.reviewer-fields select[name$=".timezone"] {
+  width: 14rem;
+}
+
+.reviewer-fields thead th {
+  white-space: normal;
+}
+
+.reviewer-fields tbody tr:last-child th {
+  border-bottom: 0;
 }
 
 /* The save state of `app.js` after each field, in a fixed width so that nothing moves. */

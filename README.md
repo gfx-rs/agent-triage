@@ -64,7 +64,8 @@ For what config and settings are, see `DESIGN.md`, "Config".
 | `[defaults]`                           | The start values of the settings.                                                                       |
 | Web UI, `/settings`                    | The settings: priority, queue limit, dispatch hour, expiry, limits of the runs, GitHub writes.          |
 | Web UI, `/me`                          | Your own queue limit, time zone, refill days, pause, theme and switches for the assignments on GitHub.  |
-| Web UI, `/queues`                      | The same for each reviewer, but not the theme; fill or clear all queues.                                |
+| Web UI, `/reviewers`                   | The same for each reviewer, but not the theme.                                                          |
+| Web UI, `/queues`                      | Fill or clear all queues.                                                                               |
 
 ## Why it is safe
 
@@ -135,7 +136,7 @@ the service and its model runs. Each new reviewer starts paused: end the pause a
 scheduled dispatches.
 
 To write to GitHub, set up a GitHub App (below). Then turn on the label writes at `/settings`,
-"GitHub writes", and "Apply assignments to GitHub" of a reviewer at `/me` or `/queues`. A change
+"GitHub writes", and "Apply assignments to GitHub" of a reviewer at `/me` or `/reviewers`. A change
 applies at the next write, with no restart. To put the service on a server, see `deploy/README.md`.
 
 The daemon loop of the service refreshes the specs once a day (`docs_hours`).

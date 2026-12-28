@@ -45,7 +45,7 @@
 {% if maintainer %}
 {{ item("/security", "Security") }}
 {% if look %}{{ item("/needs-look", "Needs a look (" ~ look ~ ")") }}{% endif %}
-{{ item("/status", "Service", ("/log", "/runs", "/dispatches", "/audit", "/settings")) }}
+{{ item("/status", "Service", ("/log", "/runs", "/dispatches", "/audit", "/reviewers", "/settings")) }}
 {% endif %}
 </nav>
 </div>
