@@ -915,7 +915,8 @@ limits are in memory.
   change only in a push.
 - `usage` has at most one row; each good read replaces it. `daemon` has at most one row; each
   check-in replaces it.
-- The classification of a PR is its newest `ok` run, on any head.
+- The classification of a PR is its newest `ok` run on the current head. With none, it is its newest
+  `ok` run on another head. The other sections call it the newest `ok` run.
 - Each table is made with `CREATE TABLE IF NOT EXISTS`, so a changed table does not change in an old
   database. `store.init` adds the later columns `size_*` and `additions*` of `pr`, and
   `triage.assigner.init` the later columns `theme`, `schedule`, `resumed_at` and `apply_to_github`

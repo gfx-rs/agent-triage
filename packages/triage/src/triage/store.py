@@ -277,7 +277,7 @@ PUBLIC = (
 
 
 def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Row | None:
-    """Return the classification of a PR: its newest `ok` run, on any head.
+    """Return the classification of a PR: its newest `ok` run on the current head, else on any head.
 
     The row has the columns that the readers of a classification use, not the large texts, with
     `JUDGED`, `PUBLIC` and `dismissed`: true if its injection verdict is dismissed.
@@ -285,7 +285,9 @@ def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Ro
     query = (
         f"SELECT id, repo, number, head_sha, status, {JUDGED}, {PUBLIC},"
         f" dismissal.run_id IS NOT NULL AS dismissed FROM run {DISMISSAL}"
-        " WHERE repo = ? AND number = ? AND status = 'ok' ORDER BY id DESC"
+        " WHERE repo = ? AND number = ? AND status = 'ok'"
+        " ORDER BY head_sha = (SELECT head_sha FROM pr"
+        " WHERE pr.repo = run.repo AND pr.number = run.number) DESC, id DESC"
     )
     return db.execute(query, (repo, number)).fetchone()
 

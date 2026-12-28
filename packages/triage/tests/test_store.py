@@ -66,6 +66,16 @@ def test_classification_is_the_newest_ok_run_on_any_head(db):
     assert [r["id"] for r in store.runs(db, SLUG, 1)] == [first, first + 1]
 
 
+def test_classification_prefers_the_current_head(db):
+    """After a push back to an old head, its run counts, as no new run is due."""
+    add_pr(db)
+    run = add_run(db)
+    add_run(db, head="o" * 40)
+    assert store.classification(db, SLUG, 1)["id"] == run
+    new = add_run(db)
+    assert store.classification(db, SLUG, 1)["id"] == new
+
+
 @pytest.mark.parametrize(
     "pr,runs,state",
     [
