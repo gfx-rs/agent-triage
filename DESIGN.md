@@ -1237,7 +1237,10 @@ summary tells what it holds and how much.
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://avatars.githubusercontent.com; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 X-Content-Type-Options: nosniff
 Referrer-Policy: same-origin
+X-Robots-Tag: noindex
 ```
+
+There is no `robots.txt`: a crawler must read a page to find its `noindex`.
 
 Each login, but not of a bot, has its avatar, which the browser gets from
 `https://avatars.githubusercontent.com/<login>`. The service does not read it. The number and the

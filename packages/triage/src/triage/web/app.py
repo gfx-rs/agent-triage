@@ -48,6 +48,7 @@ HEADERS = [
     ),
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"same-origin"),
+    (b"x-robots-tag", b"noindex"),
 ]
 OAUTH_PATHS = ("/login", "/auth/callback")
 MAX_BODY_BYTES = 16 * 1024

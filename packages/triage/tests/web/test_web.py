@@ -847,6 +847,7 @@ def test_headers(client, github, db):
         ), r.url
         assert r.headers["x-content-type-options"] == "nosniff"
         assert r.headers["referrer-policy"] == "same-origin"
+        assert r.headers["x-robots-tag"] == "noindex"
     assert responses[-1].headers["cache-control"] == "no-store"
     assert client.get("/static/style.css").headers["cache-control"] == "no-cache"
     scripts = re.findall(r"<script.*?</script>", responses[-1].text)
