@@ -34,6 +34,7 @@ The repository is a uv workspace.
 | `triage/assigner/`        | `triage.assigner`: priority, pool, dispatches and assignments. Database only: no network, token or model.     |
 | `triage/web/`             | `triage.web`: the web UI. Reads the PR facts through the overseer. Starts no model run, holds no `Writer`.    |
 | The rest of `triage/`     | The overseer: all GitHub and model access, the CLI, the daemon loop and the service. Holds the GitHub writes. |
+| `.python-version`         | The Python of local use, CI and the server: the one of Ubuntu 26.04, so the server needs no other.            |
 | `packages/*/tests`        | Tests with fakes. No network, GitHub or model.                                                                |
 | `scripts/`                | Scripts that a person runs by hand. The service does not use them.                                            |
 | `var/`                    | Not in git: `triage.sqlite`, `docs/`, `git/` (mirrors), `lock`.                                               |
