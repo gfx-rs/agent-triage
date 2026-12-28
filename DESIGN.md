@@ -998,7 +998,6 @@ A PR is in the pool if each of these is true, checked in this order:
   access does not count while the **approval** of that reviewer waits: the newest review of the
   reviewer, less the `COMMENTED` ones, is `APPROVED`, and no reviewer with write access has reviewed
   the PR after it.
-- No person assigned somebody on GitHub, other than its author.
 - No reviewer with write access has `APPROVED` as the newest review, less the `COMMENTED` ones.
 - It does not wait on its author: no reviewer of `[[reviewer]]` has `CHANGES_REQUESTED` as the
   newest review, less the `COMMENTED` ones. A request of a person for that reviewer after the review
@@ -1008,7 +1007,9 @@ A PR is in the pool if each of these is true, checked in this order:
   (`REQUEST_AGE`).
 - The share of its category is above 0.
 
-A review of the author does not count. These rules have no effect on an assignment that exists.
+A review of the author does not count. These rules have no effect on an assignment that exists. A
+GitHub assignee alone does not keep a PR out of the pool: with "Inherit assignments" on, the `human`
+assignment does ("Sync").
 Failing CI and merge conflicts do not take a PR out of the pool. A PR whose newest run failed uses
 its newest `ok` run.
 

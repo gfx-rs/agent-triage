@@ -84,17 +84,6 @@ def test_a_review_after_an_approval_with_no_write_access(db, cfg, add_pr, add_ru
         assert reason(db, cfg, 1, now) == want, over
 
 
-def test_github_assignees(db, cfg, add_pr, add_run, now):
-    zed = {"login": "zed", "by": "zed", "at": "2026-12-12T00:00:00Z", "human": True}
-    author = zed | {"login": "CAROL"}
-    bot = {"login": "alice", "by": "triage-bot", "at": zed["at"], "human": False}
-    add_pr(1, assignees=[author, bot])
-    add_run(1)
-    assert reason(db, cfg, 1, now) is None
-    add_pr(1, assignees=[author, zed, bot, zed | {"login": "alice"}])
-    assert reason(db, cfg, 1, now) == "GitHub assignee zed, alice"
-
-
 def test_an_open_review_request(db, cfg, add_pr, add_run, now):
     ask = {"by": "carol", "reviewer": "dan", "human": True, "open": True}
     ask["at"] = "2026-11-26T12:00:01Z"

@@ -234,8 +234,8 @@ and when the reviewer presses "One more" or "Fill", a dispatch picks PRs from th
 reviewer with no write access approved goes first to one with write access. Each dispatch stores its
 seed and pool, so it can be replayed. On `/queue` and on a PR page, a maintainer can return a PR to
 the pool, which blocks its reviewer from it until a maintainer clears the block on the PR page,
-reassign it, or assign a PR. A PR that a person assigned on GitHub is not in the pool; with "Inherit
-assignments" on, it is in the queue of its assignee. If another maintainer reviews the PR first, its
+reassign it, or assign a PR. For a reviewer with "Inherit assignments" on, a PR that a
+person assigned to them on GitHub is in their queue. If another maintainer reviews the PR first, its
 reviewer transfers it to them or keeps it. For a reviewer with "Apply assignments to GitHub" on, the
 assignee and the review request on GitHub follow the assignments. `/queue/<login>` is the queue of
 another maintainer. See `DESIGN.md`, "Priority", "Pool" and "Assignment".

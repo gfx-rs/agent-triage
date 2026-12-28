@@ -87,10 +87,6 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
     ]
     if held:
         return f"{held[0]['state']} assignment of {held[0]['reviewer']}", None
-    assignees = [x["login"] for x in json.loads(pr["assignees"]) if x["human"]]
-    assignees = [x for x in assignees if x.lower() != pr["author"].lower()]
-    if assignees:
-        return f"GitHub assignee {', '.join(assignees)}", None
     for r, x in decisions(pr, cfg):
         if r.write and x["state"] == "APPROVED":
             return f"approved by {r.login} at {x['at']}", None

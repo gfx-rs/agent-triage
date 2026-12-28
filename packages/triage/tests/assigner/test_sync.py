@@ -198,17 +198,15 @@ def test_rule_6_only_for_a_reviewer_that_inherits(db, cfg, add_pr, add_run, now)
     query = "SELECT number, reviewer FROM assignment WHERE state = 'active' ORDER BY number"
     assert [tuple(r) for r in db.execute(query)] == [(1, "Bob"), (2, "Bob")]
     assert assigner.reviewer(db, cfg, "bob")["free"] == 1
-    # With the option off, the PRs are not in the pool and use no slot.
+    assert not assigner.pool(db, cfg, now)
+    # With the option off, the PRs are in the pool and use no slot.
     inherit(db, cfg, on=False)
     assigner.sync(db, cfg, now)
     ended = db.execute("SELECT id, end_reason FROM assignment WHERE state = 'ended'").fetchall()
     assert [a["end_reason"] for a in ended] == ["unassigned"] * 2
     assert reason(db, ended[0]["id"])[-1] == "rule 7: Bob does not inherit assignments"
     assert assigner.reviewer(db, cfg, "bob")["free"] == 3
-    assert [assigner.pool_reason(db, cfg, "o/r", n, now) for n in (1, 2)] == [
-        "GitHub assignee alice, bob",
-        "GitHub assignee bob",
-    ]
+    assert [e["number"] for e in assigner.pool(db, cfg, now)] == [1, 2]
 
 
 def test_rule_6_ends_nothing_over_the_limit(db, cfg, add_pr, add_run, now):
@@ -251,14 +249,14 @@ def test_rule_6_unknown_assign_event(db, cfg, add_pr, now):
 def test_a_fact_of_github_ends_no_dispatch_assignment(db, cfg, add_pr, add_run, now):
     request = {"by": "carol", "reviewer": "Bob", "at": SINCE, "human": True, "open": True}
     approval = {"by": "Bob", "at": SINCE, "state": "APPROVED", "head": "h"}
-    facts = ({"assignees": [human("bob")]}, {"requests": [request]}, {"reviews": [approval]})
+    facts = ({"requests": [request]}, {"reviews": [approval]})
     for n, over in enumerate(facts, 1):
         add_pr(n, **over)
         add_run(n)
         assert assigner.pool_reason(db, cfg, "o/r", n, now)
-    ids = [assign(db, n) for n in (1, 2, 3)]
+    ids = [assign(db, n) for n in (1, 2)]
     assigner.sync(db, cfg, now)
-    assert [get(db, i)["state"] for i in ids] == ["active"] * 3
+    assert [get(db, i)["state"] for i in ids] == ["active"] * 2
 
 
 def test_rule_7_unassigned(db, cfg, add_pr, now):
