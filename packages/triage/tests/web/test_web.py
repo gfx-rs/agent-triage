@@ -3032,19 +3032,20 @@ def test_board_marks_an_assignment_that_waits(client, github, db):
     assert "no co-reviewer yet" not in client.get(f"/pr/{REPO}/2").text
 
 
-def test_give_to_someone_else_and_clear_the_block(client, github, db):
+def test_return_and_clear_the_block(client, github, db):
     add_pr(db, 1)
     add_run(db, 1)
     a = add_assignment(db, 1, "alice")
     log_in(client, github, "Bob")
     token = csrf(client)
     page = client.get(f"/pr/{REPO}/1").text
-    assert f'data-act="/assignment/{a}/give-to-someone-else"' in page
-    assert post(client, f"/assignment/{a}/give-to-someone-else", {}, token).json() == {"ok": True}
+    assert page.count("/assignment/") == 2  # Return and Reassign.
+    assert post(client, f"/assignment/{a}/give-back", {}, token).json() == {"ok": True}
     page = client.get(f"/pr/{REPO}/1").text
-    assert f'{user("alice")}</b> <span class="badge bad">Blocked</span>' in page
+    assert f'{user("alice")}</b> <span class="badge">Returned</span>' in page
+    assert "cannot get it again" in page and 'data-label="Reason">returned</td>' in page
     assert f'data-act="/pr/{REPO}/1/unblock/alice"' in page
     assert post(client, f"/pr/{REPO}/1/unblock/alice", {}, token).json() == {"ok": True}
-    assert "Blocked</span>" not in client.get(f"/pr/{REPO}/1").text
+    assert "cannot get it again" not in client.get(f"/pr/{REPO}/1").text
     r = post(client, f"/pr/{REPO}/1/unblock/alice", {}, token)
     assert r.status_code == 422 and "alice is not blocked" in r.text

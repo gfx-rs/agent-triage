@@ -26,12 +26,8 @@ from .tables import (
 )
 
 
-def give_back(
-    db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime, *, block: bool = True
-) -> None:
+def give_back(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
     """End an assignment as `given_back`, which blocks the reviewer from the PR until `unblock`.
-
-    `block` has no effect. The routes of the web UI give it.
 
     For a `co` assignment, its partner waits for a new co-reviewer. Else its partner ends as
     `partner`, and the PR goes back to the pool.
