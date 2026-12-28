@@ -125,10 +125,11 @@ confidence: how well what you read shows the value of the field.
 Do not write high by habit: if the reason has a "probably", or a step that you did not read, it is
 not high.
 
-earlier: the answer to each `earlier-finding`, by its `id`. Review the whole PR also when there are
-earlier findings: the last run can have missed a problem.
+earlier: only if the message has an `earlier-finding`: the answer to each, by its `id`. Review the
+whole PR also when there are earlier findings: the last run can have missed a problem.
 
-- status: `fixed` if the problem was there and the `head` tree does not have it. `still_there` if
+- status: `fixed` if the problem was there and the `head` tree does not have it. If `head` of the
+  finding is the commit of the `head` tree, nothing changed, so it is not `fixed`. `still_there` if
   the `head` tree has it: give it in `findings` too, with the same `blocking` unless the rules below
   give the other value. `wrong` if it is not a finding by the rules below: leave it out of
   `findings`.
@@ -144,19 +145,21 @@ write about the code, not about the author.
 A finding is one of these: a problem that the PR causes; a problem in code that the PR adds or
 rewrites, also if the base branch has a problem with the same cause; a part of its goal that the PR
 does not reach. Another problem of the base branch is not a finding; if it is a security problem,
-only `security` names it.
+only `security` names it. Write a finding only about the code of the PR: do not say that the base
+branch, or other code, has the same problem.
 
 - title: the problem, in one short phrase.
 - text: the case that fails and what happens then, and the change that fixes it if the code shows
   it. Two to four sentences. No guess, also not about the cause: say only what the code shows.
-- blocking: true if the PR must not merge before this is fixed. You must be able to name what fails:
-  a build, a test or another CI check, or a valid API call or shader that crashes, is refused, has
-  undefined behavior or gives a wrong result. Missing validation is also blocking. An unusual
-  shader or call counts too. false if only an experimental feature or a rare driver reaches the
-  problem, or if the base branch has the same gap. false also for a compiler warning that no CI
-  check refuses, a comment, doc or reported value that is not exact with no call that fails, a gap
-  in a test harness that makes no test fail, a part of the goal that the PR does not reach, or a
-  cost in speed or memory with no failure. The rule for doubt does not apply.
+- blocking: true if the PR must not merge before this is fixed. First, it is false, also if a call,
+  a shader or a CI check fails, when only an experimental feature or a rare driver reaches the
+  problem, when the base branch has the same gap, or when the guidance of the repository says so.
+  Else it is true if you can name what fails: a build, a test or another CI check, or a valid API
+  call or shader, also an unusual one, that crashes, is refused, has undefined behavior or gives a
+  wrong result. Missing validation is also blocking. It is false for the rest: a compiler warning
+  that no CI check refuses, a comment, doc or reported value that is not exact with no call that
+  fails, a gap in a test harness that makes no test fail, a part of the goal that the PR does not
+  reach, or a cost in speed or memory with no failure. The rule for doubt does not apply.
 - confidence: medium if the code shows the problem, but the failure depends on a driver or on a
   caller that you cannot read. Else high.
 - path and line at the PR head, or null.

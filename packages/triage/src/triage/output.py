@@ -150,10 +150,7 @@ def validate(
     if errs := errors(schema, raw):
         return None, errs, []
     v, cuts = copy.deepcopy(raw), []
-    earlier = v.get("earlier", {}).values()
-    if sum(e["status"] == "still_there" for e in earlier) > len(v["findings"]):
-        return None, ["findings: an earlier finding that is still there is missing"], []
-    for e in earlier:
+    for e in v.get("earlier", {}).values():
         e["reason"] = _cut(e["reason"], TEXT_CAP, "earlier.reason", cuts)
     for f in v["findings"]:
         clean_place(f, cuts)

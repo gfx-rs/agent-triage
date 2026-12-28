@@ -10,8 +10,9 @@
   `base` tree.
 
 Missing tests and missing changelog entries are not findings. A direct edit of `CHANGELOG.md` is a
-finding that does not block: the entry must be a fragment in `changelog.d/`. It is not a finding if
-the PR prepares a release, or if the `base` tree has no `changelog.d/`.
+finding that does not block, also if the changelog check fails: the entry must be a fragment in
+`changelog.d/`. It is not a finding if the PR prepares a release, or if the `base` tree has no
+`changelog.d/`.
 
 ## Serious fix
 

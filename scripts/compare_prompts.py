@@ -120,14 +120,17 @@ def main(argv: list[str] | None = None) -> None:
     runs = [source.execute(query, (n,)).fetchone() for n in ids]
     if None in runs:
         raise SystemExit(f"run {ids[runs.index(None)]} is not an ok run that reviewed a PR")
-    token = os.environ.get("GH_READ_TOKEN") or github.token()
+    if not (token := os.environ.get("GH_READ_TOKEN")):
+        print("GH_READ_TOKEN is not set, so the tools get a token that can possibly write")
+        token = github.token()
     with contextlib.closing(store.connect(args.new)) as db:
         store.init(db)
         for slug, number in {(r["repo"], r["number"]) for r in runs}:
             query = "SELECT * FROM pr WHERE repo = ? AND number = ?"
             store.insert(db, "pr", dict(source.execute(query, (slug, number)).fetchone()))
     # As Ctrl-C, so that no `claude` process stays.
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, signal.default_int_handler)
     done = []
     print(f"{'run':34} {'findings':>12} {'blocking':>12} {'cost in $':>18}")
     with ThreadPoolExecutor(args.at_once) as pool:
@@ -146,6 +149,7 @@ def main(argv: list[str] | None = None) -> None:
                 print(line(name, *done[-1]), flush=True)
         except BaseException:
             claude.STOP.set()
+            pool.shutdown(wait=False, cancel_futures=True)
             raise
     totals = [[sum(x) for x in zip(*side, strict=True)] for side in zip(*done, strict=True)]
     if done:

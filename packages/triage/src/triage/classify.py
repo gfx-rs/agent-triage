@@ -356,7 +356,7 @@ def prepare(
     overlap = document.overlapping(number, changed, others)
     trees = {
         "base": (Tree(git_dir, base), f"{repo.slug} at the tip of {pr['baseRefName']}"),
-        "head": (Tree(git_dir, head), "the head of the PR"),
+        "head": (Tree(git_dir, head), f"the head of the PR, commit {head}"),
     }
     activity.step("Fetch the dependencies")
     trees |= deps(cfg, git_dir, base) | pins(cfg, repo, git_dir, base)

@@ -886,7 +886,7 @@ def _section_title(kind: str, meta: dict) -> str:
     """A short name of a section from its metadata: the path of a file or thread, the author of
     a comment or review.
     """
-    if "path" in meta:
+    if meta.get("path"):
         line = meta.get("line")
         return f"{meta['path']}:{line}" if isinstance(line, int) else str(meta["path"])
     if "author" in meta:

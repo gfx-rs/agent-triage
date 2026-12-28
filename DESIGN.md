@@ -78,7 +78,7 @@ Nothing else: not the reviewers, the weights, the queues, the rest of other runs
   "needs a human look" list.
 - The texts of its output. Most are public ("Public view").
 - The next run of the PR, through its findings. A steered run can invent a finding or leave one out.
-  The next run gets the findings as untrusted data, also of a run with an injection verdict, and
+  The next run gets the findings as untrusted data, but not of a run with an injection verdict, and
   must read the code before it answers. Its own output has the same limits as any other.
 
 ### Why the MCP server is safe
@@ -608,9 +608,10 @@ U+2029, U+0085). Each part:
   holds the first 50 entries of `omitted` whose path has at most 300 characters, and
   `omitted_count`, which counts all. `complete` is true only if `omitted` is empty.
 - `earlier_findings`: each finding of the newest `ok` run that reviewed the PR and has no injection
-  verdict (`store.last_findings`), on any head: the title, the text, the place, `blocking`, and the head of
-  that run. No other field of that run goes in, so that `security` and `injection` cannot get into a
-  public text. `max_output_tokens` of that run bounds the size.
+  verdict (`store.last_findings`), on any head, at most 50 with the blocking ones first: the title,
+  the text, the place, `blocking`, and the head of that run. No other field of that run goes in, so
+  that `security` and `injection` cannot get into a public text. The schema grows with each finding,
+  and it is one argument of `claude`, which Linux limits.
 
 ## Model process
 
@@ -776,15 +777,17 @@ uses it. A field that is not marked private is public ("Public view").
   disagree.
 - `earlier`: the answer comes from the code, and an earlier finding is no fact. A finding that is
   `still_there` is also in `findings`, with the same `blocking` unless the rules give the other
-  value. One that is `wrong` is dropped. The run still reviews the whole PR.
-- `findings`: a code review for the author, with no limit on the count. A finding is a problem
-  that the PR causes; a problem in code that it adds or rewrites, also if the base branch has a
-  problem with the same cause; or a part of its goal that it does not reach. Another security problem
-  of the base branch is only in `security`. A problem that a maintainer rejected in the conversation
-  is not a finding.
+  value. Two with one cause can become one finding, so code does not compare the counts. One that is
+  `wrong` is dropped. The run still reviews the whole PR.
+- `findings`: a code review for the author, with no limit on the count. A finding is a problem that
+  the PR causes; a problem in code that it adds or rewrites, also if the base branch has a problem
+  with the same cause; or a part of its goal that it does not reach. Another security problem of the
+  base branch is only in `security`. A problem that a maintainer rejected in the conversation is not
+  a finding. The text does not tell that the base branch or other code has the same problem.
 - `blocking`: do not merge before this is fixed. It is true for a problem that makes a CI check, a
   valid API call or a shader fail, and for missing validation. It is false if only an experimental
-  feature or a rare driver reaches the problem, or if the base branch has the same gap.
+  feature or a rare driver reaches the problem, if the base branch has the same gap, or if the
+  guidance says so.
 - `related`: `blocked_by` is an open issue or PR without which this PR cannot build, work or merge.
   `superseded_by` is also a merged PR that already makes the same change.
 - `authorship`: only what the PR states: the description, the comments of the author and the commit
@@ -817,9 +820,8 @@ the rule once, and the prompt of `gfx-rs/wgpu-native` does not state it.
 Validation:
 
 1. The output must match the schema, which is made for each run. `earlier` requires each `id` of the
-   input. The output is invalid if it has fewer findings than `still_there` answers. `tags[].label` is an enum of the
-   free tags, `drop[].label` an enum of `pr.path_labels`, and `related[].repo` an enum of
-   `readable`.
+   input. `tags[].label` is an enum of the free tags, `drop[].label` an enum of `pr.path_labels`,
+   and `related[].repo` an enum of `readable`.
 2. Each text goes on one line, cut at its cap with `…`. A control character becomes a space. Format
    characters (such as bidi controls), surrogates, private use and unassigned characters go. An
    empty `summary` makes the output invalid.

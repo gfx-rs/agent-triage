@@ -282,9 +282,15 @@ def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Ro
     return db.execute(query, (repo, number)).fetchone()
 
 
+# The most findings of a run that the next run gets. The schema grows with each. `claude` gets the
+# schema as one argument, which has a maximum size on Linux.
+EARLIER_CAP = 50
+
+
 def last_findings(db: sqlite3.Connection, repo: str, number: int) -> list[dict]:
     """Return the findings of the newest `ok` run of a PR that is `reviewed` (`PUBLIC`) and has no
-    injection verdict, on any head. Each has the commit of that run as `head`.
+    injection verdict, on any head: at most `EARLIER_CAP`, the blocking ones first. Each has the
+    commit of that run as `head`.
     """
     query = (
         f"SELECT head_sha, output, {PUBLIC} FROM run"
@@ -293,7 +299,7 @@ def last_findings(db: sqlite3.Connection, repo: str, number: int) -> list[dict]:
     )
     run = db.execute(query, (repo, number)).fetchone()
     findings = json.loads(run["output"])["findings"] if run else []
-    return [f | {"head": run["head_sha"]} for f in findings]
+    return [f | {"head": run["head_sha"]} for f in findings[:EARLIER_CAP]]
 
 
 def clean(text: str) -> str:

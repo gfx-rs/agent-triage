@@ -83,6 +83,10 @@ def test_last_findings_are_of_the_newest_ok_run_that_reviewed_the_pr(db):
     reviewed("d", injection=True)
     add_run(db, status="failed")
     assert store.last_findings(db, SLUG, 1) == [{"title": "b", "head": "o" * 40}]
+    many = {"findings": [{"title": str(n)} for n in range(60)], "injection": {"verdict": False}}
+    add_run(db, output=json.dumps(many), schema='{"blocking"}')
+    titles = [f["title"] for f in store.last_findings(db, SLUG, 1)]
+    assert titles == [str(n) for n in range(store.EARLIER_CAP)]
 
 
 def test_classification_prefers_the_current_head(db):

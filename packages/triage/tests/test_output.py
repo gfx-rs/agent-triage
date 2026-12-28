@@ -76,9 +76,8 @@ def test_each_earlier_finding_needs_an_answer():
     assert check([], f1="fixed")[1] == ["earlier: '2' is a required property"]
     assert check([], f1="fixed", f2="gone")[0] is None
     assert output.validate(output_value(), schema, doc(), set())[0] is None
-    # A finding that is still there cannot go away.
-    missing = ["findings: an earlier finding that is still there is missing"]
-    assert check([finding()], f1="still_there", f2="still_there") == (None, missing)
+    # Two earlier findings with one cause can become one finding.
+    assert check([finding()], f1="still_there", f2="still_there")[1] == []
 
 
 def test_validate_keeps_valid_output():
