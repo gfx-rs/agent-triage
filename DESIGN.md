@@ -393,6 +393,9 @@ The daemon logs each scheduled dispatch, with its picks, and each sleep.
 - A network error, an HTTP 401, 403 or 429 from GitHub, a GraphQL `RATE_LIMITED` error, an error of
   the GitHub App or a missing program stops the poll. If it comes before the run row, it writes no
   run; else the run ends as `failed`. `poll` and `run` exit; the daemon logs it and sleeps.
+- A read timeout of GitHub in a run also stops the poll, but it always stores a failed run. So a PR
+  that always times out gets at most `max_failures` tries in `retriage_hours`, and does not hold the
+  runs of the others.
 - An error of the label write of a run, of any kind, is logged, and the run ends as
   `ok` (see "Runs", step 7).
 - When an error stops the poll, no more runs start. The runs in flight finish (except at Ctrl-C),

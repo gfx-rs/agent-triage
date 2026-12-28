@@ -14,6 +14,8 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
+
 from triage_mcp import git as mcp_git
 from triage_mcp.server import Context, Tree
 
@@ -167,7 +169,8 @@ def run(
     `labels.applied` false.
 
     A failure of this PR stores a failed run and raises `Failed`. An error that `github.stops`
-    raises as it is; it stores no run, or marks the started run failed. A `ClaudeError` of the CLI
+    raises as it is; it stores no run, or marks the started run failed. A read timeout always
+    stores a failed run, because it can be of this PR. A `ClaudeError` of the CLI
     itself, such as a lost login, stores a failed run with the error prefix `store.CLI_ERROR` and
     raises as it is.
     """
@@ -176,7 +179,8 @@ def run(
     try:
         run_id = _run(db, cfg, client, read_token, writer, pr, trigger, state)
     except Exception as e:
-        if github.stops(e) and state["run_id"] is None:
+        slow = isinstance(e, httpx.ReadTimeout)
+        if github.stops(e) and not slow and state["run_id"] is None:
             raise
         cli = isinstance(e, claude.ClaudeError) and not isinstance(e, claude.TaskError)
         text = str(e) if isinstance(e, Failed) else f"{type(e).__name__}: {e}"

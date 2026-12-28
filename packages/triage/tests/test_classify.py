@@ -471,6 +471,19 @@ def test_failures(cfg, db, setup, monkeypatch):
     assert runs(db)[-1]["status"] == "ok"
 
 
+@pytest.mark.parametrize("error,rows", [(httpx.ReadTimeout, 1), (httpx.ConnectError, 0)])
+def test_only_a_read_timeout_before_the_model_stores_a_run(cfg, db, monkeypatch, error, rows):
+    add_pr(db)
+
+    def pull_request(*args):
+        raise error("no answer")
+
+    monkeypatch.setattr(github, "pull_request", pull_request)
+    with pytest.raises(error):
+        run(db, cfg)
+    assert [r["error"] for r in runs(db)] == ["ReadTimeout: no answer"][:rows]
+
+
 @pytest.mark.parametrize("error", [claude.Stopped, KeyboardInterrupt])
 def test_a_stop_leaves_the_run_running(cfg, db, setup, error):
     """`daemon.interrupt` ends the run at the next start."""
