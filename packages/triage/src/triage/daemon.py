@@ -3,6 +3,7 @@
 import contextlib
 import json
 import logging
+import math
 import sqlite3
 import threading
 import time
@@ -26,6 +27,8 @@ USAGE_REREAD = timedelta(seconds=30)
 # The longest time in seconds that `make_runs` blocks. Python runs the handler of a SIGINT that a
 # worker thread gets only in the main thread, and only when it wakes.
 TICK = 0.1
+# The seconds between two looks for a new request while workers are free and runs are in flight.
+REQUEST_SECONDS = 2
 # True while the usage limits hold the runs, so that only a change is logged.
 _held = False
 # The minutes in which each step of the daemon must check in again. Each run handed out is a
@@ -316,7 +319,9 @@ def make_runs(
                     if not running:
                         break
                     # A request can come while the last runs are in flight.
-                    new, running = _collect(running, len(running) - 1, order, progress)
+                    new, running = _collect(
+                        running, len(running) - 1, order, progress, REQUEST_SECONDS
+                    )
                     errors += new
                     continue
                 pr, trigger = found
@@ -379,19 +384,22 @@ def _log_header(db: sqlite3.Connection, cfg: Config, todo: list, max_runs: int |
     _held = bool(store.usage_holds(db, now))
 
 
-def _collect(running: set, keep: int, order: dict, progress) -> tuple[list, set]:
-    """Wait until at most `keep` runs of `running` are in flight, in steps of `TICK`. Call
-    `progress()` at each step.
+def _collect(
+    running: set, keep: int, order: dict, progress, seconds: float = math.inf
+) -> tuple[list, set]:
+    """Wait until at most `keep` runs of `running` are in flight, but at most `seconds`, in steps of
+    `TICK`. Call `progress()` at each step.
 
     Return the errors of the finished runs in hand-out order (`order`), and the runs in flight.
     """
     done = set()
+    end = time.monotonic() + seconds
     while True:
         progress()
         finished, running = wait(running, TICK if len(running) > keep else 0, FIRST_COMPLETED)
         done |= finished
         activity.advance(len(finished))
-        if len(running) <= keep:
+        if len(running) <= keep or time.monotonic() >= end:
             errors = [f.exception() for f in sorted(done, key=order.get)]
             return [e for e in errors if e is not None], running
 

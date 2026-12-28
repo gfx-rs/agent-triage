@@ -459,7 +459,8 @@ Due runs go in this order: by trigger (`manual`, `first`, `retry`, `head`), then
 `manual` and by ready time for the others, oldest first. A poll hands them out in this order to at
 most `max_concurrent_runs` (a setting) runs at one time, so at most that many `claude` processes
 run. The poll reads the setting and the due runs before each hand-out, so a change of the setting
-applies at the next run start, and a new request goes next. The poll ends when no due run is left
+applies at the next run start, and a new request goes next: with a free worker, it starts in some
+seconds (`daemon.REQUEST_SECONDS`). The poll ends when no due run is left
 and none is in flight. It makes one run of a PR, and one more for each request, so a failed run is
 tried again in the next poll. `--max-runs` counts the runs handed out. Two runs, or a run and
 `triage run --dry-run`, can use the same mirror: an `flock` of `<mirror>.lock` lets one fetch (and

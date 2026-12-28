@@ -817,6 +817,28 @@ def test_daemon_loop(cfg, db, monkeypatch):
     assert usage_errors == [None] + ["codexbar is not on PATH"] * 6
 
 
+def test_a_request_does_not_wait_for_a_run_in_flight(cfg, db, fakes, monkeypatch):
+    monkeypatch.setattr(daemon, "REQUEST_SECONDS", 0.1)
+    set_runs(db, cfg, 2)
+    add_pr(db, 1)
+    add_pr(db, 2)
+    add_run(db, 2)
+    started = threading.Event()
+
+    def hook(number):
+        if number == 1:
+            with contextlib.closing(store.connect(store.path(cfg))) as own:
+                request(own, 2, store.ts(NOW))
+            # The run of #1 ends only after the start of the run of #2.
+            assert started.wait(5)
+        else:
+            started.set()
+
+    fakes.hook = hook
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
+    assert fakes.runs == [(1, "first"), (2, "manual")]
+
+
 def test_the_daemon_reads_each_open_pr_again_at_its_start(cfg, db, fakes, monkeypatch):
     add_pr(db, 1, additions=5)
     add_pr(db, 2, additions=5, state="closed")
