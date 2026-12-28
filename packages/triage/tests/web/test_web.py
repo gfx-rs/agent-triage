@@ -1518,13 +1518,28 @@ def test_maintainer_pages(client, github, db):
     assert f"{MARK}excluded" in client.get("/dispatches/1").text
     assert client.get("/run/99").status_code == 404
     assert client.get(f"/pr/{REPO}/99").status_code == 404
-    # The nav has each page as a plain item, with no menu.
-    nav = re.search(r"<nav[^>]*>(.*?)</nav>", client.get("/").text, re.S).group(1)
-    assert re.findall(r'<a href="([^"]+)"', nav) == [
-        *["/", "/queue", "/queues", "/security", "/needs-look", "/status"],
-        *["/log", "/runs", "/dispatches", "/audit", "/settings"],
-    ]
-    assert "<details" not in nav
+
+
+def nav(client):
+    """The path and the name of each item of the header."""
+    items = re.search(r"<nav[^>]*>(.*?)</nav>", client.get("/").text, re.S)[1]
+    return re.findall(r'<a href="([^"]+)"[^>]*>([^<]+)</a>', items)
+
+
+def test_header(client, github, db):
+    public = [("/", "PRs"), ("/queues", "Queues")]
+    assert nav(client) == public
+    log_in(client, github, "mallory")
+    assert nav(client) == public
+    log_in(client, github)
+    mine = [("/", "PRs"), ("/queue", "My queue"), ("/queues", "Queues"), ("/security", "Security")]
+    assert nav(client) == [*mine, ("/status", "Service")]
+    # PR 2 has an injection, and PR 3 has three failed runs.
+    seed_private(db)
+    assert nav(client) == [*mine, ("/needs-look", "Needs a look (2)"), ("/status", "Service")]
+    service = client.get("/status").text.split("<main")[1]
+    for path in ("/log", "/runs", "/dispatches", "/audit", "/settings"):
+        assert f'href="{path}"' in service and client.get(path).status_code == 200, path
 
 
 def test_curves(db):

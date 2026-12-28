@@ -1,9 +1,16 @@
 {% extends "base.html.jinja" %}
 {% from "macros.html.jinja" import JOB, ago, soon, run_link, pr_link with context %}
-{% block title %}Status{% endblock %}
+{% block title %}Service{% endblock %}
 {% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block main %}
-<h1>Status</h1>
+<h1>Service</h1>
+<div class="actions">
+<a class="btn small" href="/log">Log</a>
+<a class="btn small" href="/runs">Runs</a>
+<a class="btn small" href="/dispatches">Dispatches</a>
+<a class="btn small" href="/audit">Audit</a>
+<a class="btn small" href="/settings">Settings</a>
+</div>
 <div data-live="system">
 <div class="stats">
 <div class="stat"><b>{{ system.pool }}</b><span>PRs in the pool</span></div>

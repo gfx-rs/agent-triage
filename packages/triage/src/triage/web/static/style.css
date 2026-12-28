@@ -1701,12 +1701,6 @@ ul.reviewers .acts {
   margin-left: 0.5rem;
 }
 
-nav .sep {
-  width: 1px;
-  margin: 0.3rem 0.4rem;
-  background: var(--border-strong);
-}
-
 .formula {
   margin: 0;
   text-align: center;

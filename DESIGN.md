@@ -1173,6 +1173,10 @@ A Starlette app, with Jinja2 templates (autoescape on), one CSS file and one scr
 script. Each POST comes from the script. `triage serve --port N` serves the app with uvicorn on
 `127.0.0.1`, or on the address of `--host`, and trusts the proxy headers only from `127.0.0.1`.
 
+The header links to "PRs" and "Queues", and for a maintainer also to "My queue", "Security", "Needs a
+look" with its count while it has items, and "Service" (`/status`). "Service" links to `/log`,
+`/runs`, `/dispatches`, `/audit` and `/settings`.
+
 Pages do not cut text. Long text wraps. Long or secondary content is in a closed `<details>` whose
 summary tells what it holds and how much.
 

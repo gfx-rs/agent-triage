@@ -44,14 +44,8 @@
 {{ item("/queues", "Queues") }}
 {% if maintainer %}
 {{ item("/security", "Security") }}
-{% if look or path == "/needs-look" %}{{ item("/needs-look", "Needs a look") }}{% endif %}
-<span class="sep"></span>
-{{ item("/status", "Status") }}
-{{ item("/log", "Log") }}
-{{ item("/runs", "Runs") }}
-{{ item("/dispatches", "Dispatches") }}
-{{ item("/audit", "Audit") }}
-{{ item("/settings", "Settings") }}
+{% if look %}{{ item("/needs-look", "Needs a look (" ~ look ~ ")") }}{% endif %}
+{{ item("/status", "Service") }}
 {% endif %}
 </nav>
 </div>
