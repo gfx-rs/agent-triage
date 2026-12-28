@@ -25,22 +25,10 @@ dev = [
 [[package]]
 name = "agent-docs"
 version = "0.1.0"
-source = { editable = "../agent-docs" }
+source = { git = "https://github.com/cwfitzgerald/wgpu?subdirectory=agent-docs&rev=3d4f5ea77c20e53d7405166b8851f0919af1ebfa#3d4f5ea77c20e53d7405166b8851f0919af1ebfa" }
 dependencies = [
     { name = "httpx" },
     { name = "pdfplumber" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "httpx", specifier = ">=0.28" },
-    { name = "pdfplumber", specifier = ">=0.11" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "ruff", specifier = ">=0.11" },
 ]
 
 [[package]]
@@ -1156,7 +1144,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agent-docs", editable = "../agent-docs" },
+    { name = "agent-docs", git = "https://github.com/cwfitzgerald/wgpu?subdirectory=agent-docs&rev=3d4f5ea77c20e53d7405166b8851f0919af1ebfa" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "itsdangerous", specifier = ">=2.2" },
     { name = "jinja2", specifier = ">=3.1" },
