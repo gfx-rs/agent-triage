@@ -1,4 +1,4 @@
-"""`triage`: the service, one poll, one run on one PR, the doc store, or the label
+"""`triage`: the service or a part of it, one poll, one run on one PR, the doc store, or the label
 descriptions."""
 
 import argparse
@@ -33,14 +33,14 @@ SECRETS = ("TRIAGE_APP_KEY", "TRIAGE_OAUTH_CLIENT_SECRET", "TRIAGE_SESSION_SECRE
 
 
 def _lock(cfg):
-    """Lock `var/` for one `serve`, `poll` or `run`. The lock holds until it closes."""
+    """Lock `var/` for one `serve`, `work`, `poll` or `run`. The lock holds until it closes."""
     cfg.var.mkdir(parents=True, exist_ok=True)
     lock = (cfg.var / "lock").open("w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.close()
-        raise SystemExit("another `triage serve`, `poll` or `run` runs") from None
+        raise SystemExit("another `triage serve`, `work`, `poll` or `run` runs") from None
     return lock
 
 
@@ -101,27 +101,47 @@ def _labels(cfg, client) -> None:
                 print(f"{repo.slug}: {tag.label}\n- {old}\n+ {tag.description}")
 
 
-def _serve(cfg, client, read_token, writer, env, args) -> None:
-    """Serve the web UI and, without `--web-only`, run the daemon loop and the push loop."""
+def _loops(cfg, client, read_token, writer) -> tuple[tuple, dict]:
+    """The wakes and the loops of the service. From now on, the activity keeps the log lines."""
     logging.getLogger().addHandler(activity.Handler())
-    wake, wake_push = threading.Event(), threading.Event()
-    app = create_app(
-        cfg,
-        store.path(cfg),
-        client,
-        env=env,
-        dev_login=args.dev_login,
-        can_write=writer.token is not None,
-    )
-    loops = {
-        "daemon": functools.partial(
-            service.run_loop, cfg, client, read_token, writer, wake, wake_push
-        ),
+    wakes = wake, wake_push = threading.Event(), threading.Event()
+    return wakes, {
+        "daemon": functools.partial(service.run_loop, cfg, client, read_token, writer, *wakes),
         "push": functools.partial(service.run_push, cfg, client, writer, wake_push),
         "watch": functools.partial(service.run_watch, cfg, wake, wake_push),
     }
-    wakes = (wake, wake_push)
-    service.serve(app, args.host, args.port, wakes, {} if args.web_only else loops)
+
+
+def _serve(cfg, client, read_token, writer, env, args) -> None:
+    """Serve the web UI, and run the loops."""
+    can_write = writer.token is not None
+    path, login = store.path(cfg), args.dev_login
+    app = create_app(cfg, path, client, env=env, dev_login=login, can_write=can_write)
+    service.serve(app, args.host, args.port, *_loops(cfg, client, read_token, writer))
+
+
+def _web(cfg, env, args) -> None:
+    """Serve the web UI, on the database of a `work` or a `serve`.
+
+    It takes no lock, so it makes no step of the schema: raise `SystemExit` if the schema version is
+    not the one of this code.
+    """
+    path, found = store.path(cfg), 0
+    if path.exists():
+        with contextlib.closing(store.connect(path)) as db:
+            if (found := store.version(db)) == len(store.STEPS):
+                # The config can have a reviewer that the database does not have yet.
+                assigner.init(db, cfg)
+    if found != len(store.STEPS):
+        raise SystemExit(
+            f"the database has schema version {found}, this code needs {len(store.STEPS)}:"
+            " start `triage work` or `serve` first"
+        )
+    token = os.environ.get("GH_READ_TOKEN") or github.token()
+    client = github.Client(lambda: token)
+    can_write = bool(os.environ.get("TRIAGE_APP_CLIENT_ID"))
+    app = create_app(cfg, path, client, env=env, dev_login=args.dev_login, can_write=can_write)
+    service.serve(app, args.host, args.port, (), {})
 
 
 def _dry_run(cfg, client, args) -> None:
@@ -157,17 +177,19 @@ def _parallel(text: str) -> int:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="triage")
     sub = p.add_subparsers(dest="command", required=True)
-    serve = sub.add_parser("serve", help="serve the web UI, and poll and assign in a loop")
-    serve.add_argument("--host", default="127.0.0.1", help="the address to listen on")
-    serve.add_argument("--port", type=int, default=8000, help="the port")
-    serve.add_argument(
-        "--dev-login",
-        metavar="LOGIN",
-        help="log in each request as LOGIN, a reviewer; no OAuth, for local development",
-    )
-    serve.add_argument(
-        "--web-only", action="store_true", help="no loop, no model run and no GitHub write"
-    )
+    for name, text in (
+        ("serve", "serve the web UI, and poll and assign in a loop"),
+        ("web", "serve only the web UI: no model run and no GitHub write"),
+    ):
+        serve = sub.add_parser(name, help=text)
+        serve.add_argument("--host", default="127.0.0.1", help="the address to listen on")
+        serve.add_argument("--port", type=int, default=8000, help="the port")
+        serve.add_argument(
+            "--dev-login",
+            metavar="LOGIN",
+            help="log in each request as LOGIN, a reviewer; no OAuth, for local development",
+        )
+    sub.add_parser("work", help="only poll and assign in a loop, with no web UI")
     poll = sub.add_parser("poll", help="refresh the PR facts and make the due runs, once")
     poll.add_argument(
         "--max-runs", type=_runs, metavar="N", help="make at most N runs in this poll"
@@ -197,6 +219,9 @@ def main(argv: list[str] | None = None) -> None:
         if failed := docs.build(cfg):
             raise SystemExit(f"the fetch of these docs failed: {', '.join(failed)}")
         return None
+    if args.command == "web":
+        # With no key of the GitHub App.
+        return _web(cfg, os.environ | secrets, args)
     if app := github_app.tokens([r.slug for r in cfg.repos], secrets["TRIAGE_APP_KEY"]):
         read_token, write_token = app
     else:
@@ -223,6 +248,8 @@ def main(argv: list[str] | None = None) -> None:
             elif args.command == "poll":
                 parallel = args.max_concurrent_runs
                 daemon.poll(db, cfg, client, read_token, writer, args.max_runs, parallel)
+            elif args.command == "work":
+                service.work(*_loops(cfg, client, read_token, writer))
             else:
                 _serve(cfg, client, read_token, writer, os.environ | secrets, args)
         finally:

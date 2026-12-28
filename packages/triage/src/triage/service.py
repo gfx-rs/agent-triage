@@ -1,15 +1,17 @@
-"""The service: the web UI in the main thread, and the daemon loop, the push loop and the watch in
-one background thread each.
+"""The service: the web UI, and the daemon loop, the push loop and the watch in a background thread
+each. `serve` runs all in one process, or only the web UI. `work` runs only the loops.
 
 See DESIGN.md, "Processes".
 """
 
 import contextlib
+import functools
 import logging
 import multiprocessing
 import signal
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Collection, Mapping
 
 import uvicorn
@@ -107,6 +109,31 @@ def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) ->
         db.execute("DELETE FROM activity")
 
 
+def _stop(wakes: Collection[threading.Event]) -> None:
+    claude.STOP.set()
+    for wake in wakes:
+        wake.set()
+
+
+@contextlib.contextmanager
+def _running(wakes: Collection[threading.Event], loops: Mapping[str, Callable[[], None]]):
+    """Run each of `loops` in a thread of its name during the block, which gets the threads. Then
+    set `claude.STOP` and each of `wakes`, and join the threads."""
+    threads = [threading.Thread(target=loop, name=name) for name, loop in loops.items()]
+    try:
+        for thread in threads:
+            thread.start()
+        yield threads
+    finally:
+        _stop(wakes)
+        for thread in threads:
+            while thread.is_alive():
+                # The workers of a doc build do not see `claude.STOP`.
+                for worker in multiprocessing.active_children():
+                    worker.terminate()
+                thread.join(0.5)
+
+
 def serve(
     app,
     host: str,
@@ -115,33 +142,24 @@ def serve(
     loops: Mapping[str, Callable[[], None]],
 ) -> None:
     """Serve `app`, with each of `loops` in a background thread of its name, until SIGINT, SIGTERM
-    or SIGHUP. Then set `claude.STOP` and each of `wakes`, and join the threads."""
-
-    def stop() -> None:
-        claude.STOP.set()
-        for wake in wakes:
-            wake.set()
-
+    or SIGHUP. Then stop the loops (`_running`)."""
     config = uvicorn.Config(
         app, host=host, port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1"
     )
     logging.getLogger("uvicorn.access").addFilter(_not_activity)
-    server = _Server(config, stop)
+    server = _Server(config, functools.partial(_stop, wakes))
     # uvicorn handles the other two. With `nohup`, SIGHUP stays ignored.
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
         signal.signal(signal.SIGHUP, server.handle_exit)
-    threads = [threading.Thread(target=loop, name=name) for name, loop in loops.items()]
-    try:
-        for thread in threads:
-            thread.start()
-        # uvicorn raises the signal again when the server has stopped.
-        with contextlib.suppress(KeyboardInterrupt):
-            server.run()
-    finally:
-        stop()
-        for thread in threads:
-            while thread.is_alive():
-                # The workers of a doc build do not see `claude.STOP`.
-                for worker in multiprocessing.active_children():
-                    worker.terminate()
-                thread.join(0.5)
+    # uvicorn raises the signal again when the server has stopped.
+    with _running(wakes, loops), contextlib.suppress(KeyboardInterrupt):
+        server.run()
+
+
+def work(wakes: Collection[threading.Event], loops: Mapping[str, Callable[[], None]]) -> None:
+    """Run each of `loops` in a thread until a signal of `cli._stop_on_signals`. If a loop ends
+    before that, stop the others and raise `SystemExit`, so that systemd starts the worker again."""
+    with contextlib.suppress(KeyboardInterrupt), _running(wakes, loops) as threads:
+        while all(thread.is_alive() for thread in threads):
+            time.sleep(0.5)
+        raise SystemExit("a loop of the worker ended")

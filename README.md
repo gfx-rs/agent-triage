@@ -107,7 +107,7 @@ App, so code execution in it reaches both.
 You need `uv`, `git`, the `claude` CLI logged in, and a GitHub token. Run the commands in this
 folder. Each model run reports the use of the Claude subscription, which `/status` shows and the
 usage limits use. The [CodexBar](https://github.com/steipete/CodexBar) CLI `codexbar` is optional: if
-it is on `PATH`, `serve` and `poll` read the use from it instead, also between the runs.
+it is on `PATH`, `serve`, `work` and `poll` read the use from it instead, also between the runs.
 
 ```sh
 uv sync
@@ -120,13 +120,16 @@ uv run triage poll --max-concurrent-runs 8        # at most 8 runs at one time
 uv run triage labels                              # compare the label descriptions of GitHub
 uv run triage serve --port 8000                   # the service: the web UI on 127.0.0.1 (--host to
                                                   # change), and poll, assign, sleep in a loop
+uv run triage web                                 # only the web UI of the service
+uv run triage work                                # only the loop of the service
 ```
 
 `GET /api/pr/gfx-rs/wgpu/1234` gives a PR as JSON. With `Authorization: Bearer <token>`, or
 with `--dev-login`, it also has the private part. A reviewer makes the token at `/me`.
 
-Only one `serve`, `poll` or `run` can run at a time. Ctrl-C stops the service and its model runs.
-Each new reviewer starts paused: end the pause at `/me` to get the scheduled dispatches.
+Only one `serve`, `work`, `poll` or `run` can run at a time; `web` can run beside each. Ctrl-C stops
+the service and its model runs. Each new reviewer starts paused: end the pause at `/me` to get the
+scheduled dispatches.
 
 To write to GitHub, set up a GitHub App (below). Then turn on the label writes at `/settings`,
 "GitHub writes", and "Apply assignments to GitHub" of a reviewer at `/me` or `/queues`. A change
@@ -143,17 +146,17 @@ makes the scheduled dispatches after the due runs of a loop. It sleeps when no r
 limit holds the due runs, and after an error. `/status` shows when the daemon last checked in and
 when each job is next.
 
-| Variable                                           | Content                                                                                          |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `TRIAGE_APP_CLIENT_ID`                             | The client ID of a GitHub App. Its tokens replace `GH_READ_TOKEN` and `GH_TOKEN`.                |
-| `TRIAGE_APP_KEY_FILE`                              | The path of the private key of the GitHub App.                                                   |
-| `TRIAGE_APP_KEY`                                   | The private key itself, in place of `TRIAGE_APP_KEY_FILE`.                                       |
-| `GH_READ_TOKEN`                                    | With no app: the token of all reads and of the tools of the model, with public read access only. |
-| `GH_TOKEN` or `GITHUB_TOKEN`, else `gh auth token` | The same, if there is no `GH_READ_TOKEN`. The tools then get a token that can possibly write.    |
-| `TRIAGE_OAUTH_CLIENT_SECRET`                       | `serve`: a client secret of the GitHub App or OAuth App. Needed without `--dev-login`.           |
-| `TRIAGE_SESSION_SECRET`                            | `serve`: the key of the session cookie, 32 characters or more. Needed without `--dev-login`.     |
-| `TRIAGE_BASE_URL`                                  | `serve`: replaces `web.base_url` of the config.                                                  |
-| `TRIAGE_OAUTH_CLIENT_ID`                           | `serve`: replaces `web.github_client_id` of the config.                                          |
+| Variable                                           | Content                                                                                             |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `TRIAGE_APP_CLIENT_ID`                             | The client ID of a GitHub App. Its tokens replace `GH_READ_TOKEN` and `GH_TOKEN`.                   |
+| `TRIAGE_APP_KEY_FILE`                              | The path of the private key of the GitHub App.                                                      |
+| `TRIAGE_APP_KEY`                                   | The private key itself, in place of `TRIAGE_APP_KEY_FILE`.                                          |
+| `GH_READ_TOKEN`                                    | With no app, and for `web`: the token of all reads and of the tools, with public read access only.  |
+| `GH_TOKEN` or `GITHUB_TOKEN`, else `gh auth token` | The same, if there is no `GH_READ_TOKEN`. The tools then get a token that can possibly write.       |
+| `TRIAGE_OAUTH_CLIENT_SECRET`                       | `serve`, `web`: a client secret of the GitHub App or OAuth App. Needed without `--dev-login`.       |
+| `TRIAGE_SESSION_SECRET`                            | `serve`, `web`: the key of the session cookie, 32 characters or more. Needed without `--dev-login`. |
+| `TRIAGE_BASE_URL`                                  | `serve`, `web`: replaces `web.base_url` of the config.                                              |
+| `TRIAGE_OAUTH_CLIENT_ID`                           | `serve`, `web`: replaces `web.github_client_id` of the config.                                      |
 
 ### GitHub App
 
@@ -192,14 +195,13 @@ For the login of the web UI, generate a client secret and set the variables of "
 ### Local web UI
 
 ```sh
-uv run triage serve --web-only --dev-login <your login>
+uv run triage poll --max-runs 0                   # makes var/triage.sqlite, with the PR facts
+uv run triage web --dev-login <your login>
 ```
 
-Then open `http://127.0.0.1:8000/`. `--web-only` leaves out the two loops, so the service makes no
-model run and no GitHub write; without it, you get the whole service. The login must be in
-`[[reviewer]]`. Dev login skips the login app and its secrets, and logs in each request as that
-login: each request that reaches the port is a maintainer. The pages show the PRs of
-`var/triage.sqlite`: with an empty one, press "Refresh" on `/queue`, or run `poll` first.
+Then open `http://127.0.0.1:8000/`. `web` makes no model run and no GitHub write; `serve` is the
+whole service. The login must be in `[[reviewer]]`. Dev login skips the login app and its secrets,
+and logs in each request as that login: each request that reaches the port is a maintainer.
 
 `/` lists each open PR: the classified PRs by category and weight, then the others, with the time
 when the PR list was last read. "Triage now" on a PR asks for a run of it in any state, and
@@ -227,7 +229,7 @@ To test the real login:
    export TRIAGE_OAUTH_CLIENT_ID=<client id of the app>
    export TRIAGE_OAUTH_CLIENT_SECRET=<a client secret of the app>
    export TRIAGE_SESSION_SECRET=$(openssl rand -hex 32)
-   uv run triage serve --web-only
+   uv run triage web
    ```
 
 3. Open `http://127.0.0.1:8000/`, the host of `TRIAGE_BASE_URL`: a session cookie of `localhost`

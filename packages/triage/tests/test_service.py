@@ -253,9 +253,22 @@ def test_the_access_log_has_no_line_for_the_activity(app):
         assert bool(access.filter(record)) == kept
 
 
-def test_web_only_has_no_thread(app):
-    timer = threading.Timer(0, stop, [app])
-    timer.start()
-    service.serve(app, "127.0.0.1", 0, [], {})
-    timer.join()
-    assert claude.STOP.is_set()
+def test_the_worker_stops_at_a_signal(app):
+    ended = threading.Event()
+
+    def loop():
+        app.up.set()
+        stop(app, signal.SIGTERM)
+        assert claude.STOP.wait(WAIT)
+        ended.set()
+
+    wake = threading.Event()
+    service.work([wake], {"daemon": loop})
+    assert ended.is_set() and wake.is_set()
+
+
+def test_the_worker_ends_when_a_loop_ends():
+    loops = {"daemon": lambda: None, "push": lambda: claude.STOP.wait(WAIT)}
+    with pytest.raises(SystemExit, match="a loop of the worker ended"):
+        service.work([], loops)
+    assert claude.STOP.is_set() and "push" not in {t.name for t in threading.enumerate()}

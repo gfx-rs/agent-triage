@@ -225,8 +225,8 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 
 ## Processes
 
-`triage` is the CLI. `serve`, `poll` and `run` take one lock, `var/lock`; if another process holds
-it, the command exits. Then each sets each `running` run to `failed` with the error `interrupted`.
+`triage` is the CLI. `serve`, `work`, `poll` and `run` take one lock, `var/lock`; if another process
+holds it, the command exits. Then each sets each `running` run to `failed` with the error `interrupted`.
 `triage run --dry-run` takes no lock and opens `triage.sqlite` read-only (SQLite `mode=ro`) for the
 overlapping PRs, so it can run beside the service; with no file, it has no overlapping PRs. It can
 fetch into the mirror.
@@ -259,8 +259,15 @@ run.
   the rest: a GitHub request, a usage read, or a git fetch that the signal did not reach.
 - An error that ends the daemon loop is logged. The server goes on, and the header of the maintainer
   pages warns that the daemon stopped. An error of a push is logged, and the push loop goes on.
-- `--web-only` starts no loop. The pages, the buttons and "Refresh" work, but a requested run waits
-  for a `serve` or a `poll`, and an assignment goes to GitHub at the next `serve`.
+
+On a server, two processes with two users do the same work:
+
+- `triage web` serves the pages only. It takes no lock, and does not use the key of the GitHub App:
+  "Refresh" reads GitHub with `GH_READ_TOKEN`, and `TRIAGE_APP_CLIENT_ID` only tells the pages that
+  the worker can write. It refuses a database whose schema version is not its own
+  (`cli._web`).
+- `triage work` runs the three loops only. It exits with an error when a loop ends, so that systemd
+  starts it again.
 
 ### GitHub writes
 
@@ -317,7 +324,9 @@ of the daemon for the row of a run whose end could not be written.
 
 | Command                                                        | Function                                                                                                                                                                |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `serve [--host H] [--port N] [--dev-login LOGIN] [--web-only]` | The service: the web UI, and a loop of a poll, the assigner steps and a sleep. `--web-only` has no loop, and makes no model run and no GitHub write.                    |
+| `serve [--host H] [--port N] [--dev-login LOGIN]`              | The service: the web UI, and a loop of a poll, the assigner steps and a sleep.                                                                                          |
+| `web [--host H] [--port N] [--dev-login LOGIN]`                | Only the web UI of the service: no loop, no model run and no GitHub write.                                                                                              |
+| `work`                                                         | Only the loops of the service.                                                                                                                                          |
 | `poll [--max-runs N] [--max-concurrent-runs N]`                | One poll, and no assigner step. `--max-runs N` (0 or more) makes at most N runs of any trigger. `--max-concurrent-runs N` (1 to 16) replaces the setting for this poll. |
 | `run <owner/name> <n> [--dry-run]`                             | Refreshes one PR's facts and makes one `manual` run on it, with no check of the due rule or the runs a day.                                                             |
 | `labels`                                                       | Prints each label whose description on GitHub is not the one of the config. It takes no lock.                                                                           |
@@ -403,7 +412,7 @@ else `GH_TOKEN`, `GITHUB_TOKEN` or the output of `gh auth token`.
 
 ### Log
 
-`serve`, `poll` and `run` log to stderr: the time, the level if it is not `INFO`, and the message.
+The commands log to stderr: the time, the level if it is not `INFO`, and the message.
 uvicorn logs in its own format, with a line for each request but `GET /activity`. httpx logs at
 `WARNING` and up only. Each line about a run starts with its tag, `owner/name#n run id:`, with
 `attempt n` after the id for a line of one attempt.
@@ -456,7 +465,7 @@ tries in 24 hours.
 transaction. A model run holds no transaction: it writes its run row at the start and at the end.
 Each run of a poll runs in its own thread with its own connection; no connection goes to another
 thread. `sync`, each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so
-two dispatches cannot take the same PR. `serve`, `poll` and `run` create the overseer tables
+two dispatches cannot take the same PR. `serve`, `work`, `poll` and `run` create the overseer tables
 (`store.init`) and the assigner tables (`triage.assigner.init`) at start.
 
 ## Runs

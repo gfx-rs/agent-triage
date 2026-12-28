@@ -127,7 +127,7 @@ def test_commands_wait_for_the_lock(cfg, calls):
         for argv in (
             ["poll"],
             ["serve", "--dev-login", "eve"],
-            ["serve", "--dev-login", "eve", "--web-only"],
+            ["work"],
             ["run", SLUG, "1"],
         ):
             with pytest.raises(SystemExit, match="another"):
@@ -175,24 +175,24 @@ def test_no_child_process_gets_a_secret(cfg, calls, monkeypatch):
     monkeypatch.setattr(docs, "build", child)
     monkeypatch.setattr(daemon, "poll", child)
     monkeypatch.setattr(service, "serve", child)
+    monkeypatch.setattr(service, "work", child)
     monkeypatch.setattr(github_app, "tokens", lambda slugs, key: None)
-    for argv in (["docs"], ["poll"], ["serve"]):
+    for argv in (["docs"], ["poll"], ["serve"], ["work"], ["web"]):
         for name in names:
             monkeypatch.setenv(name, f"secret-{name:_<40}")
         cli.main(argv)
-    assert len(children) == 6
+    assert len(children) == 10
     for found in children:
         assert "GH_READ_TOKEN" in found and not set(names) & set(found)
 
 
-@pytest.mark.parametrize("web_only", [False, True])
-def test_serve(cfg, calls, monkeypatch, web_only):
+def test_serve(cfg, calls, monkeypatch):
     monkeypatch.setattr(service, "serve", lambda *args: calls.append(args))
     monkeypatch.setattr(service, "run_loop", lambda *args: calls.append(args))
     monkeypatch.setattr(service, "run_push", lambda *args: calls.append(args))
     monkeypatch.setattr(service, "run_watch", lambda *args: calls.append(args))
     argv = ["serve", "--dev-login", "EVE", "--host", "0.0.0.0", "--port", "1"]
-    cli.main(argv + ["--web-only"] * web_only)
+    cli.main(argv)
     [(app, host, port, (wake, wake_push), loops)] = calls
     assert (host, port) == ("0.0.0.0", 1)
     state = app.app.state
@@ -200,9 +200,6 @@ def test_serve(cfg, calls, monkeypatch, web_only):
     assert (state.dev_login, state.github, state.can_write) == ("eve", "client read-token", False)
     # Only the two loops get the `Writer`.
     assert not any(hasattr(value, "token") for value in state._state.values())
-    if web_only:
-        assert loops == {}
-        return
     assert list(loops) == ["daemon", "push", "watch"]
     for loop in loops.values():
         loop()
@@ -211,6 +208,44 @@ def test_serve(cfg, calls, monkeypatch, web_only):
     assert events == [wake, wake_push]
     assert calls[2] == (cfg, client, writer, wake_push)
     assert calls[3] == (cfg, wake, wake_push)
+
+
+def test_work_has_the_loops_and_no_web_ui(cfg, calls, monkeypatch):
+    monkeypatch.setattr(service, "work", lambda *args: calls.append(args))
+    monkeypatch.setattr(cli, "create_app", None)
+    cli.main(["work"])
+    [((wake, wake_push), loops)] = calls
+    assert list(loops) == ["daemon", "push", "watch"]
+    assert loops["daemon"].args[-2:] == (wake, wake_push)
+
+
+def test_web_has_no_loop_no_key_and_no_lock(cfg, db, calls, monkeypatch):
+    monkeypatch.setattr(service, "serve", lambda *args: calls.append(args))
+    monkeypatch.setattr(github_app, "tokens", None)
+    monkeypatch.setattr(github, "Writer", None)
+    monkeypatch.setenv("TRIAGE_APP_CLIENT_ID", "id")
+    add_pr(db)
+    add_run(db, status="running")
+    with cli._lock(cfg):
+        cli.main(["web", "--dev-login", "eve"])
+    [(app, host, port, wakes, loops)] = calls
+    assert (host, port, wakes, loops) == ("127.0.0.1", 8000, (), {})
+    # The variable tells that the worker can write.
+    assert app.app.state.can_write and app.app.state.github == "client read-token"
+    assert store.runs(db, SLUG, 1)[0]["status"] == "running"
+
+
+def test_web_refuses_a_database_of_another_version(cfg, db, calls):
+    for version in (0, len(store.STEPS) + 1):
+        db.execute(f"PRAGMA user_version = {version}")
+        with pytest.raises(SystemExit, match=f"schema version {version}"):
+            cli.main(["web", "--dev-login", "eve"])
+        assert store.version(db) == version
+    for f in cfg.var.glob("triage.sqlite*"):
+        f.unlink()
+    with pytest.raises(SystemExit, match="schema version 0"):
+        cli.main(["web", "--dev-login", "eve"])
+    assert not store.path(cfg).exists()
 
 
 def test_no_variable_turns_dev_login_on(calls, monkeypatch):
