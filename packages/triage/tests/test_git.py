@@ -1,9 +1,11 @@
+import os
 import signal
 import subprocess
 import threading
 
 import pytest
 
+from conftest import commit
 from triage import claude, git
 
 
@@ -21,6 +23,21 @@ def test_a_second_holder_of_the_mirror_lock_waits(tmp_path):
         assert not got.wait(0.05)
     assert got.wait(5)
     thread.join()
+
+
+def test_a_stale_lock_file_of_git_goes(tmp_path, work):
+    commit(work, "a")
+    mirror, spec = tmp_path / "o-r.git", "+refs/heads/trunk:refs/base"
+    git.fetch(mirror, str(work), [spec])
+    new = commit(work, "b")
+    lock = mirror / "refs" / "base.lock"
+    lock.touch()
+    with git.locked(mirror), pytest.raises(subprocess.SubprocessError, match="base.lock"):
+        git.fetch(mirror, str(work), [spec])
+    os.utime(lock, (0, 0))
+    with git.locked(mirror):
+        git.fetch(mirror, str(work), [spec])
+    assert git.resolve(mirror, "refs/base") == new
 
 
 @pytest.mark.parametrize(

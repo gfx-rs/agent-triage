@@ -465,7 +465,8 @@ seconds (`daemon.REQUEST_SECONDS`). The poll ends when no due run is left
 and none is in flight. It makes one run of a PR, and one more for each request, so a failed run is
 tried again in the next poll. `--max-runs` counts the runs handed out. Two runs, or a run and
 `triage run --dry-run`, can use the same mirror: an `flock` of `<mirror>.lock` lets one fetch (and
-the resolve of the ref that it fetched) into it at a time. The model process runs outside that lock.
+the resolve of the ref that it fetched) into it at a time. The holder first deletes the old lock files
+of git in the mirror, which a power loss can leave (`git.STALE_LOCK`). The model process runs outside that lock.
 
 ### Run budget
 

@@ -8,12 +8,15 @@ import contextlib
 import fcntl
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 from triage_mcp.git import run
 
 from . import claude
 
+# The age in seconds at which a lock file of git is stale. Git holds one for a moment only.
+STALE_LOCK = 60
 FETCH_FLAGS = ["--quiet", "--no-tags", "--no-write-fetch-head"]
 
 
@@ -27,10 +30,16 @@ def locked(git_dir: Path):
 
     Two fetches into one repository can fail on a ref lock. The lock holds across threads and
     processes, as each call opens the file again. Reads of the mirror do not take it.
+
+    Delete each lock file of git in the mirror that is older than `STALE_LOCK`. A power loss can
+    leave one, and then each fetch fails.
     """
     git_dir.parent.mkdir(parents=True, exist_ok=True)
     with open(git_dir.with_name(git_dir.name + ".lock"), "w") as file:
         fcntl.flock(file, fcntl.LOCK_EX)
+        for path in git_dir.rglob("*.lock"):
+            if time.time() - path.stat().st_mtime > STALE_LOCK:
+                path.unlink()
         yield
 
 
