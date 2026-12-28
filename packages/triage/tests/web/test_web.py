@@ -605,21 +605,20 @@ def test_public_review(client, db):
 
 
 def test_each_review_tells_who_made_it(client, github, cfg, db):
-    note = "By model on 2026-12-16. No maintainer checked this review"
+    note = "By model on 2026-12-16</p>"
     old = {"path": None, "line": None, "text": "Old."}
     for n, (findings, reviewed) in enumerate([([finding()], 1), ([], 1), ([old], 0)], 1):
         add_pr(db, n)
         add_run(db, n, out=output(findings=findings), reviewed=reviewed)
-    ends = {1: ".", 2: ", and it is not an approval."}
-    for n, end in ends.items():
-        assert f"{note}{end}</p>" in client.get(f"/pr/{REPO}/{n}").text, n
+    for n in (1, 2):
+        assert note in client.get(f"/pr/{REPO}/{n}").text, n
     log_in(client, github)
-    for n, end in (ends | {3: "."}).items():
+    for n in (1, 2, 3):
         for path in (f"/pr/{REPO}/{n}", f"/run/{n}"):
-            assert client.get(path).text.count(f"{note}{end}</p>") == 1, path
+            assert client.get(path).text.count(note) == 1, path
     # The date is in the time zone of the maintainer.
     assigner.set_reviewer(db, cfg, "alice", timezone="America/Toronto", actor="alice")
-    assert "By model on 2026-12-15." in client.get(f"/pr/{REPO}/1").text
+    assert "By model on 2026-12-15</p>" in client.get(f"/pr/{REPO}/1").text
 
 
 def test_a_finding_links_to_its_code(client, github, cfg, db):

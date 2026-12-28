@@ -1382,8 +1382,7 @@ findings". There is no review if the schema of the run has no `blocking`, as in 
 the summary is the commit that the run read, with "Outdated" if the PR has another head.
 
 The findings on a PR page and on a run page have one line above them (`review_note`): the model, the
-date of the run in the time zone of the page, that no maintainer checked the review, and, with no
-finding, that it is not an approval.
+date of the run in the time zone of the page.
 
 A label chip has the color of the label on GitHub, from the `label` table. The script sets it with
 `style.setProperty`, which the CSP allows.

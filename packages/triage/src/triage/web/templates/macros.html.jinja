@@ -412,7 +412,7 @@ page, or to `href`, if it has one. #}
 {# Who made the findings of a `views.public_review` or a `views.model_said`, and when. Import it `with
 context`. #}
 {% macro review_note(s) -%}
-<p class="muted">By {{ s.model }} on {{ (s.at | when(zone))[:10] }}. No maintainer checked this review{{ ", and it is not an approval" if not s.findings }}.</p>
+<p class="muted">By {{ s.model }} on {{ (s.at | when(zone))[:10] }}</p>
 {%- endmacro %}
 
 {# The findings and the related items of `views.model_said`. #}
