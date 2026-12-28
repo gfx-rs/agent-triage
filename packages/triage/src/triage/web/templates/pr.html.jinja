@@ -33,7 +33,7 @@
 {% endif %}
 {% if private.can_assign %}
 <div class="act">
-<select aria-label="Reviewer">{{ reviewer_options(reviewers, [pr.author] + private.blocked | map(attribute="login") | list, maintainer) }}</select>
+<select aria-label="Reviewer">{{ reviewer_options(reviewers, [pr.author], maintainer) }}</select>
 <button type="button" class="btn small" data-act="/pr/{{ pr.repo }}/{{ pr.number }}/assign">Assign</button>
 <span class="act-error" role="alert"></span>
 {% if private.pool_reason %}<span class="muted">Not in the pool: {{ private.pool_reason }}</span>{% endif %}
@@ -41,7 +41,7 @@
 {% endif %}
 {% for b in private.blocked %}
 <div class="act">
-<b>{{ user(b.login) }}</b> <span class="badge">Returned</span> <span class="muted">{{ b.at | when }} · cannot get it again</span>
+<b>{{ user(b.login) }}</b> <span class="badge">Returned</span> <span class="muted">{{ b.at | when }}</span>
 <button type="button" class="btn small" data-act="/pr/{{ pr.repo }}/{{ pr.number }}/unblock/{{ b.login }}">Unblock</button>
 <span class="act-error" role="alert"></span>
 </div>

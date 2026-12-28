@@ -40,6 +40,10 @@ actors `daemon` and `config` of the audit log are not users. #}
 <time class="ago" datetime="{{ at }}" title="{{ at | when(zone) }}">{{ at | age }} ago</time>
 {%- endmacro %}
 
+{% macro in_hours(hours) -%}
+in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | round | int }} h{% endif %}
+{%- endmacro %}
+
 {% macro soon(at) -%}
 <time class="ago" datetime="{{ at }}" title="{{ at | when(zone) }}">{{ at | until }}</time>
 {%- endmacro %}
@@ -373,8 +377,8 @@ Import it `with context`: `when` reads the zone of the page. #}
 </div>
 {% if maintainer %}
 <p class="dispatches muted">
-Last dispatch: {% if r.last_dispatch %}<a href="/dispatches/{{ r.last_dispatch.id }}">{{ r.last_dispatch.at | when }}</a>, {{ r.last_dispatch.kind }}, {{ r.last_dispatch.picks }} {{ "pick" if r.last_dispatch.picks == 1 else "picks" }}{% else %}none{% endif %}.
-Next: {% if r.next_dispatch is none %}none{% if r.paused %}, paused{% endif %}{% elif r.next_dispatch.due %}due now, after the model runs{% else %}{{ r.next_dispatch.at | when(r.timezone, short=True) }}, in {% if r.next_dispatch.hours < 1 %}{{ (r.next_dispatch.hours * 60) | round | int }} min{% else %}{{ r.next_dispatch.hours | round | int }} h{% endif %}{% endif %}.
+Last dispatch: {% if r.last_dispatch %}<a href="/dispatches/{{ r.last_dispatch.id }}">{{ ago(r.last_dispatch.at) }}</a>, {{ r.last_dispatch.kind }}, {{ r.last_dispatch.picks }} {{ "pick" if r.last_dispatch.picks == 1 else "picks" }}{% else %}none{% endif %}.
+Next: {% if r.next_dispatch is none %}none{% if r.paused %}, paused{% endif %}{% elif r.next_dispatch.due %}due now, after the model runs{% else %}{{ r.next_dispatch.at | when(r.timezone, short=True) }}, {{ in_hours(r.next_dispatch.hours) }}{% endif %}.
 </p>
 {% endif %}
 </div>

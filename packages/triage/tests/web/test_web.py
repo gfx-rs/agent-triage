@@ -2274,6 +2274,9 @@ def test_the_page_shows_what_the_dispatch_drew_from(client, github, db, cfg):
     link = f'<a href="/dispatches/{d}">dispatch {d}</a>'
     for n, count in ((1, "2 maintainer PRs"), (2, "2 maintainer PRs"), (3, "1 WebGPU bug PR")):
         assert f"{link}, 1 of {count}</span>" in client.get(f"/pr/{REPO}/{n}").text, n
+    # A person gave the PR to another reviewer.
+    db.execute("UPDATE assignment SET reviewer = 'Bob' WHERE number = 2")
+    assert f"{link}</span>" in client.get(f"/pr/{REPO}/2").text
     # The pool of an older dispatch has no category.
     pool = json.loads(db.execute("SELECT pool FROM dispatch").fetchone()[0])
     old = [{k: v for k, v in e.items() if k != "category"} for e in pool]
@@ -2320,6 +2323,10 @@ def test_the_assignees_of_github_show(client, db):
     assert cell == "".join(f"<div>{user(x)} {mark}</div>" for x in ("Bob", "erin"))
     page = client.get(f"/pr/{REPO}/1").text
     assert f"· assigned to {user('Bob')}, {user('erin')} ·" in page
+    # An assignee who is also the reviewer shows once.
+    add_assignment(db, 1, "bob")
+    cell = re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
+    assert cell.count(user("erin")) == cell.count(mark) == 1
 
 
 def test_a_review_with_no_assignment_shows(client, github, db):
@@ -2636,14 +2643,15 @@ def test_the_choices_of_a_reviewer(client, github, db, cfg):
             r'<select aria-label="Reassign [^>]*>(.*?)</select>', client.get(path).text
         )
         assert options == '<option value="Bob">Bob (paused)</option>', path
-    # A blocked reviewer is not a choice before the unblock.
+    # A blocked reviewer is a choice: the assignment clears the block.
     db.execute("UPDATE pr SET author = 'carol'")
     db.execute(
         "UPDATE assignment SET reviewer = 'alice', state = 'ended', end_reason = 'given_back'"
     )
     page = client.get(f"/pr/{REPO}/1").text
     [options] = re.findall(r'<select aria-label="Reviewer">(.*?)</select>', page)
-    assert re.findall('value="([^"]+)"', options) == ["Bob", "dan"] and "selected" not in options
+    assert re.findall('value="([^"]+)"', options) == ["alice", "Bob", "dan"]
+    assert options.count("selected") == 1 and 'value="alice" selected' in options
     assert "/unblock/alice" in page and f"/assignment/{a}/" not in page
 
 
@@ -3058,9 +3066,9 @@ def test_return_and_clear_the_block(client, github, db):
     assert post(client, f"/assignment/{a}/give-back", {}, token).json() == {"ok": True}
     page = client.get(f"/pr/{REPO}/1").text
     assert f'{user("alice")}</b> <span class="badge">Returned</span>' in page
-    assert "cannot get it again" in page and 'data-label="Reason">returned</td>' in page
+    assert 'data-label="Reason">returned</td>' in page
     assert f'data-act="/pr/{REPO}/1/unblock/alice"' in page
     assert post(client, f"/pr/{REPO}/1/unblock/alice", {}, token).json() == {"ok": True}
-    assert "cannot get it again" not in client.get(f"/pr/{REPO}/1").text
+    assert "/unblock/" not in client.get(f"/pr/{REPO}/1").text
     r = post(client, f"/pr/{REPO}/1/unblock/alice", {}, token)
     assert r.status_code == 422 and "alice is not blocked" in r.text

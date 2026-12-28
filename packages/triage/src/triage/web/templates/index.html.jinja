@@ -26,7 +26,7 @@
 <td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}{% if p.text and p.text.authorship %}<div class="muted">{{ p.text.authorship }}</div>{% endif %}</td>
 {{ source_cell(p.lines.Source) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
-<td role="cell" data-label="Review">{% set phase = phase_badge(p.phase, p.reviewers) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in p.reviewers %}<div>{{ reviewer(a.login) }} {{ review_badges(a) }}</div>{% endfor %}{% for x in p.assignees %}<div>{{ user(x) }} <span class="badge">Assignee</span></div>{% endfor %}</td>
+<td role="cell" data-label="Review">{% set phase = phase_badge(p.phase, p.reviewers) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in p.reviewers %}<div>{{ reviewer(a.login) }} {{ review_badges(a) }}</div>{% endfor %}{% for x in p.assignees if x | lower not in p.reviewers | map(attribute="login") | map("lower") | list %}<div>{{ user(x) }} <span class="badge">Assignee</span></div>{% endfor %}</td>
 <td role="cell" data-label="Weight" class="num" data-sort="{{ p.weight }}">{{ rounded(p.weight) }}</td>
 </tr>
 {% endfor %}

@@ -212,6 +212,7 @@ function slashKey(event) {
   const box = document.querySelector(".filter input, .find input");
   if (!box) return;
   event.preventDefault();
+  reveal(box);
   box.focus();
 }
 

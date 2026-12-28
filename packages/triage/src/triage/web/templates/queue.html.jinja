@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import empty, assignment_actions, review_badges, refresh, reviewer, lines, pr_link, soon, user with context %}
+{% from "macros.html.jinja" import empty, assignment_actions, review_badges, refresh, reviewer, lines, pr_link, soon, in_hours, user with context %}
 {% block title %}{{ "My queue" if me.login == maintainer else me.login ~ "'s queue" }}{% endblock %}
 {% block fresh %}<p class="fresh">{{ refresh(fresh) }}</p>{% endblock %}
 {% block main %}
@@ -7,7 +7,7 @@
 <div class="actions">
 <span data-live="fill">{% if me.login == maintainer or not me.paused %}<button class="primary" type="button" data-dispatch="{{ "/queue/fill" if me.login == maintainer else "/queues/" ~ me.login ~ "/fill" }}"{% if me.free <= 0 %} disabled{% endif %}>Fill{% if me.free > 0 %} ({{ me.free }}){% endif %}</button>{% endif %}</span>
 {% if me.login == maintainer %}<button type="button" data-dispatch="/queue/one-more">One more</button>{% endif %}
-<span class="muted" data-live="next">{% if me.next_dispatch %}Next dispatch {% if me.next_dispatch.due %}due{% else %}{{ me.next_dispatch.at | when(me.timezone, short=True) }}{% endif %}{% endif %}</span>
+<span class="muted" data-live="next">{% if me.next_dispatch %}Next dispatch {% if me.next_dispatch.due %}due{% else %}{{ in_hours(me.next_dispatch.hours) }}{% endif %}{% endif %}</span>
 </div>
 <dialog class="dispatch"></dialog>
 <div data-live="assignments">

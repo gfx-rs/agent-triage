@@ -713,9 +713,11 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
 
 def drawn_from(db, a) -> dict | None:
     """The `category` of the PR of an assignment in the pool of its dispatch, and the `count` of PRs
-    in that category. None if the pool does not have the PR or its category.
+    in that category. None if the dispatch was for another reviewer, or if its pool does not have
+    the PR or its category.
     """
-    row = db.execute("SELECT pool FROM dispatch WHERE id = ?", (a["dispatch_id"],)).fetchone()
+    query = "SELECT pool FROM dispatch WHERE id = ? AND lower(reviewer) = lower(?)"
+    row = db.execute(query, (a["dispatch_id"], a["reviewer"])).fetchone()
     pool = json.loads(row["pool"]) if row else []
     key = (a["repo"], a["number"])
     category = next((e.get("category") for e in pool if (e["repo"], e["number"]) == key), None)
