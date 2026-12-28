@@ -4,20 +4,20 @@ One server with Ubuntu 26.04 and systemd, no containers. Caddy has the certifica
 requests to `triage web` on `127.0.0.1:8000`. `triage work` makes the model runs and the GitHub
 writes. The two meet only in the database.
 
-| Unit             | User          | Secrets                                                                |
-| ---------------- | ------------- | ---------------------------------------------------------------------- |
-| `triage-web`     | `triage-web`  | The login secrets of the web UI, a GitHub token that can only read     |
-| `triage-work`    | `triage-work` | The key of the GitHub App, the Claude login. The tools run in `bwrap`. |
-| `triage-backup`  | `triage-work` | None                                                                   |
+| Unit            | User            | Secrets                                                                |
+| --------------- | --------------- | ---------------------------------------------------------------------- |
+| `triage-web`    | `triage-web`    | The login secrets of the web UI, a GitHub token that can only read     |
+| `triage-work`   | `triage-work`   | The key of the GitHub App, the Claude login. The tools run in `bwrap`. |
+| `triage-backup` | `triage-backup` | The password of the backups, a B2 key that cannot delete old data      |
 
-| Path                            | Owner, mode           | Content                                                      |
-| ------------------------------- | --------------------- | ------------------------------------------------------------ |
-| `/opt/triage/app`               | root                  | The checkout and its `.venv`. `var` links to `/var/lib/triage`. |
-| `/var/lib/triage`               | `triage-work`, 0755   | `git/`, `docs/`, and `triage.sqlite`, a link to `db/`        |
-| `/var/lib/triage/db`            | group `triage`, 0770  | The database. Both users write to it.                        |
-| `/var/lib/triage/claude`        | `triage-work`, 0700   | The Claude login                                             |
-| `/var/backups/triage`           | `triage-work`, 0700   | The copies of the database                                   |
-| `/etc/triage`                   | root, 0700            | `web.env`, `work.env`, `app-key.pem`. systemd reads them.    |
+| Path                     | Owner, mode           | Content                                                                 |
+| ------------------------ | --------------------- | ----------------------------------------------------------------------- |
+| `/opt/triage/app`        | root                  | The checkout and its `.venv`. `var` links to `/var/lib/triage`.         |
+| `/var/lib/triage`        | `triage-work`, 0755   | `git/`, `docs/`, and `triage.sqlite`, a link to `db/`                   |
+| `/var/lib/triage/db`     | group `triage`, 0770  | The database. Both users write to it.                                   |
+| `/var/lib/triage/claude` | `triage-work`, 0700   | The Claude login                                                        |
+| `/var/backups/triage`    | `triage-backup`, 0700 | The last hourly copy, and one copy from before each deploy              |
+| `/etc/triage`            | root, 0700            | `web.env`, `work.env`, `backup.env`, `app-key.pem`. systemd reads them. |
 
 The database has its own directory because the web user must not have write access to `git/`: a
 changed mirror can run code in the worker.
@@ -26,8 +26,8 @@ On the server, use only these units. `triage serve`, `poll` and `run` start the 
 
 ## A new server
 
-Use 4 GB of memory for 5 runs at one time, and 2 GB of swap. Open only the ports 22, 80 and 443. Run
-the commands as root.
+Use 2 CPUs and 4 GB of memory for 5 runs at one time, and 2 GB of swap. Open only the ports 22, 80
+and 443. Run the commands as root.
 
 1. Install the packages. `uv` must be in the `PATH` of root ([how](https://docs.astral.sh/uv/)).
    The apt repository of `claude-code` is in its [setup page](https://code.claude.com/docs/en/setup).
@@ -35,7 +35,7 @@ the commands as root.
    not use it.
 
    ```sh
-   apt install git sqlite3 zstd bubblewrap caddy python3.14
+   apt install git sqlite3 restic bubblewrap caddy python3.14
    apt install claude-code=<claude_version>-1
    apt-mark hold claude-code
    ```
@@ -46,9 +46,11 @@ the commands as root.
    groupadd --system triage
    useradd --system --gid triage --home-dir /var/lib/triage --shell /usr/sbin/nologin triage-work
    useradd --system --gid triage --home-dir /nonexistent --shell /usr/sbin/nologin triage-web
+   useradd --system --gid triage --home-dir /nonexistent --shell /usr/sbin/nologin triage-backup
    install -d -o triage-work -g triage -m 0755 /var/lib/triage
    install -d -o triage-work -g triage -m 0770 /var/lib/triage/db
-   install -d -o triage-work -g triage -m 0700 /var/lib/triage/claude /var/backups/triage
+   install -d -o triage-work -g triage -m 0700 /var/lib/triage/claude
+   install -d -o triage-backup -g triage -m 0700 /var/backups/triage
    install -d -m 0700 /etc/triage
    # SQLite gives its other files the mode of this one.
    install -o triage-work -g triage -m 0660 /dev/null /var/lib/triage/db/triage.sqlite
@@ -86,6 +88,8 @@ the commands as root.
 
    `app-key.pem`: the private key of the app.
 
+   `backup.env`: see "Backup".
+
 5. Log in to Claude as the worker. Open the URL that it shows on your own computer. The status shows
    when the login ends: put a reminder in your calendar.
 
@@ -111,8 +115,17 @@ the commands as root.
    ./deploy.sh <tag>
    ```
 
-9. Let a monitor outside the server read `https://<host>/healthz`. Any answer but 200 is an alarm.
-   Stop `triage-work` once to see that the alarm arrives.
+9. Make the first backup, and look at it. `restic` must show one snapshot.
+
+   ```sh
+   systemctl start triage-backup
+   set -a; . /etc/triage/backup.env; set +a
+   restic snapshots
+   ```
+
+10. Let a monitor outside the server read `https://<host>/healthz`. Any answer but 200 is an alarm.
+    Stop `triage-work` once to see that the alarm arrives. A backup that is 3 hours late is also an
+    alarm.
 
 If `journalctl -u triage-work` says that the sandbox does not work, AppArmor can be the cause: Ubuntu
 lets only programs with a profile make a user namespace. If `/etc/apparmor.d` has no profile for
@@ -137,7 +150,7 @@ make `max_concurrent_runs` smaller in `/settings`.
 ```
 
 It shows the model runs in progress and asks, stops both services, copies the database to
-`before-<tag>.sqlite.zst`, gets the code, starts the services and waits for `/healthz`. The worker
+`before-<tag>.sqlite`, gets the code, starts the services and waits for `/healthz`. The worker
 brings the database to the schema version of the code. Delete old `before-` copies by hand.
 
 If a step fails, the services can be stopped: correct the cause and run it again, or roll back.
@@ -153,11 +166,17 @@ after the deploy.
 ```sh
 systemctl stop triage-web triage-work
 cd /var/lib/triage/db
-zstd -d /var/backups/triage/<name>.sqlite.zst -o /root/triage.sqlite
 rm -f triage.sqlite-wal triage.sqlite-shm
-install -o triage-work -g triage -m 0660 /root/triage.sqlite triage.sqlite
-rm /root/triage.sqlite
+install -o triage-work -g triage -m 0660 /var/backups/triage/<name>.sqlite triage.sqlite
 systemctl start triage-work triage-web
+```
+
+To get an older copy, or a copy on a new server, before these commands:
+
+```sh
+set -a; . /etc/triage/backup.env; set +a
+restic snapshots
+restic dump <snapshot or latest> /var/backups/triage/hourly.sqlite > /var/backups/triage/<name>.sqlite
 ```
 
 The bot removes from GitHub only what the database says that it added. After a restore, it does not
@@ -165,17 +184,60 @@ know what it added later: look at those PRs by hand.
 
 ## Backup
 
-`triage-backup.timer` writes a checked copy each night and keeps 7. They are on the same disk, so
-also turn on the backups of the host. `git/` and `docs/` need no backup: the worker gets them again.
+`triage-backup.timer` sends a checked copy of the database each hour to a restic repository in
+Backblaze B2. restic encrypts it and sends only the parts that changed. `git/` and `docs/` need no
+backup: the worker gets them again. The secrets in `/etc/triage` and the Claude login are not in the
+backup: make new ones for a new server.
+
+The key of the server cannot delete: a delete only hides a file, and B2 keeps a hidden file for 30
+days. So a person who controls the server cannot destroy the backups before that time ends.
+
+Set it up on your own computer, with the `b2` CLI and the master key of the account:
+
+```sh
+b2 bucket create --lifecycle-rule \
+    '{"daysFromHidingToDeleting": 30, "daysFromUploadingToHiding": null, "fileNamePrefix": ""}' \
+    <bucket> allPrivate
+b2 key create --bucket <bucket> triage-server listBuckets,listFiles,readFiles,writeFiles
+```
+
+Then write `/etc/triage/backup.env`. `<region>` is in the endpoint of the bucket, such as
+`us-west-004`.
+
+```sh
+RESTIC_REPOSITORY=s3:https://s3.<region>.backblazeb2.com/<bucket>
+RESTIC_PASSWORD=<output of: openssl rand -hex 32>
+AWS_DEFAULT_REGION=<region>
+AWS_ACCESS_KEY_ID=<key ID>
+AWS_SECRET_ACCESS_KEY=<key>
+```
+
+**Put `RESTIC_PASSWORD` in your password manager too.** Without it, nobody can read the backups. Then
+make the repository, once:
+
+```sh
+set -a; . /etc/triage/backup.env; set +a
+restic init
+```
+
+The server deletes no snapshot. After each restore test, delete old ones from your own computer, with
+a key that also has `deleteFiles`:
+
+```sh
+restic forget --keep-hourly 48 --keep-daily 90 --keep-monthly unlimited --prune
+```
 
 Restore test, before the launch and then each quarter, on your own computer. Never start a second
 `triage work` with the key of the app: two workers would both write to GitHub.
 
-1. Copy the newest copy from the server, and check out the tag of the server in a new directory.
-2. Start only the pages, on the copy:
+1. Check out the tag of the server in a new directory. Set the five variables of `backup.env`, with
+   the password from your password manager.
+2. Check the repository, get the newest copy, and start only the pages on it:
 
    ```sh
-   mkdir var && zstd -d <copy>.sqlite.zst -o var/triage.sqlite
+   restic check --read-data
+   mkdir var
+   restic dump latest /var/backups/triage/hourly.sqlite > var/triage.sqlite
    uv run triage web --port 8001 --dev-login <your login>
    ```
 
@@ -185,8 +247,8 @@ Restore test, before the launch and then each quarter, on your own computer. Nev
 
 1. Set `max_concurrent_runs` to 5 in `/settings`.
 2. Stop the service there, and make sure that it does not start again.
-3. `sqlite3 var/triage.sqlite ".backup triage.sqlite"`, then `zstd triage.sqlite`, and copy the file to
-   `/var/backups/triage/` of the server.
+3. `sqlite3 var/triage.sqlite ".backup moved.sqlite"`, and copy the file to `/var/backups/triage/` of
+   the server.
 4. Put it in place as above.
 
 ## A new version of the claude CLI
@@ -212,12 +274,15 @@ apt-mark hold claude-code
 
 ## A stolen secret
 
-| Secret                       | Do this                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------ |
-| `app-key.pem`                | Delete the key in the settings of the GitHub App. Make a new one.                    |
-| `TRIAGE_OAUTH_CLIENT_SECRET` | The same, for the client secret.                                                     |
-| `TRIAGE_SESSION_SECRET`      | Set a new one. This ends all sessions.                                               |
-| `GH_READ_TOKEN`              | Revoke the token on GitHub. Make a new one.                                          |
-| The Claude login             | End the session in the settings of the Claude account, then do step 5 again.         |
+| Secret                       | Do this                                                                                |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| `app-key.pem`                | Delete the key in the settings of the GitHub App. Make a new one.                      |
+| `TRIAGE_OAUTH_CLIENT_SECRET` | The same, for the client secret.                                                       |
+| `TRIAGE_SESSION_SECRET`      | Set a new one. This ends all sessions.                                                 |
+| `GH_READ_TOKEN`              | Revoke the token on GitHub. Make a new one.                                            |
+| An API token                 | Delete it at `/me`.                                                                    |
+| The B2 key                   | Delete it in B2. Make a new one.                                                       |
+| `RESTIC_PASSWORD`            | `restic key passwd`. A person with the old password and the files can still read them. |
+| The Claude login             | End the session in the settings of the Claude account, then do step 5 again.           |
 
 Then restart the unit that uses it.

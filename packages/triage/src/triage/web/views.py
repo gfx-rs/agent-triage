@@ -1337,16 +1337,30 @@ def daemon_status(db, now: datetime) -> dict:
 
 # The time for which the PR reads or the model runs can fail before the service is not healthy.
 UNHEALTHY = timedelta(hours=1)
+# The age of the last backup from which the service is not healthy. A backup runs each hour.
+BACKUP_LATE = timedelta(hours=3)
 
 
-def healthy(db, now: datetime) -> bool:
-    """True if the daemon is on time, and neither the PR reads nor the model runs have failed for
-    `UNHEALTHY`."""
+def healthy(db, cfg: Config, now: datetime) -> bool:
+    """True if the daemon is on time, neither the PR reads nor the model runs have failed for
+    `UNHEALTHY`, and the backup is not late."""
+    if backup_late(cfg, now):
+        return False
     status = daemon_status(db, now)
     since = [status["failed"].get(step) for step in ("PRs", "runs")]
     return status["status"] in ("Sleeping", "Working") and not any(
         at and now - store.parse(at) > UNHEALTHY for at in since
     )
+
+
+def backup_late(cfg: Config, now: datetime) -> bool:
+    """True if the last backup is older than `BACKUP_LATE`. Each backup of a server touches the file
+    `backup` beside the database; with no such file, there are no backups."""
+    try:
+        at = store.path(cfg).resolve().with_name("backup").stat().st_mtime
+    except FileNotFoundError:
+        return False
+    return now.timestamp() - at > BACKUP_LATE.total_seconds()
 
 
 def daemon_jobs(db, cfg: Config, status: dict, system: dict, boards: list[dict], now) -> list[dict]:

@@ -749,7 +749,7 @@ def status(page: Page) -> Response:
 
 def healthz(page: Page) -> Response:
     """The state of the service for a monitor, with no details."""
-    ok = views.healthy(page.db, store.now())
+    ok = views.healthy(page.db, page.cfg, store.now())
     return PlainTextResponse("ok" if ok else "not healthy", 200 if ok else 503)
 
 

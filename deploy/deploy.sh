@@ -17,7 +17,7 @@ main() {
     [ "$answer" = y ]
 
     systemctl stop triage-web triage-work
-    runuser -u triage-work -- deploy/backup.sh "before-$1"
+    runuser -u triage-backup -- deploy/backup.sh "before-$1"
     git checkout --quiet --detach "$1"
     # The service users can read the Python of the system, not one that uv installs for root.
     UV_PYTHON_DOWNLOADS=never uv sync --frozen --all-packages --no-dev --compile-bytecode

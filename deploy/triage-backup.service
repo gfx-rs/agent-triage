@@ -1,8 +1,29 @@
+# A copy of the database to the restic repository. The key in backup.env cannot delete old data.
 [Unit]
-Description=agent-triage: a copy of the database
+Description=agent-triage: the backup
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=oneshot
-User=triage-work
+User=triage-backup
 Group=triage
-ExecStart=/opt/triage/app/deploy/backup.sh
+EnvironmentFile=/etc/triage/backup.env
+CacheDirectory=triage-backup
+Environment=RESTIC_CACHE_DIR=%C/triage-backup
+ExecStart=/opt/triage/app/deploy/backup.sh hourly
+ExecStart=/usr/bin/restic backup --quiet --host triage /var/backups/triage/hourly.sqlite
+# `/healthz` reads the time of this file.
+ExecStart=/usr/bin/touch /var/lib/triage/db/backup
+TimeoutStartSec=30min
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/triage/db /var/backups/triage
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

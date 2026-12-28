@@ -3,8 +3,10 @@
 import base64
 import json
 import logging
+import os
 import re
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -2860,7 +2862,7 @@ def add_daemon(db, at, step="sleep", due=None, failed="{}"):
     )
 
 
-def test_healthz(client, db):
+def test_healthz(client, db, cfg):
     def answer():
         r = client.get("/healthz")
         return r.status_code, r.text
@@ -2881,6 +2883,21 @@ def test_healthz(client, db):
     ]:
         add_daemon(db, "2026-12-17T11:55:00Z", due=due, failed=json.dumps(failed))
         assert answer() == expected, (due, failed)
+    mark = store.path(cfg).with_name("backup")
+    for at, expected in [("2026-12-17T09:00:00Z", (200, "ok")), ("2026-12-17T08:59:59Z", bad)]:
+        mark.touch()
+        os.utime(mark, (store.parse(at).timestamp(),) * 2)
+        assert answer() == expected, at
+
+
+def test_the_mark_of_the_backup_is_beside_the_file_that_the_database_links_to(tmp_path):
+    cfg = SimpleNamespace(var=tmp_path)
+    (tmp_path / "db").mkdir()
+    (tmp_path / "triage.sqlite").symlink_to("db/triage.sqlite")
+    (tmp_path / "db" / "backup").touch()
+    now = datetime.now(UTC)
+    assert not views.backup_late(cfg, now)
+    assert views.backup_late(cfg, now + timedelta(hours=4))
 
 
 def test_daemon_status(client, github, db):

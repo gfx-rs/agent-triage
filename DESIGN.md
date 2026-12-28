@@ -385,7 +385,9 @@ can be overdue until its next check-in.
 
 `GET /healthz` is for a monitor outside the machine. It gives `ok`, or 503 and `not healthy` if the
 daemon is overdue, stopped or not started, or if the PR reads or the model runs have failed for more
-than 1 hour (`views.UNHEALTHY`). A failed docs refresh or dispatch does not count.
+than 1 hour (`views.UNHEALTHY`). A failed docs refresh or dispatch does not count. On a server, it is
+also not healthy if the last backup is more than 3 hours old (`views.BACKUP_LATE`): each backup
+touches the file `backup` beside the database.
 
 The use of the Claude subscription (`triage.usage`) has one of two sources. If the CodexBar CLI is on
 `PATH`, it is the only source: `codexbar usage --provider claude --format json`, with a 60 s timeout.
