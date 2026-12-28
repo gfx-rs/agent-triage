@@ -784,8 +784,8 @@ Validation:
 3. The blocking findings go first. `trivial` becomes false if the diff is not complete, a finding
    exists, or `injection` is true. `serious_fix` becomes false if `injection` is true.
    `security.reach` becomes null if its verdict is false.
-4. A finding path that is not in `diff.files` or the listed `diff.omitted` entries becomes null,
-   with its line.
+4. A finding keeps its path, also of a file that is not in the diff, such as a caller that the PR did
+   not update. With no path, its line becomes null.
 5. A `related` item stays only if a tool returned it in this run, or `pr.closes`,
    `overlapping_prs` or `referenced` lists it, and it is not this PR. Duplicate tags, drops and
    related items go.

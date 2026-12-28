@@ -156,15 +156,17 @@ def test_validate_trivial_and_serious_fix_rules():
     assert validate(raw)[0]["serious_fix"]["verdict"]
 
 
-def test_validate_finding_path_must_be_in_the_diff():
+def test_validate_keeps_the_place_of_a_finding():
     findings = [
-        finding(path="b.rs", line=4),
         finding(path="a.rs", line=2),
-        finding(path="c.rs", line=3),  # Omitted from the input, but in the diff.
+        finding(path="b.rs", line=4),  # Not in the diff.
+        finding(path="b\u202e\n.rs", line=5),
+        finding(path=None, line=6),
+        finding(path=" ", line=7),
     ]
     value = validate(output_value(findings=findings))[0]
     paths = [(f["path"], f["line"]) for f in value["findings"]]
-    assert paths == [(None, None), ("a.rs", 2), ("c.rs", 3)]
+    assert paths == [("a.rs", 2), ("b.rs", 4), ("b .rs", 5), (None, None), (None, None)]
 
 
 def test_validate_keeps_each_finding_with_the_blocking_ones_first():

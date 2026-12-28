@@ -124,6 +124,13 @@ def _cut(text: str, cap: int, name: str, cuts: list[str]) -> str:
     return text[: cap - 1] + "…"
 
 
+def clean_place(finding: dict, cuts: list[str]) -> None:
+    """Clean the path of a finding as `_cut` does. A finding with no path has no line."""
+    finding["path"] = _cut(finding["path"] or "", TEXT_CAP, "finding.path", cuts) or None
+    if finding["path"] is None:
+        finding["line"] = None
+
+
 def validate(
     raw, schema: dict, doc: dict, seen: set[tuple[str, int]]
 ) -> tuple[dict | None, list[str], list[str]]:
@@ -137,6 +144,7 @@ def validate(
         return None, errs, []
     v, cuts = copy.deepcopy(raw), []
     for f in v["findings"]:
+        clean_place(f, cuts)
         f["title"] = _cut(f["title"], TEXT_CAP, "finding.title", cuts)
         f["text"] = _cut(f["text"], TEXT_CAP, "finding.text", cuts)
     v["findings"].sort(key=lambda f: not f["blocking"])
@@ -163,10 +171,6 @@ def validate(
         v["serious_fix"] = no
     if not v["security"]["verdict"]:
         v["security"]["reach"] = None
-    paths = {f["path"] for f in doc["diff"]["files"] + doc["diff"]["omitted"]}
-    for f in v["findings"]:
-        if f["path"] not in paths:
-            f["path"] = f["line"] = None
     v["tags"] = list({t["label"]: t for t in v["tags"]}.values())
     v["drop"] = list({d["label"]: d for d in v["drop"]}.values())
     # An item that no tool returned, that the PR does not close, that does not overlap and that
