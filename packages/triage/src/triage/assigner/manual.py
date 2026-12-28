@@ -27,21 +27,18 @@ from .tables import (
 
 
 def give_back(
-    db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime, *, block: bool = False
+    db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime, *, block: bool = True
 ) -> None:
-    """End an assignment as `returned`, or with `block` as `given_back`, which blocks the
-    reviewer from the PR until `unblock`.
+    """End an assignment as `given_back`, which blocks the reviewer from the PR until `unblock`.
+
+    `block` has no effect. The routes of the web UI give it.
 
     For a `co` assignment, its partner waits for a new co-reviewer. Else its partner ends as
     `partner`, and the PR goes back to the pool.
     """
     at = store.ts(now)
     with store.write(db):
-        a = _open(db, assignment_id)
-        if block:
-            end(db, a, "given_back", f"given to someone else by {actor}", at, actor)
-        else:
-            end(db, a, "returned", f"given back by {actor}", at, actor)
+        end(db, _open(db, assignment_id), "given_back", f"given back by {actor}", at, actor)
 
 
 def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:

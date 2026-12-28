@@ -34,21 +34,12 @@ def pool_of(db, cfg, now, login):
     return [e["number"] for e in json.loads(row["pool"])]
 
 
-def test_give_back_does_not_block(db, cfg, add_pr, add_run, now):
+def test_give_back_blocks_until_unblock(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1])
     a = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
     assigner.give_back(db, a, "alice", now)
-    assert rows(db) == [(1, "alice", "manual", "ended", "returned", None)]
-    assert audits(db)[-1] == (a, "alice", "given back by alice")
-    assert pool_of(db, cfg, now, "alice") == [1]
-
-
-def test_give_to_someone_else_blocks_until_unblock(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1])
-    a = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
-    assigner.give_back(db, a, "alice", now, block=True)
     assert rows(db) == [(1, "alice", "manual", "ended", "given_back", None)]
-    assert audits(db)[-1] == (a, "alice", "given to someone else by alice")
+    assert audits(db)[-1] == (a, "alice", "given back by alice")
     # Back in the pool, but not for alice.
     assert [e["number"] for e in assigner.pool(db, cfg, now)] == [1]
     assert pool_of(db, cfg, now, "alice") == []
@@ -67,7 +58,7 @@ def test_give_back_of_a_co_makes_the_pick_wait(db, cfg, add_pr, add_run, now):
     assigner.dispatch(db, cfg, "dan", "one_more", "dan", now, seed=1)
     main, co = (a["id"] for a in db.execute("SELECT id FROM assignment ORDER BY id"))
     assert rows(db)[1][1] == "alice"
-    assigner.give_back(db, co, "alice", now, block=True)
+    assigner.give_back(db, co, "alice", now)
     assert rows(db) == [
         (1, "dan", "dispatch", "active", None, None),
         (1, "alice", "co", "ended", "given_back", main),
@@ -106,12 +97,12 @@ def test_clear_ends_all_but_human(db, cfg, add_pr, add_run, now):
 def test_giving_a_pr_to_a_blocked_reviewer_clears_the_block(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1])
     a = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
-    assigner.give_back(db, a, "alice", now, block=True)
+    assigner.give_back(db, a, "alice", now)
     b = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
     assert rows(db)[0][4] == "returned"
     assert audits(db)[-2] == (a, "Bob", "block cleared: assigned by Bob")
     assigner.move(db, cfg, b, "Bob", "Bob", now)
-    assigner.give_back(db, b, "Bob", now, block=True)
+    assigner.give_back(db, b, "Bob", now)
     c = assigner.assign(db, cfg, "o/r", 1, "alice", "alice", now)
     assigner.move(db, cfg, c, "Bob", "alice", now)
     assert audits(db)[-2] == (b, "alice", "block cleared: given to Bob by alice")
@@ -198,7 +189,7 @@ def test_a_reviewed_assignment_can_change(db, cfg, add_pr, add_run, now):
     assigner.sync(db, cfg, later)
     assert rows(db) == [
         (1, "Bob", "manual", "active", None, None),
-        (2, "alice", "manual", "ended", "returned", None),
+        (2, "alice", "manual", "ended", "given_back", None),
     ]
     assert [e["number"] for e in assigner.pool(db, cfg, later)] == [2]
 

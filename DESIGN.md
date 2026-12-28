@@ -1027,7 +1027,7 @@ each dismissed verdict, with its quote, the maintainer and the time.
   reviewer's dispatch takes the co-review.
 - A reviewer never gets a PR that they wrote.
 - A reviewer is **blocked** from a PR if an assignment of theirs on it ended as `given_back`
-  ("Return and block"). A dispatch never gives a reviewer a PR that they are blocked from, also not as
+  ("Return"). A dispatch never gives a reviewer a PR that they are blocked from, also not as
   a co-reviewer. The PR page shows each block, and a maintainer can clear it. `move` and `assign`
   to a blocked reviewer also clear the block.
 
@@ -1100,10 +1100,9 @@ function runs in one `BEGIN IMMEDIATE` transaction, writes an `audit` row with t
 login for each change, and refuses with a message, with no change, if a rule fails. None writes to
 GitHub: the next push does ("GitHub writes").
 
-- `give_back(db, id, actor, now, block=False)`: "Return" ends the assignment as `returned`;
-  with `block`, "Return and block" ends it as `given_back`, which blocks the reviewer. For a
-  `co` assignment, its partner waits for a new co-reviewer. Else its partner ends as `partner`, and
-  the PR goes back to the pool.
+- `give_back(db, id, actor, now)`: "Return" ends the assignment as `given_back`, which blocks the
+  reviewer. For a `co` assignment, its partner waits for a new co-reviewer. Else its partner ends as
+  `partner`, and the PR goes back to the pool.
 - `keep(db, id, actor, now)`: "Keep" sets the `active_since` of an assignment with an
   `other_reviewer` to the time of the review of that person and clears `other_reviewer`, also of its
   partner if it has one. The review does not count, and the assignment uses a slot again. A later
@@ -1388,7 +1387,7 @@ fetches would use up the rate limit of a visitor.
 | `POST /queue/one-more`                             | maintainer | A `one_more` dispatch for oneself.                                                                                                                                   |
 | `POST /queue/fill`                                 | maintainer | A `fill` dispatch for oneself.                                                                                                                                       |
 | `POST /assignment/{id}/give-back`                  | maintainer | `triage.assigner.give_back` of the assignment.                                                                                                                       |
-| `POST /assignment/{id}/give-to-someone-else`       | maintainer | `triage.assigner.give_back` of the assignment, with `block`.                                                                                                         |
+| `POST /assignment/{id}/give-to-someone-else`       | maintainer | The same as `give-back`.                                                                                                                                             |
 | `POST /assignment/{id}/keep`                       | maintainer | `triage.assigner.keep` of the assignment.                                                                                                                            |
 | `POST /assignment/{id}/move`                       | maintainer | `triage.assigner.move` of the assignment to the `reviewer` of the body.                                                                                              |
 | `POST /refresh`                                    | maintainer | `facts.refresh`, then the assigner sync. The button is on `/queue` and each PR page.                                                                                 |
