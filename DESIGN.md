@@ -734,7 +734,7 @@ The evidence comes first in the schema, so the model writes it first.
 | `serious_fix` | `{verdict, confidence, reason}`: the PR fixes a problem of a kind that the guidance lists. Private    | 2,000 characters          |
 | `tags[]`      | `{label, confidence, reason}`: a free tag of the config                                               | 2,000 characters          |
 | `drop[]`      | `{label, reason}`: a path label of the PR that does not fit the change                                | 2,000 characters          |
-| `summary`     | What the PR changes, one sentence                                                                     | 1,000 characters          |
+| `summary`     | What the PR would change, one sentence                                                                | 1,000 characters          |
 
 The caps stop only runaway text. The prompt asks for short text and gives no character limit, so a
 reasonable run is not cut. `confidence` is `low`, `medium` or `high`. The pages show it; nothing else
@@ -756,10 +756,14 @@ uses it. A field that is not marked private is public ("Public view").
   `medium` if the value depends on something that it did not check; `low` if the facts are few or
   disagree.
 - `findings`: a code review for the author, with no limit on the count. A finding is a problem
-  that the PR adds, or a part of its goal that it does not reach. A security problem that the base
-  branch has and the PR does not try to fix is only in `security`. `blocking` is true for each
-  problem that the PR adds and that makes a CI check, a valid API call or a shader fail, also in a
-  rare case, and for missing validation.
+  that the PR causes; a problem in code that it adds or rewrites, also if the base branch has a
+  problem with the same cause; or a part of its goal that it does not reach. Another security problem
+  of the base branch is only in `security`. A problem that a maintainer rejected in the conversation
+  is not a finding.
+- `blocking`: do not merge before this is fixed. It is true for a problem that makes a CI check, a
+  valid API call or a shader fail, and for missing validation. It is false if only an experimental
+  feature, a rare driver or a contrived input reaches the problem, or if the base branch has the
+  same gap.
 - `related`: `blocked_by` is an open issue or PR without which this PR cannot build, work or merge.
   `superseded_by` is also a merged PR that already makes the same change.
 - `authorship`: only what the PR states: the description, the comments of the author and the commit
@@ -773,10 +777,13 @@ uses it. A field that is not marked private is public ("Public view").
 - `security`: the threat model of `SECURITY.md`: web content that escapes to the GPU or the host,
   memory safety, data of other origins or applications, resource exhaustion. An experimental feature
   does not count. A problem that the PR adds is not a security problem, whatever its effect: it is a
-  finding.
+  finding. `reach` is `web` only if the model read the path from web content in the code, and
+  `native` for a problem only in the GL back end of `wgpu-hal`.
+- `tags`: each free tag that applies, also one that the PR has: `new` of `run.labels` leaves it out.
 - `drop`: drop a path label only when each change in its area has no effect of its own there:
   stubs that a shared interface needs, follow-up renames, generated files. Keep it for any change
   of behavior and for tests of the area. The rule for doubt does not apply: when in doubt, keep it.
+- `summary`: starts with a verb and tells what the PR would change, with no "now".
 
 `config/prompt-webgpu.md` must state the `webgpu` rule: true if the change can alter what a WebGPU
 implementation built on wgpu (Firefox, Deno, Servo) does at run time, its speed or memory use, or a
@@ -1485,8 +1492,7 @@ positive integer, an unknown time zone, a `[defaults]` that does not have exactl
   the config gives a label or a path to one or more owners, such as `feature: raytracing`. A PR that
   matches goes to its owners before the draw, in their queue limit. After some days with no owner,
   each reviewer can get it, so that no PR waits for one person and the knowledge spreads. A PR of an
-  owner goes to the others. A rule must also read the labels on GitHub: the model mostly leaves out
-  a label that the PR has.
+  owner goes to the others. A rule must also read the labels on GitHub: the model can miss one.
 - A private list of labels that a reviewer does not want.
 - A higher priority for hand-written PRs.
 - An answer to a comment that names the bot.

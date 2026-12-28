@@ -9,7 +9,9 @@
 - For a PR that changes `naga`: a miss of an item of `docs/review-checklist.md`. Read it in the
   `base` tree.
 
-Missing tests and missing changelog entries are not findings.
+Missing tests and missing changelog entries are not findings. A direct edit of `CHANGELOG.md` is a
+finding that does not block: the entry must be a fragment in `changelog.d/`. It is not a finding if
+the `base` tree has no `changelog.d/`, as on some release branches.
 
 ## Serious fix
 
