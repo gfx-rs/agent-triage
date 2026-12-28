@@ -786,8 +786,8 @@ uses it. A field that is not marked private is public ("Public view").
   a finding. The text does not tell that the base branch or other code has the same problem.
 - `blocking`: do not merge before this is fixed. It is true for a problem that makes a CI check, a
   valid API call or a shader fail, and for missing validation. It is false if only an experimental
-  feature or a rare driver reaches the problem, if the base branch has the same gap, or if the
-  guidance says so.
+  feature or a rare driver reaches the problem, if the same call, shader or check fails on the base
+  branch too, or if the guidance says so.
 - `related`: `blocked_by` is an open issue or PR without which this PR cannot build, work or merge.
   `superseded_by` is also a merged PR that already makes the same change.
 - `authorship`: only what the PR states: the description, the comments of the author and the commit
