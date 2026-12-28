@@ -76,7 +76,7 @@ actors `daemon` and `config` of the audit log are not users. #}
 {% set busy = loops | selectattr("step") | rejectattr("pr") | sort(attribute="name") -%}
 {% set down = daemon.status not in ("Sleeping", "Working") -%}
 <span data-activity="chip"{% if busy %} data-busy{% endif %}>
-{%- if down %}<span class="held">Daemon {{ daemon.status | lower }}</span> {% elif daemon.failed %}<span class="held">Poll failed</span> {% endif %}
+{%- if down %}<span class="held">Daemon {{ daemon.status | lower }}</span> {% elif daemon.failed %}<span class="held">{% for name in daemon.failed %}{{ JOB[name] }}{{ ", " if not loop.last }}{% endfor %} failed</span> {% endif %}
 {%- if subscription and subscription.held %}<span class="held">Runs held</span> {% endif %}
 {%- if busy %}{{ busy[0].step }} {{ progress(busy[0]) }}{% elif not down and not daemon.failed %}Idle{% endif -%}
 </span>

@@ -1370,7 +1370,7 @@ that logged it, if one did: no request line of uvicorn. `/log` shows them all, n
 box to filter them.
 
 The header of each maintainer page has a button with the step and the count of the first loop that
-works, else "Idle", and warns of a daemon that is overdue, stopped or not started, of a step whose
+works, else "Idle", and warns of a daemon that is overdue, stopped or not started, of each job whose
 last try raised, and of runs that a usage limit holds. Its panel has each loop, the model runs, the
 Claude limits and the newest 8 lines. While the tab is visible, the script fetches `GET
 /activity?after=<id of the newest line it has>`: each second while a loop works, the panel is open

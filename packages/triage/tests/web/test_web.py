@@ -2750,9 +2750,10 @@ def test_activity(client, github, db):
             page = client.get("/activity").text
             # A run is in the panel only.
             assert chip(page) == (False, "Idle") and f'href="/pr/{REPO}/7"' in page
-    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z", failed='["PRs"]')
+    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z", failed='["PRs", "docs"]')
     page = client.get("/activity").text
-    assert chip(page) == (False, "Poll failed ") and '<span class="badge bad">Read the PRs' in page
+    assert chip(page) == (False, "Read the PRs, Docs failed ")
+    assert '<span class="badge bad">Read the PRs' in page
 
 
 def test_log(client, github, db):
