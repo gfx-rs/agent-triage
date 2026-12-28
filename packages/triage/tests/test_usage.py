@@ -123,7 +123,7 @@ def test_parse_drops_values_that_are_not_valid():
         "provider": "claude",
         "usage": {
             "primary": {"usedPercent": 5, "resetsAt": "soon", "windowMinutes": -1},
-            "secondary": {"usedPercent": 140},
+            "secondary": {"usedPercent": -1},
             "tertiary": {"usedPercent": True},
             "extraRateWindows": "no",
             "loginMethod": "x" * 500,
@@ -147,6 +147,12 @@ def test_parse_drops_values_that_are_not_valid():
     for data in ([], {}, [{"provider": "codex", "usage": SAMPLE[0]["usage"]}], "text"):
         with pytest.raises(ValueError):
             usage.parse(data)
+
+
+def test_a_percent_over_100_is_100():
+    entry = {"provider": "claude", "usage": {"primary": {"usedPercent": 101.5}}}
+    [window] = usage.parse(entry)["windows"]
+    assert window["used_percent"] == 100
 
 
 def test_update_stores_the_read_without_the_account(db, monkeypatch):

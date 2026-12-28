@@ -126,16 +126,16 @@ def _time(value) -> str | None:
 
 
 def _window(value, key: str | None, label, pace: dict) -> dict | None:
-    """A rate window with a used percent from 0 to 100, else None."""
+    """A rate window with a used percent from 0 to 100, else None. A percent over 100 is 100."""
     w = _dict(value)
     used = _number(w.get("usedPercent"))
-    if used is None or not 0 <= used <= 100:
+    if used is None or used < 0:
         return None
     minutes = _number(w.get("windowMinutes"))
     return {
         "key": key,
         "label": _text(label),
-        "used_percent": used,
+        "used_percent": min(used, 100),
         "resets_at": _time(w.get("resetsAt")),
         "window_minutes": minutes if minutes and minutes > 0 else None,
         "pace_stage": _text(pace.get("stage")),
