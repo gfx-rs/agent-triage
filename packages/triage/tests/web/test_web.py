@@ -548,8 +548,7 @@ def test_public_pr_is_an_allowlist(db, cfg):
 
 def bars(level):
     """The start of the mark of a confidence."""
-    name = f"{level.capitalize()} confidence"
-    return f'<span class="confidence {level}" role="img" aria-label="{name}">'
+    return f'<span class="confidence {level}"><svg viewBox="0 0 13 11" aria-hidden="true">'
 
 
 def test_public_review(client, db):
@@ -631,6 +630,8 @@ def test_each_confidence_shows(client, github, db):
     assert f'<span class="value">AI-written</span>\n<span> {bars("low")}' in one
     # The verdict, 2 findings, the related item, 4 verdicts and the tag.
     assert one.count('class="confidence ') == 9
+    names = re.findall(r'class="confidence (\w+)".*?</svg> (\w+) confidence</span>', one)
+    assert len(names) == 9 and all(level == name for level, name in names)
     # An older run has no confidence, and "No findings" has none.
     assert "Changes needed</span></p>" in three and 'class="confidence ' not in three
     assert "No findings</span></p>" in four
@@ -684,7 +685,7 @@ def test_label_origins_on_the_maintainer_page(client, github, db):
     assert cells == [
         f"area: ci|path|dropped by model, on GitHub (human)|{MARK}drop",
         "area: core|path|new",
-        f"crash|model|new|{MARK}tag",
+        f"crash|medium confidence|model|new|{MARK}tag",
         "type: bug|model|skipped, on GitHub (human)",
         "ci|not human|on GitHub",
     ]

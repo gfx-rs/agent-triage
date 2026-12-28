@@ -1754,42 +1754,18 @@ pre.code {
   overflow-wrap: anywhere;
 }
 
-/* The confidence of a value, with its name in a tooltip. The padding makes the hover area larger. */
+/* The confidence of a value: 1 to 3 bars and a text. */
 .confidence {
-  position: relative;
-  margin: -0.3rem -0.15rem -0.3rem -0.3rem;
-  padding: 0.3rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  white-space: nowrap;
 }
 
 .confidence svg {
   width: 0.8rem;
   height: 0.68rem;
-  fill: var(--muted);
-}
-
-.confidence:hover::after {
-  content: attr(aria-label);
-  position: absolute;
-  top: 50%;
-  left: 100%;
-  z-index: 1;
-  padding: 0.15rem 0.5rem;
-  translate: 0 -50%;
-  color: var(--surface);
-  background: var(--text);
-  border-radius: var(--radius);
-  font-size: 0.8rem;
-  font-weight: 400;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-@media (max-width: 720px) {
-  .confidence:hover::after {
-    top: 100%;
-    left: 50%;
-    translate: -50%;
-  }
+  fill: currentcolor;
 }
 
 .confidence.low rect:nth-of-type(n + 2),
@@ -1806,7 +1782,7 @@ reason. */
 
 .verdict {
   display: grid;
-  grid-template-columns: 7rem 7rem 1rem minmax(0, 1fr);
+  grid-template-columns: 7rem 7rem 8.5rem minmax(0, 1fr);
   align-items: baseline;
   gap: 0.2rem 1rem;
   padding: 0.4rem 0.6rem;
@@ -1843,11 +1819,21 @@ reason. */
 
 @media (max-width: 720px) {
   .verdict {
-    grid-template-columns: 6rem 7rem minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.5rem;
+  }
+
+  .verdict .name {
+    width: 5.5rem;
+  }
+
+  .verdict .value {
+    flex: 1 0 auto;
   }
 
   .verdict .reason {
-    grid-column: 1 / -1;
+    flex-basis: 100%;
   }
 }
 
