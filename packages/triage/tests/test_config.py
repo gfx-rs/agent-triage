@@ -14,6 +14,7 @@ def load(tmp_path, text: str) -> config.Config:
 
 def test_the_shipped_config_loads():
     cfg = config.load(Path(__file__).parents[3] / "config" / "triage.toml")
+    assert config.Config.model == cfg.model
     repo, native = cfg.repos
     assert repo.slug == "gfx-rs/wgpu" and repo.impact is None
     assert {t.label for t in repo.tags if t.virtual} == {"impact: webgpu impls", "impact: native"}

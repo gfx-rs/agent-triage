@@ -1463,7 +1463,7 @@ with `name`, `slug`, `package` and `tag`), `[[reviewer]]` (`login`, `id`, `write
 
 | Key                       | Default                 | Content                                                         |
 | ------------------------- | ----------------------- | --------------------------------------------------------------- |
-| `model`                   | `claude-sonnet-5-5`     | The model of `claude --model`.                                  |
+| `model`                   | `claude-sonnet-5-6`     | The model of `claude --model`.                                  |
 | `effort`                  | `medium`                | `claude --effort`. The config sets `xhigh`.                     |
 | `max_output_tokens`       | 64000                   | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` of the CLI. A positive integer. |
 | `max_thinking_tokens`     | 32000                   | `MAX_THINKING_TOKENS` of the CLI. A positive integer.           |
