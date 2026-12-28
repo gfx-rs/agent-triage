@@ -20,7 +20,8 @@ def event(kind, **fields) -> dict:
 
 
 def init(tools=tuple(claude.ALLOWED), servers=({"name": "harness", "status": "connected"},)):
-    return event("system", subtype="init", tools=list(tools), mcp_servers=list(servers))
+    fields = {"tools": list(tools), "mcp_servers": list(servers)}
+    return event("system", subtype="init", claude_code_version="2.1.0", **fields)
 
 
 def assistant(*blocks):
@@ -123,6 +124,7 @@ def run(transcript=None, **over):
         "on_usage": lambda info: None,
         "max_output_tokens": 64000,
         "max_thinking_tokens": 32000,
+        "version": "2.1.0",
     }
     return claude.run(**args | over)
 
@@ -186,6 +188,18 @@ def test_run_errors(fake_cli, events, error, match):
     with pytest.raises(error, match=match) as raised:
         run()
     assert (error is claude.TaskError) == isinstance(raised.value, claude.TaskError)
+
+
+def test_another_version_of_the_cli_stops_only_a_hardened_run(fake_cli, caplog):
+    fake_cli(printer(init(), result()))
+    run(hardened=True)
+    assert caplog.text == ""
+    run(version="2.2.0")
+    assert "Claude Code 2.1.0 runs, but the config has claude_version 2.2.0" in caplog.text
+    with pytest.raises(claude.ClaudeError, match="claude_version 2.2.0") as raised:
+        run(version="2.2.0", hardened=True)
+    # An error of the CLI stops the poll.
+    assert not isinstance(raised.value, claude.TaskError)
 
 
 def test_only_the_model_process_gets_the_login_token(fake_cli, monkeypatch):

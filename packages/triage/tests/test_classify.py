@@ -163,6 +163,7 @@ def setup(cfg, db, work, monkeypatch):
         """Write the trace lines of the answer, add a note to `transcript`, then return or raise
         its result."""
         assert token == TOKEN and '"number": 1,' in message
+        assert limits.pop("version") == cfg.claude_version and not limits.pop("hardened")
         assert limits == {"max_output_tokens": 64000, "max_thinking_tokens": 32000}
         context = Path(server_args[server_args.index("--context") + 1]).read_text()
         assert Context.load(context) == Context(

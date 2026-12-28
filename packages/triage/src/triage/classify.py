@@ -424,6 +424,8 @@ def ask(
                     lambda info: usage.report(db, info),
                     max_output_tokens=cfg.max_output_tokens,
                     max_thinking_tokens=cfg.max_thinking_tokens,
+                    version=cfg.claude_version,
+                    hardened=cfg.hardened,
                 )
             except claude.ClaudeError as e:
                 errors = store.json_text([str(e)])

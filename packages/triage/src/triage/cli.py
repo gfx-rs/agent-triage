@@ -3,6 +3,7 @@ descriptions."""
 
 import argparse
 import contextlib
+import dataclasses
 import fcntl
 import functools
 import json
@@ -257,6 +258,7 @@ def main(argv: list[str] | None = None) -> None:
                 parallel = args.max_concurrent_runs
                 daemon.poll(db, cfg, client, read_token, writer, args.max_runs, parallel)
             elif args.command == "work":
+                cfg = dataclasses.replace(cfg, hardened=True)
                 service.work(*_loops(cfg, client, read_token, writer))
             else:
                 _serve(cfg, client, read_token, writer, os.environ | secrets, args)

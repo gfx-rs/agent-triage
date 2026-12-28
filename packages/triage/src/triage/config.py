@@ -185,6 +185,11 @@ class Config:
     """`CLAUDE_CODE_MAX_OUTPUT_TOKENS` of the CLI."""
     max_thinking_tokens: int = 32000
     """`MAX_THINKING_TOKENS` of the CLI."""
+    claude_version: str = ""
+    """The version of the `claude` CLI that was tested. See `claude.check_version`."""
+    hardened: bool = False
+    """True in `triage work`, for a server: another `claude_version` is an error. Not
+    in the file."""
     poll_minutes: int = 10
     docs_hours: int = 24
     max_failures: int = 3
@@ -289,6 +294,7 @@ def load(path: Path) -> Config:
         "effort",
         "max_output_tokens",
         "max_thinking_tokens",
+        "claude_version",
         "poll_minutes",
         "docs_hours",
         "max_failures",

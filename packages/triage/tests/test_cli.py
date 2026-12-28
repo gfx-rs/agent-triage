@@ -220,7 +220,10 @@ def test_work_has_the_loops_and_no_web_ui(cfg, calls, monkeypatch):
     cli.main(["work"])
     [((wake, wake_push), loops)] = calls
     assert list(loops) == ["daemon", "push", "watch"]
-    assert loops["daemon"].args[-2:] == (wake, wake_push)
+    given, *_, wake_run, wake_loop = loops["daemon"].args
+    assert (wake_run, wake_loop) == (wake, wake_push)
+    # Only the worker makes the runs of a server.
+    assert given.hardened and not cfg.hardened
 
 
 def test_web_has_no_loop_no_key_and_no_lock(cfg, db, calls, monkeypatch):

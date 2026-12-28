@@ -105,6 +105,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Crates only from crates.io, with the checksum of the base branch's `Cargo.lock` ("Not in the table")                             | `triage.crates`                                       | `test_crates::test_a_crate_that_does_not_match_the_lock_file_is_not_in_the_tree`                                                                                                                                                                                                                                                  |
 | Size caps ("Tools", "Model process", "Doc store")                                                                                | `triage_mcp`, `triage.claude`, `agent_docs.fetch`     | (mcp) `test_moats::test_a_large_file_is_binary_to_diff_and_too_large_to_read`, `test_server::test_search_snippets_are_capped`, (mcp) `test_github::test_job_log_follows_no_redirect_and_stops_at_the_limit`, (agent-docs) `test_fetch::test_download`, `test_fetch::test_tarball_size_limit`, `test_claude::test_transcript_caps` |
 | Model jail ("Model process")                                                                                                     | `triage.claude`                                       | `test_claude::test_run_isolates_the_process`, `test_claude::test_check_refuses`, (triage) `test_moats::test_claude_allows_exactly_the_tools_of_the_server`                                                                                                                                                                        |
+| `triage work` runs only the tested version of the CLI ("Model process") | `triage.claude.check_version` | `test_claude::test_another_version_of_the_cli_stops_only_a_hardened_run` |
 | Fixed reads: arguments only, trees not commits, literal pathspecs, scoped GraphQL ("Tools")                                      | `triage_mcp.server`                                   | `test_server::test_git_tools`, `test_diff_file`, `test_github_tools`, `test_scoped_query`                                                                                                                                                                                                                                         |
 | Read-only client and `python -I` ("Why the MCP server is safe")                                                                  | `triage_mcp.github`, `triage.claude`                  | (mcp) `test_moats::test_the_read_client_refuses_mutations`, (triage) `test_moats::test_the_server_config_is_isolated`                                                                                                                                                                                                             |
 | `triage_mcp.server` loads no module outside `triage_mcp`                                                                         | `packages/mcp`                                        | (mcp) `test_moats::test_the_server_loads_only_triage_mcp`                                                                                                                                                                                                                                                                         |
@@ -219,9 +220,9 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 - The overseer reads the whole output of `git diff` into memory. Files over 4 MiB are binary, but a
   PR with very many smaller files is bounded only by the 60 s git timeout.
 - The rate limits are in memory. A restart resets them.
-- Only `--restricted` stops the CLI from reading a file that PR text names as `@/abs/path`. Tested
-  with CLI 2.1.354; no check in the code finds a CLI version that behaves differently. A public text
-  could then hold the file.
+- Only `--restricted` stops the CLI from reading a file that PR text names as `@/abs/path`. A public
+  text could then hold the file. `claude_version` names the tested version. `triage serve` only warns
+  of another one, and `poll` and `run` too.
 
 ## Processes
 
@@ -648,7 +649,9 @@ these flags. Managed settings and the hooks of managed plugins still apply; they
 events.
 
 The `init` event must list exactly `StructuredOutput` and the server's tools, and the server
-`harness` as connected. Else the overseer stops the process, and it is a failure of the CLI. A call
+`harness` as connected. Else the overseer stops the process, and it is a failure of the CLI. The
+event also has the version of the CLI. If it is not `claude_version` of the config, `triage work`
+stops the process in the same way, and the other commands log a warning (`claude.check_version`). A call
 of another tool stops the process, and it is a failure of the PR.
 
 The environment holds only `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR` and
@@ -1536,6 +1539,7 @@ with `name`, `slug`, `package` and `tag`), `[[reviewer]]` (`login`, `id`, `write
 | `effort`                  | `medium`                | `claude --effort`. The config sets `xhigh`.                     |
 | `max_output_tokens`       | 64000                   | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` of the CLI. A positive integer. |
 | `max_thinking_tokens`     | 32000                   | `MAX_THINKING_TOKENS` of the CLI. A positive integer.           |
+| `claude_version`          | none                    | The tested version of the CLI. See "Model process".             |
 | `readable`                | the slugs of `[[repo]]` | The repositories that the GitHub tools can read.                |
 | `poll_minutes`            | 10                      | The daemon's sleep.                                             |
 | `docs_hours`              | 24                      | See "Doc store".                                                |

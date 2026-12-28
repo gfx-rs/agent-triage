@@ -4,6 +4,10 @@ effort = "xhigh"
 # The output and thinking token limits of the `claude` CLI.
 max_output_tokens = 64000
 max_thinking_tokens = 32000
+# The tested version of the CLI: only its `--restricted` keeps it from reading a file that PR text
+# names. Another version stops the runs of `triage work`, and gives a warning in `triage serve`.
+# README of `deploy/`, "A new version of the claude CLI", has the test.
+claude_version = "2.1.354"
 # The repositories that the GitHub tools of the model can read.
 readable = ["gfx-rs/wgpu", "gfx-rs/wgpu-native"]
 poll_minutes = 10

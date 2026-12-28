@@ -5,6 +5,7 @@ See DESIGN.md, "Model process".
 
 import contextlib
 import json
+import logging
 import os
 import selectors
 import signal
@@ -18,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import activity
+
+log = logging.getLogger(__name__)
 
 TIMEOUT = 15 * 60
 EXIT_GRACE = 2
@@ -231,6 +234,18 @@ def check(event: dict, seen: dict) -> None:
         seen["result"] = event
 
 
+def check_version(init: dict, version: str, hardened: bool) -> None:
+    """Compare the version of the CLI in the `init` event to `version`, the tested one. Another one
+    is a `ClaudeError` if `hardened`, else a warning: a local CLI updates itself."""
+    found = init.get("claude_code_version")
+    if found == version:
+        return
+    text = f"Claude Code {found} runs, but the config has claude_version {version}"
+    if hardened:
+        raise ClaudeError(text)
+    log.warning(text)
+
+
 def _blocks(event: dict) -> list[dict]:
     message = event.get("message")
     blocks = message.get("content") if isinstance(message, dict) else None
@@ -315,13 +330,16 @@ def run(
     *,
     max_output_tokens: int,
     max_thinking_tokens: int,
+    version: str,
+    hardened: bool = False,
     timeout: float = TIMEOUT,
 ) -> Result:
     """Run one process on the user message `message` in an empty directory with the environment
     `ENV` and the `login_token`, if there is one. Add its events to `transcript`, also when it
     fails. Call `on_usage` with the `rate_limit_info` of each `rate_limit_event`.
 
-    The token limits go to the CLI as `CLAUDE_CODE_MAX_OUTPUT_TOKENS` and `MAX_THINKING_TOKENS`.
+    `version` and `hardened` are for `check_version`. The token limits go to the CLI as
+    `CLAUDE_CODE_MAX_OUTPUT_TOKENS` and `MAX_THINKING_TOKENS`.
 
     Raise `ClaudeError` if the CLI fails, and `TaskError` if it fails only on this input. Raise
     `Stopped` when `STOP` is set.
@@ -361,6 +379,8 @@ def run(
                 # Before `check`, so that the transcript shows a refused tool call.
                 transcript.add(event)
                 check(event, seen)
+                if event is seen.get("init"):
+                    check_version(event, version, hardened)
                 if event.get("type") == "rate_limit_event":
                     on_usage(event.get("rate_limit_info"))
                 if event.get("type") == "assistant":
