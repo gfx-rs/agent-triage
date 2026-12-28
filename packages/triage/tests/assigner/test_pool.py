@@ -56,7 +56,7 @@ def test_pool_rules(db, cfg, add_pr, add_run, now):
         "no PR facts",
     ]
     # A later request of a person for the reviewer ends the wait. One of the bot does not.
-    later = {"by": "carol", "reviewer": "Alice", "at": "2026-12-13T00:00:00Z"}
+    later = {"by": "carol", "reviewer": "Alice", "at": "2026-12-13T00:00:00Z", "open": False}
     add_pr(7, reviews=[review], requests=[later | {"human": False}])
     assert reason(db, cfg, 7, now).startswith("waits on its author")
     add_pr(7, reviews=[review], requests=[later])
@@ -64,7 +64,7 @@ def test_pool_rules(db, cfg, add_pr, add_run, now):
     assert [e["number"] for e in assigner.pool(db, cfg, now)] == [4, 7, 8]
 
 
-def test_a_review_after_an_approval_with_no_write_access(db, cfg, add_pr, add_run, now):
+def test_an_approval_with_no_write_access(db, cfg, add_pr, add_run, now):
     approved = {"by": "dan", "at": "2026-12-12T00:00:00Z", "state": "APPROVED"}
     comment = {"by": "alice", "at": "2026-12-13T00:00:00Z", "state": "COMMENTED"}
     add_run(add_pr(1)["number"])
@@ -77,8 +77,7 @@ def test_a_review_after_an_approval_with_no_write_access(db, cfg, add_pr, add_ru
         ({"reviews": [approved]}, None),
         ({"reviews": [approved, comment | {"by": "dan"}]}, None),
         ({"reviews": [approved | {"state": "COMMENTED"}]}, held),
-        ({"reviews": [approved, comment]}, held),
-        ({"reviews": [approved, comment], "author": "Alice"}, None),
+        ({"reviews": [approved, comment]}, None),
     ):
         add_pr(1, **over)
         assert reason(db, cfg, 1, now) == want, over
@@ -98,6 +97,10 @@ def test_an_open_review_request(db, cfg, add_pr, add_run, now):
     ):
         add_pr(1, requests=[ask | over])
         assert reason(db, cfg, 1, now) == want, over
+    # A stored request with no `open` is open.
+    del ask["open"]
+    add_pr(1, requests=[ask])
+    assert reason(db, cfg, 1, now)
     assert assigner.reviewer(db, cfg, "dan")["active"] == 0
 
 
@@ -120,7 +123,7 @@ def test_an_approval_with_write_access(db, cfg, add_pr, add_run, now):
 
 def test_new_commits_after_changes_requested(db, cfg, add_pr, add_run, now):
     review = {"by": "alice", "at": "2026-12-12T00:00:00Z", "state": "CHANGES_REQUESTED"}
-    waits = "waits on its author: changes requested by alice at 2026-12-12T00:00:00Z"
+    waits = "waits on its author: changes requested by alice at "
     add_pr(1)
     add_run(1)
     for head, committed_at, want in (
@@ -131,7 +134,11 @@ def test_new_commits_after_changes_requested(db, cfg, add_pr, add_run, now):
         (None, "2026-12-14T12:00:00Z", waits),
     ):
         add_pr(1, reviews=[review | {"head": head}], committed_at=committed_at)
-        assert reason(db, cfg, 1, now) == want, (head, committed_at)
+        assert reason(db, cfg, 1, now) == (want and want + review["at"]), (head, committed_at)
+    # The 3 days start at the review if it is after the commits.
+    late = review | {"head": "old", "at": "2026-12-17T00:00:00Z"}
+    add_pr(1, reviews=[late], committed_at="2026-12-13T00:00:00Z")
+    assert reason(db, cfg, 1, now) == waits + late["at"]
 
 
 def test_needs_look(db, cfg, add_pr, add_run, now):

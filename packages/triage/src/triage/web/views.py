@@ -705,7 +705,7 @@ def expires(a, pr, days: float, now: datetime) -> str | None:
     """
     if not days or pr["draft"] or a["state"] != "active":
         return None
-    if a["source"] == "human" or a["other_reviewer"]:
+    if a["source"] in assigner.BY_A_PERSON or a["other_reviewer"]:
         return None
     end = store.parse(max(a["active_since"], pr["ready_at"])) + timedelta(days=days)
     return store.ts(end) if end - now <= EXPIRES_SOON else None

@@ -82,8 +82,7 @@ def clear(db: sqlite3.Connection, actor: str, now: datetime) -> int:
             "SELECT * FROM assignment WHERE state != 'ended' AND source != 'human' ORDER BY id"
         ).fetchall()
         for a in rows:
-            new = {"state": "ended", "ended_at": at, "end_reason": "returned"} | no_other(a)
-            change(db, dict(a), new, f"cleared by {actor}", at, actor)
+            end(db, dict(a), "returned", f"cleared by {actor}", at, actor)
     return len(rows)
 
 

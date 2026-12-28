@@ -143,6 +143,8 @@ def test_row(cfg):
     assert plain["committed_at"] == "2026-12-16T00:30:00Z"
     empty = facts.row(cfg, make_repo(), facts_node(commits=connection()), VIEWER, NOW)
     assert empty["committed_at"] == "2026-12-16T01:00:00Z"
+    far = connection([{"commit": {"committedDate": "10000-01-01T00:00:00Z"}}])
+    assert facts.row(cfg, make_repo(), facts_node(commits=far), VIEWER, NOW)["committed_at"] is None
 
 
 def test_the_labels_of_a_reviewer_token_are_human(cfg):

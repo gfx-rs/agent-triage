@@ -202,7 +202,11 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 - A poll stop error (for example a network error) after a run started ends that run as `failed`,
   and it counts toward `max_failures`.
 - No schema migration but added columns (see "Storage").
-- A `reviewed` assignment stays until the PR closes, or until the author asks for a new review.
+- A `reviewed` assignment stays until the PR closes or rule 3 of the sync makes it `active`.
+- A public page shows the assignees of a PR with an injection verdict, and GitHub shows that the bot
+  set one. So a visitor can see that the PR had an `ok` run whose texts the page hides.
+- If a person adds an assignee with "Inherit assignments" on to a PR that another reviewer has, both
+  have it until one returns it.
 - Mirrors only grow. The overseer never deletes `refs/pr/<n>`.
 - The overseer reads the whole output of `git diff` into memory. Files over 4 MiB are binary, but a
   PR with very many smaller files is bounded only by the 60 s git timeout.
@@ -888,7 +892,8 @@ Definitions:
   them at its start, so that a change of the config also changes the facts of a quiet PR.
 - `ready_at`: the time of the last `ReadyForReviewEvent`, or the creation time if there is none.
 - `committed_at`: the `committedDate` of the newest commit, or the creation time if there is none. A
-  rebase or an amend makes it new, and the author can set it.
+  rebase, an amend or a merge of the base makes it new, and the author can set it. NULL if it is not
+  a time that `store.parse` reads.
 - `human`: true for a label or an assignee if the newest event that set it, and for a review request
   if its event, has a `User` actor that is not the login of the overseer's token (GraphQL
   `viewer`), or if there is no such event. If the viewer is in `[[reviewer]]`, its events count as
@@ -995,14 +1000,13 @@ A PR is in the pool if each of these is true, checked in this order:
 - It is open and not a draft.
 - It has an `ok` run.
 - It has no assignment that is not `ended`. A `reviewed` assignment of a reviewer with no write
-  access does not count while the **approval** of that reviewer waits: the newest review of the
-  reviewer, less the `COMMENTED` ones, is `APPROVED`, and no reviewer with write access has reviewed
-  the PR after it.
+  access does not count while the newest review of that reviewer, less the `COMMENTED` ones, is
+  `APPROVED`.
 - No reviewer with write access has `APPROVED` as the newest review, less the `COMMENTED` ones.
 - It does not wait on its author: no reviewer of `[[reviewer]]` has `CHANGES_REQUESTED` as the
   newest review, less the `COMMENTED` ones. A request of a person for that reviewer after the review
-  ends the wait. So do new commits: the head is not the commit of the review, and `committed_at` is
-  at least 3 days ago (`COMMITS_AGE`).
+  ends the wait. So do new commits: the head is not the commit of the review, and `committed_at` and
+  the review are at least 3 days ago (`COMMITS_AGE`).
 - No review request of a person for a reviewer of `[[reviewer]]` is `open` and less than 21 days old
   (`REQUEST_AGE`).
 - The share of its category is above 0.
@@ -1031,7 +1035,7 @@ The "needs a human look" list holds each open PR whose newest `ok` run on its cu
   out of the pool, less the one case of "Pool".
 - `ended`: see `end_reason`.
 - `free = queue_limit - (count of active assignments that use a slot)`. It can be below 0.
-- Each reviewer gets a PR alone. A PR that a `write = false` reviewer approved goes first in the
+- A dispatch gives a PR to one reviewer. A PR that a `write = false` reviewer approved goes first in the
   next dispatch of a write reviewer.
 - A reviewer never gets a PR that they wrote.
 - A reviewer is **blocked** from a PR if an assignment of theirs on it ended as `given_back`
@@ -1093,7 +1097,7 @@ login for each change, and refuses with a message, with no change, if a rule fai
 GitHub: the next push does ("GitHub writes").
 
 - `give_back(db, id, actor, now)`: "Return" ends the assignment as `given_back`, which blocks the
-  reviewer. The PR goes back to the pool.
+  reviewer. The PR goes back to the pool if the pool rules let it in.
 - `keep(db, id, actor, now)`: "Keep" sets the `active_since` of an assignment with an
   `other_reviewer` to the time of the review of that person and clears `other_reviewer`. The review
   does not count, and the assignment uses a slot again. A later review counts, also if the PR facts
@@ -1129,13 +1133,15 @@ before it:
 1. The PR is closed or merged: end it (`closed` or `merged`).
 2. `active`, and the reviewer has a review after `active_since`: `reviewed`.
 3. `reviewed`, and a review request of a person for the reviewer is after their newest review:
-   `active`, and `active_since` is the time of the request. This never ends another assignment of
-   the reviewer. A reviewer over the limit gets no more PRs until under it.
+   `active`, and `active_since` is the time of the request. The same if the reviewer requested
+   changes and the PR has new commits after their newest review, as in "Pool"; `active_since` is then
+   the time of the sync. This never ends another assignment of the reviewer. A reviewer over the
+   limit gets no more PRs until under it.
 4. `active` and not `human`: `other_reviewer` becomes the reviewer with the newest review after
    `active_since`, of any state, among those with `write = true` that did not write the PR and have
    no open assignment on it. It becomes null if there is none. A review before the newest review
    request of a person for the reviewer of the assignment does not count. Rule 2 also clears it.
-5. `active`, not `human`, no `other_reviewer`, not a draft, `expire_days` above 0, and
+5. `active`, not `human` or `manual`, no `other_reviewer`, not a draft, `expire_days` above 0, and
    `active_since` and `ready_at` more than `expire_days` days ago: end it (`expired`).
 
 For the reviewers with "Inherit assignments" (`reviewer.inherit_assignments`) on, also:
@@ -1149,7 +1155,7 @@ For the reviewers with "Inherit assignments" (`reviewer.inherit_assignments`) on
    ends (`unassigned`).
 
 The bot does not change a `human` assignment in any other way. A `manual` assignment follows rules 1
-to 5 as a `dispatch` assignment does.
+to 4.
 
 Sync changes only assignments that are not `ended`, so it does not bring back an ended assignment. A
 GitHub review request for the reviewer of an ended assignment does not bring the assignment back:

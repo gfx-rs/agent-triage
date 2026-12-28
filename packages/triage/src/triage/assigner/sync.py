@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from .. import store
-from .pool import human_requests
+from .pool import decisions, human_requests, new_commits
 from .tables import (
     assignment,
     audit,
@@ -18,6 +18,9 @@ from .tables import (
 )
 
 ACTOR = "daemon"
+
+# The sources of the assignments that a person makes. They do not expire.
+BY_A_PERSON = ("human", "manual")
 
 
 def sync(db: sqlite3.Connection, cfg, now: datetime) -> None:
@@ -71,6 +74,10 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
                 f"rule 3: review request for {a['reviewer']} at {since} after review at {after}"
             )
             change(db, a, {"state": state, "active_since": since}, reason, at)
+        elif _changes_made(pr, cfg, me, now):
+            state, since = "active", at
+            reason = f"rule 3: new commits after the review of {a['reviewer']} at {after}"
+            change(db, a, {"state": state, "active_since": since}, reason, at)
     if state == "active" and a["source"] != "human":
         other_at, other = _other_review(db, cfg, pr, reviewed, max(since, ask_at))
         if other != a["other_reviewer"]:
@@ -82,8 +89,20 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
     days = s["expire_days"]
     since = max(since, pr["ready_at"])
     expired = days > 0 and not pr["draft"] and now - store.parse(since) > timedelta(days=days)
-    if state == "active" and a["source"] != "human" and not a["other_reviewer"] and expired:
+    if state == "active" and a["source"] not in BY_A_PERSON and not a["other_reviewer"] and expired:
         end(db, a, "expired", f"rule 5: active and ready since {since}, over {days} days", at)
+
+
+def _changes_made(pr, cfg, login: str, now: datetime) -> bool:
+    """Whether the reviewer `login` requested changes, and the PR has `new_commits` after the newest
+    review of the reviewer."""
+    if not any(
+        r.login.lower() == login and x["state"] == "CHANGES_REQUESTED"
+        for r, x in decisions(pr, cfg)
+    ):
+        return False
+    newest = [x for x in json.loads(pr["reviews"]) if x["by"].lower() == login][-1]
+    return new_commits(pr, newest, now)
 
 
 def _other_review(db, cfg, pr, reviewed: dict, since: str) -> tuple[str, str | None]:

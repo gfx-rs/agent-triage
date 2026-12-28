@@ -114,6 +114,14 @@ def test_rule_5_expiry(db, cfg, add_pr, now):
     assert reason(db, late) == [f"rule 5: active and ready since {SINCE}, over 5 days"]
 
 
+def test_rule_5_keeps_an_assignment_of_a_maintainer(db, cfg, add_pr, now):
+    add_pr(1)
+    a = assign(db, 1, source="manual")
+    assigner.set_settings(db, {"expire_days": 1}, "alice")
+    assigner.sync(db, cfg, now)
+    assert get(db, a)["state"] == "active"
+
+
 def test_rule_5_at_the_highest_expire_days(db, cfg, add_pr, now):
     add_pr(1)
     a = assign(db, 1)

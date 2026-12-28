@@ -8,7 +8,7 @@ from .github_changes import Change, applies_to_github, github_changes, store_cha
 from .manual import assign, clear, give_back, keep, move, request_run, unblock
 from .pool import needs_look, pool, pool_reason, rank, waits_on_author
 from .priority import author_factor, concurrency_factor, priority, size_factor, wait_factor
-from .sync import sync
+from .sync import BY_A_PERSON, sync
 from .tables import (
     SCHEDULES,
     THEMES,
@@ -25,6 +25,7 @@ from .tables import (
 )
 
 __all__ = [
+    "BY_A_PERSON",
     "SCHEDULES",
     "THEMES",
     "Change",

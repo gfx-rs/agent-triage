@@ -12,7 +12,7 @@ def cycle(db, cfg, add_pr, add_run):
     """Return `event(day, **changes)`: change PR 1, sync, and give the state of alice's assignment
     and alice's active count. `review` and `request` add an event of that day.
     """
-    facts = {"reviews": [], "requests": []}
+    facts = {"reviews": [], "requests": [], "head_sha": "h"}
     add_pr(1)
     add_run(1)
     assigner.assign(db, cfg, "o/r", 1, "alice", "alice", datetime(2026, 12, 11, tzinfo=UTC))
@@ -20,7 +20,9 @@ def cycle(db, cfg, add_pr, add_run):
     def event(day, review=None, request=None, **changes):
         at = f"2026-12-{day}T12:00:00Z"
         if review:
-            facts["reviews"].append({"by": "alice", "at": at, "state": review, "head": "h"})
+            facts["reviews"].append(
+                {"by": "alice", "at": at, "state": review, "head": facts["head_sha"]}
+            )
         if request:
             facts["requests"].append({"by": "carol", "reviewer": request, "at": at})
         facts.update(changes)
@@ -49,7 +51,18 @@ def test_a_draft_keeps_its_reviewer_and_uses_no_slot(cycle):
     assert cycle(16, draft=0, request="alice") == ("active", 1)
 
 
+def test_new_commits_after_changes_requested(cycle):
+    assert cycle(12, review="CHANGES_REQUESTED") == ("reviewed", 0)
+    commits = {"head_sha": "new", "committed_at": "2026-12-13T12:00:00Z"}
+    assert cycle(14, **commits) == ("reviewed", 0)
+    assert cycle(16, **commits) == ("active", 1)
+    # A comment on the new commits is the new review.
+    assert cycle(17, review="COMMENTED") == ("reviewed", 0)
+    assert cycle(21) == ("reviewed", 0)
+
+
 def test_a_draft_does_not_expire(cycle, db):
+    db.execute("UPDATE assignment SET source = 'dispatch'")
     assigner.set_settings(db, {"expire_days": 3}, "alice")
     assert cycle(16, draft=1) == ("active", 0)
     assert cycle(17, draft=0, ready_at="2026-12-17T12:00:00Z") == ("active", 1)

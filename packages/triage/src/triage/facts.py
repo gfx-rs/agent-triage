@@ -79,6 +79,15 @@ def _only_replies(review: dict) -> bool:
     )
 
 
+def _commit_time(commit: dict) -> str | None:
+    """The `committedDate`, which the author sets, or None if it is not a time that we can read."""
+    try:
+        store.parse(commit["committedDate"])
+    except ValueError:
+        return None
+    return commit["committedDate"]
+
+
 def _same(a: str, b: str) -> bool:
     return a.casefold() == b.casefold()
 
@@ -165,7 +174,7 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
         "draft": int(node["isDraft"]),
         "ready_at": ready[-1]["createdAt"] if ready else node["createdAt"],
         "head_sha": node["headRefOid"],
-        "committed_at": newest[-1]["commit"]["committedDate"] if newest else node["createdAt"],
+        "committed_at": _commit_time(newest[-1]["commit"]) if newest else node["createdAt"],
         "base_ref": node["baseRefName"],
         "labels": store.json_text(labels),
         "assignees": store.json_text(assignees),

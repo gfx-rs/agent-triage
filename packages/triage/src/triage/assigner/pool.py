@@ -10,7 +10,7 @@ from .tables import find_pr_row, open_assignments, settings
 
 # How long an open review request of a person keeps a PR out of the pool.
 REQUEST_AGE = timedelta(days=21)
-# The age at which new commits count as a request for a new review.
+# The age at which new commits after a request for changes count as a request for a new review.
 COMMITS_AGE = timedelta(days=3)
 
 
@@ -42,30 +42,34 @@ def decisions(pr, cfg) -> list[tuple]:
 
 
 def approvals(pr, cfg) -> dict[str, str]:
-    """The time of the approval of each reviewer with no write access, by login in lower case, less
-    the ones before a review of a reviewer with write access."""
-    writers = {r.login.lower() for r in cfg.reviewers if r.write} - {pr["author"].lower()}
-    times = [x["at"] for x in json.loads(pr["reviews"]) if x["by"].lower() in writers]
+    """The time of the approval of each reviewer with no write access, by login in lower case."""
     return {
         r.login.lower(): x["at"]
         for r, x in decisions(pr, cfg)
-        if not r.write and x["state"] == "APPROVED" and x["at"] > max(times, default="")
+        if not r.write and x["state"] == "APPROVED"
     }
+
+
+def new_commits(pr, review: dict, now: datetime) -> bool:
+    """Whether the head of the PR is not the commit of `review`, and both are at least `COMMITS_AGE`
+    old."""
+    at = pr["committed_at"]
+    if at is None or review.get("head") in (None, pr["head_sha"]):
+        return False
+    return now - store.parse(max(at, review["at"])) >= COMMITS_AGE
 
 
 def waits_on_author(pr, cfg, now: datetime) -> str | None:
     """Why the PR waits on its author, or None.
 
     It waits if one of the `decisions` requests changes, no later request of a person asks that
-    reviewer again, and the PR has no newer head of the age `COMMITS_AGE`.
+    reviewer again, and the PR has no `new_commits` after it.
     """
-    at = pr["committed_at"]
-    old = at is not None and now - store.parse(at) >= COMMITS_AGE
     asked = {q["reviewer"].lower(): q["at"] for q in human_requests(pr)}
     for r, x in decisions(pr, cfg):
         if x["state"] != "CHANGES_REQUESTED" or asked.get(r.login.lower(), "") > x["at"]:
             continue
-        if not old or x.get("head") in (None, pr["head_sha"]):
+        if not new_commits(pr, x, now):
             return f"waits on its author: changes requested by {x['by']} at {x['at']}"
     return None
 
@@ -95,7 +99,7 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
         return reason, None
     for q in human_requests(pr):
         new = now - store.parse(q["at"]) < REQUEST_AGE
-        if q.get("open") and new and cfg.is_reviewer(q["reviewer"]):
+        if q.get("open", True) and new and cfg.is_reviewer(q["reviewer"]):
             return f"review requested from {q['reviewer']} at {q['at']}", None
     entry = priority(pr, run, s, now, rank(db, pr), cfg)
     if s[f"share_{entry['category']}"] <= 0:
