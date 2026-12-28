@@ -687,6 +687,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
     ).fetchall()
     said = model_said(db, cfg, run)
     held = [a for a in assignments if a["state"] != "ended"]
+    days = assigner.settings(db)["expire_days"]
     return {
         "said": said,
         "review": said and public_review(cfg, pr, run, said["findings"]),
@@ -701,6 +702,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
             dict(a)
             | {
                 "waits": waits(a, getattr(cfg.reviewer(a["reviewer"]), "write", True)),
+                "expires": expires(a, pr, days, now),
             }
             | (review_status(pr, a, by_id.get(a["partner_id"])) if a["state"] != "ended" else {})
             for a in assignments
@@ -712,6 +714,22 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
         "audit": [dict(a) for a in audit_rows],
         "runs": [dict(r) | {"seconds": seconds(r)} for r in reversed(runs)],
     }
+
+
+# How long before its end the end of an assignment shows.
+EXPIRES_SOON = timedelta(days=7)
+
+
+def expires(a, pr, days: float, now: datetime) -> str | None:
+    """The time at which rule 5 of the sync ends an assignment, with the setting `expire_days`, or
+    None if it does not end it in the next `EXPIRES_SOON`.
+    """
+    if not days or pr["draft"] or a["state"] != "active":
+        return None
+    if a["source"] == "human" or a["other_reviewer"]:
+        return None
+    end = store.parse(max(a["active_since"], pr["ready_at"])) + timedelta(days=days)
+    return store.ts(end) if end - now <= EXPIRES_SOON else None
 
 
 def waits(a, write: bool) -> bool:
@@ -1122,14 +1140,15 @@ def _result(entry: dict | None) -> dict | None:
     return entry | {"lines": lines, "short": _short(text)}
 
 
-def queue(db, cfg: Config, login: str) -> list[dict]:
+def queue(db, cfg: Config, login: str, now: datetime) -> list[dict]:
     """The assignments of a reviewer that are not ended, with the title, the author and its class,
     the size and the draft flag of each PR, its `review_status`, the `other_reviews`, the reviewer
-    of its partner, `again`: the reviewer or its partner has a review of an earlier round, and the
-    summary, the flags and the number of findings of its newest `ok` run, and `outdated`: the PR
-    has another head than that run.
+    of its partner, `again`: the reviewer or its partner has a review of an earlier round,
+    `expires`, the summary, the flags and the number of findings of its newest `ok` run, and
+    `outdated`: the PR has another head than that run.
     """
     partners = {r["id"]: r for r in db.execute("SELECT * FROM assignment WHERE state != 'ended'")}
+    days = assigner.settings(db)["expire_days"]
     items = []
     for a in assigner.queue(db, login):
         pr = find_pr(db, a["repo"], a["number"])
@@ -1148,6 +1167,7 @@ def queue(db, cfg: Config, login: str) -> list[dict]:
                 "partner": partner and partner["reviewer"],
                 "other_reviews": other_reviews(cfg, pr, pair) if pr else [],
                 "again": bool(pr) and reviewed_before(pr, a, partner),
+                "expires": expires(a, pr, days, now) if pr else None,
                 "summary": output.get("summary", ""),
                 "flags": flags(output),
                 "findings": len(output.get("findings", [])),
@@ -1247,7 +1267,7 @@ def board(db, cfg: Config, reviewer: dict, now: datetime, hour: int) -> dict:
         (reviewer["login"],),
     ).fetchone()
     return reviewer | {
-        **fill_slots(reviewer, queue(db, cfg, reviewer["login"])),
+        **fill_slots(reviewer, queue(db, cfg, reviewer["login"], now)),
         "last_dispatch": last and dict(last) | {"picks": len(json.loads(last["picks"]))},
         "next_dispatch": next_dispatch(db, reviewer, hour, now),
         "local": now.astimezone(ZoneInfo(reviewer["timezone"])),
@@ -1274,7 +1294,7 @@ def public_boards(db, cfg: Config, now: datetime) -> list[dict]:
     shown = {(v["repo"], v["number"]) for v in classified + others if v["reviewers"]}
     out = []
     for r in assigner.reviewers(db, cfg):
-        items = [a for a in queue(db, cfg, r["login"]) if (a["repo"], a["number"]) in shown]
+        items = [a for a in queue(db, cfg, r["login"], now) if (a["repo"], a["number"]) in shown]
         filled = fill_slots(r, items)
         groups = {
             name: [{k: a[k] for k in PUBLIC_ASSIGNMENT} for a in group]

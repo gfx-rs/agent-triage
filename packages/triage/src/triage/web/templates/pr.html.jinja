@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import KIND, dismiss_injection, dismissal, github_link, lines, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, user with context %}
+{% from "macros.html.jinja" import KIND, dismiss_injection, dismissal, github_link, lines, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, soon, user with context %}
 {% block title %}{{ pr.repo }}#{{ pr.number }}{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh([fresh]) }}{% else %}{{ freshness(fresh) }}{% endif %}</p>{% endblock %}
 {% block main %}
@@ -22,7 +22,7 @@
 {% if current or private.other_reviews %}
 <ul class="reviewers">
 {% for a in current %}
-<li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}{% if a.waits %} · no co-reviewer yet{% endif %}</span>
+<li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{% if a.expires %}expires {{ soon(a.expires) }} · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}{% if a.waits %} · no co-reviewer yet{% endif %}</span>
 <div class="acts">{{ assignment_actions(a, reviewers, pr.author) }}</div></li>
 {% endfor %}
 {% for r in private.other_reviews %}

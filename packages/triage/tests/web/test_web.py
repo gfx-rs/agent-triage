@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -2243,6 +2243,36 @@ def test_review_with_no_pair(db, cfg):
     got = [views.review(db, cfg, views.find_pr(db, REPO, n))["phase"] for n in (1, 2, 3)]
     # An approval with no write access waits for a co-reviewer.
     assert got == ["No reviewer", "Waiting for author", "Review requested"]
+
+
+def test_the_end_of_an_assignment_shows(client, github, db, cfg, now):
+    add_pr(db, 1)
+    a = add_assignment(db, 1, "alice")
+    log_in(client, github)
+    paths = ("/queue", f"/pr/{REPO}/1")
+    assert not any("expires" in client.get(path).text for path in paths)
+    # It shows in the last 7 days.
+    assigner.set_settings(db, {"expire_days": 9}, "test")
+    assert not any("expires" in client.get(path).text for path in paths)
+    assigner.set_settings(db, {"expire_days": 8}, "test")
+    end = "2026-12-24T00:00:00Z"
+    for path in paths:
+        assert f'· expires <time class="ago" datetime="{end}"' in client.get(path).text, path
+
+    # The sync ends it right after that time.
+    def state():
+        return db.execute("SELECT state FROM assignment WHERE id = ?", (a,)).fetchone()[0]
+
+    assigner.sync(db, cfg, store.parse(end))
+    assert state() == "active"
+    # An assignment that the sync does not end has no time.
+    row = dict(db.execute("SELECT * FROM assignment").fetchone())
+    pr = dict(views.find_pr(db, REPO, 1))
+    assert views.expires(row, pr | {"draft": 1}, 8, now) is None
+    for over in ({"state": "reviewed"}, {"source": "human"}, {"other_reviewer": "Bob"}):
+        assert views.expires(row | over, pr, 8, now) is None, over
+    assigner.sync(db, cfg, store.parse(end) + timedelta(seconds=1))
+    assert state() == "ended"
 
 
 def test_the_assignees_of_github_show(client, db):
