@@ -373,12 +373,16 @@ and when the refresh or step 3 raised.
 
 The daemon checks in at the start of each step, at each run that it hands out, at the sleep and when
 it stops (`daemon.checker`): it writes the step, the time, the time when the next check-in is due
-(`daemon.STEP_MINUTES`, or the end of the sleep), and the steps whose last try raised to the
-`daemon` row. A check-in that fails is logged and does not stop the loop. `/status` shows the row
-with the last and the next time of each job. The daemon is overdue 2 minutes after a check-in was
-due (`views.DAEMON_GRACE`), such as after a crash that wrote no stop. The header of each maintainer
-page warns of it ("Activity"). After the computer slept, the daemon can be overdue until its next
-check-in.
+(`daemon.STEP_MINUTES`, or the end of the sleep), and the steps whose last try raised, each with the
+time of its first error, to the `daemon` row. A check-in that fails is logged and does not stop the
+loop. `/status` shows the row with the last and the next time of each job. The daemon is overdue 2
+minutes after a check-in was due (`views.DAEMON_GRACE`), such as after a crash that wrote no stop.
+The header of each maintainer page warns of it ("Activity"). After the computer slept, the daemon
+can be overdue until its next check-in.
+
+`GET /healthz` is for a monitor outside the machine. It gives `ok`, or 503 and `not healthy` if the
+daemon is overdue, stopped or not started, or if the PR reads or the model runs have failed for more
+than 1 hour (`views.UNHEALTHY`). A failed docs refresh or dispatch does not count.
 
 The use of the Claude subscription (`triage.usage`) has one of two sources. If the CodexBar CLI is on
 `PATH`, it is the only source: `codexbar usage --provider claude --format json`, with a 60 s timeout.
@@ -1480,6 +1484,7 @@ fetches would use up the rate limit of a visitor.
 | `GET /dispatches`, `GET /dispatches/{id}`          | maintainer | The newest 500 dispatches; one dispatch with all its stored data and its replay result.                                                                              |
 | `GET /security`                                    | maintainer | Open PRs whose newest `ok` run has `security.verdict` true.                                                                                                          |
 | `GET /needs-look`                                  | maintainer | The "needs a human look" list.                                                                                                                                           |
+| `GET /healthz`                                     | all        | `ok`, or 503 if the service is not healthy. No details.                                                                                                              |
 | `GET /login`, `GET /auth/callback`                 | all        | The OAuth flow.                                                                                                                                                      |
 | `POST /logout`                                     | all        | Clears the session.                                                                                                                                                  |
 | `POST /public-view/start`                          | maintainer | Turns on the public view of the session.                                                                                                                             |

@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS daemon (
   at TEXT NOT NULL,                -- the last check-in: the start of `step`
   step TEXT NOT NULL,              -- 'docs', 'PRs', 'runs', 'dispatches', 'sleep' or 'stopped'
   due TEXT,                        -- when the next check-in is due; NULL if the daemon stopped
-  failed TEXT NOT NULL,            -- ["step"], each step whose last try raised
+  failed TEXT NOT NULL,            -- {"step": time}, the first error of each failing step
   docs_at TEXT                     -- the last refresh of the docs
 );
 
@@ -169,7 +169,8 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 def _step_1(db: sqlite3.Connection) -> None:
-    """Add the columns that a database of version 0 can lack."""
+    """Add the columns that a database of version 0 can lack, and empty `daemon`, whose `failed` has
+    another form there."""
     added = {
         "pr": {
             "size_test": "INTEGER",
@@ -194,6 +195,7 @@ def _step_1(db: sqlite3.Connection) -> None:
         for name, sql_type in columns.items():
             if have and name not in have:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+    db.execute("DELETE FROM daemon")
 
 
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs

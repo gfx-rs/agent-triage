@@ -31,8 +31,10 @@ def test_an_old_database_gets_the_later_columns_and_the_version(db):
     add_pr(db)
     for name in ("size_test", "additions", "committed_at"):
         db.execute(f"ALTER TABLE pr DROP COLUMN {name}")
+    db.execute("INSERT INTO daemon VALUES (1, 'x', 'x', 'sleep', NULL, '[\"docs\"]', NULL)")
     db.execute("PRAGMA user_version = 0")
     store.init(db)
+    assert db.execute("SELECT * FROM daemon").fetchone() is None
     row = pr_row(db)
     assert row["size_test"] is None and row["additions"] is None and row["committed_at"] is None
     assert store.version(db) == len(store.STEPS)

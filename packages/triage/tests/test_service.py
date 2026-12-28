@@ -131,7 +131,7 @@ def test_an_error_of_the_loop_is_logged_and_the_server_goes_on(
     assert "an error ended the daemon loop" in caplog.text and "boom" in caplog.text
     # The header of the pages warns of a daemon that stopped.
     row = db.execute("SELECT step, failed FROM daemon").fetchone()
-    assert (row["step"], json.loads(row["failed"])) == ("stopped", [])
+    assert (row["step"], json.loads(row["failed"])) == ("stopped", {})
 
 
 def test_the_stop_ends_the_workers_of_a_doc_build(app):

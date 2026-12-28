@@ -1324,7 +1324,7 @@ def daemon_status(db, now: datetime) -> dict:
     """
     row = db.execute("SELECT * FROM daemon").fetchone()
     if row is None:
-        return {"status": "Not started", "next": None, "failed": [], "docs_at": None}
+        return {"status": "Not started", "next": None, "failed": {}, "docs_at": None}
     out = dict(row) | {"failed": json.loads(row["failed"]), "next": None}
     if row["due"] is None:
         return out | {"status": "Stopped"}
@@ -1333,6 +1333,20 @@ def daemon_status(db, now: datetime) -> dict:
     if row["step"] == "sleep":
         return out | {"status": "Sleeping", "next": row["due"]}
     return out | {"status": "Working"}
+
+
+# The time for which the PR reads or the model runs can fail before the service is not healthy.
+UNHEALTHY = timedelta(hours=1)
+
+
+def healthy(db, now: datetime) -> bool:
+    """True if the daemon is on time, and neither the PR reads nor the model runs have failed for
+    `UNHEALTHY`."""
+    status = daemon_status(db, now)
+    since = [status["failed"].get(step) for step in ("PRs", "runs")]
+    return status["status"] in ("Sleeping", "Working") and not any(
+        at and now - store.parse(at) > UNHEALTHY for at in since
+    )
 
 
 def daemon_jobs(db, cfg: Config, status: dict, system: dict, boards: list[dict], now) -> list[dict]:
@@ -1388,9 +1402,11 @@ def storage(cfg: Config) -> dict[str, int]:
                     total += os.lstat(os.path.join(folder, name)).st_size
         return total
 
+    # On a server, the path is a link to a file in another directory.
+    db = store.path(cfg).resolve()
     return {
         # Also the WAL files of SQLite.
-        "database": sum(p.stat().st_size for p in cfg.var.glob("triage.sqlite*")),
+        "database": sum(p.stat().st_size for p in db.parent.glob(f"{db.name}*")),
         "git": size(cfg.var / "git"),
         "docs": size(cfg.var / "docs"),
         "free": shutil.disk_usage(cfg.var).free,

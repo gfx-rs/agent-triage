@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 
@@ -403,17 +403,17 @@ def _log_dispatch(db: sqlite3.Connection, dispatch_id: int) -> None:
 
 
 def checker(db: sqlite3.Connection, cfg: Config) -> Callable[..., None]:
-    """Return `check_in(step, failed=())`, which writes the `daemon` row that `/status` shows.
+    """Return `check_in(step, failed={})`, which writes the `daemon` row that `/status` shows.
 
     A step of None is the stop of the daemon. An error is only logged.
     """
     started = store.ts(store.now())
 
-    def check_in(step: str | None, failed: Collection[str] = ()) -> None:
+    def check_in(step: str | None, failed: Mapping[str, str] = {}) -> None:
         now = store.now()
         minutes = STEP_MINUTES.get(step, cfg.poll_minutes)
         due = None if step is None else store.ts(now + timedelta(minutes=minutes))
-        row = (started, store.ts(now), step or "stopped", due, store.json_text(sorted(failed)))
+        row = (started, store.ts(now), step or "stopped", due, store.json_text(failed))
         try:
             docs_at = docs.built(cfg)
             with store.write(db):
@@ -454,7 +454,8 @@ def daemon(
         db.execute("UPDATE pr SET additions = NULL WHERE state = 'open'")
     read_usage = usage_reader(db)
     check_in = checker(db, cfg)
-    failed = set()
+    # The time of the first error of each step since its last end with no error.
+    failed = {}
     docs_tried = None
 
     @contextlib.contextmanager
@@ -464,9 +465,9 @@ def daemon(
         check_in(name, failed)
         try:
             yield
-            failed.discard(name)
+            failed.pop(name, None)
         except Exception as e:
-            failed.add(name)
+            failed.setdefault(name, store.ts(store.now()))
             log.error("%s: %r", message, e, exc_info=trace)
 
     def before_run(force: bool) -> None:

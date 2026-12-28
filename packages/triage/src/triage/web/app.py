@@ -27,7 +27,13 @@ from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -741,6 +747,12 @@ def status(page: Page) -> Response:
     )
 
 
+def healthz(page: Page) -> Response:
+    """The state of the service for a monitor, with no details."""
+    ok = views.healthy(page.db, store.now())
+    return PlainTextResponse("ok" if ok else "not healthy", 200 if ok else 503)
+
+
 def activity_state(page: Page) -> Response:
     """The parts of a page that show the activity, with the log lines after the id `after`."""
     after = page.request.query_params.get("after", "")
@@ -933,6 +945,7 @@ ROUTES = [
     ("GET", "/dispatches/{id:int}", dispatch, MAINTAINER),
     ("GET", "/security", security, MAINTAINER),
     ("GET", "/needs-look", needs_look, MAINTAINER),
+    ("GET", "/healthz", healthz, ALL),
     ("GET", "/login", login, ALL),
     ("GET", "/auth/callback", callback, ALL),
     ("POST", "/logout", logout, ALL),

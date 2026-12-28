@@ -357,6 +357,7 @@ def test_the_routes_for_all():
         ("GET", "/pr/{owner}/{name}/{number:int}"),
         ("GET", "/api/pr/{owner}/{name}/{number:int}"),
         ("GET", "/queues"),
+        ("GET", "/healthz"),
         ("GET", "/login"),
         ("GET", "/auth/callback"),
         ("POST", "/logout"),
@@ -2851,12 +2852,35 @@ def test_claude_subscription(client, github, db):
     assert "Weekly" not in client.get("/").text
 
 
-def add_daemon(db, at, step="sleep", due=None, failed="[]"):
+def add_daemon(db, at, step="sleep", due=None, failed="{}"):
     db.execute(
         "INSERT OR REPLACE INTO daemon (id, started_at, at, step, due, failed, docs_at)"
         " VALUES (1, '2026-12-17T08:00:00Z', ?, ?, ?, ?, '2026-12-17T08:00:00Z')",
         (at, step, due, failed),
     )
+
+
+def test_healthz(client, db):
+    def answer():
+        r = client.get("/healthz")
+        return r.status_code, r.text
+
+    bad = (503, "not healthy")
+    assert answer() == bad
+    # The time is 12:00.
+    late, on_time = "2026-12-17T11:57:59Z", "2026-12-17T12:05:00Z"
+    hour, longer = "2026-12-17T11:00:00Z", "2026-12-17T10:59:59Z"
+    for due, failed, expected in [
+        (on_time, {}, (200, "ok")),
+        (late, {}, bad),
+        (None, {}, bad),
+        (on_time, {"PRs": hour, "runs": hour}, (200, "ok")),
+        (on_time, {"PRs": longer}, bad),
+        (on_time, {"runs": longer}, bad),
+        (on_time, {"docs": longer, "dispatches": longer}, (200, "ok")),
+    ]:
+        add_daemon(db, "2026-12-17T11:55:00Z", due=due, failed=json.dumps(failed))
+        assert answer() == expected, (due, failed)
 
 
 def test_daemon_status(client, github, db):
@@ -2913,7 +2937,9 @@ def test_activity(client, github, db):
             page = get("/activity").text
             # A run is in the panel only.
             assert chip(page) == (False, "Idle") and f'href="/pr/{REPO}/7"' in page
-    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z", failed='["PRs", "docs"]')
+    add_daemon(
+        db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z", failed='{"PRs": "", "docs": ""}'
+    )
     page = get("/activity").text
     assert chip(page) == (False, "Read the PRs, Docs failed ")
     assert '<span class="badge bad">Read the PRs' in page
@@ -2966,7 +2992,7 @@ def test_daemon_jobs(client, github, db, cfg):
         return {j["step"]: (j["last"], j["next"]) for j in found}
 
     loop = "2026-12-17T12:05:00Z"
-    add_daemon(db, "2026-12-17T11:55:00Z", due=loop, failed='["runs"]')
+    add_daemon(db, "2026-12-17T11:55:00Z", due=loop, failed='{"runs": ""}')
     # The scheduled dispatches of today are due, and the docs are due 24 hours after the last time.
     assert jobs() == {
         "PRs": ("2026-12-17T11:54:00Z", loop),

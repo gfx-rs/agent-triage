@@ -781,17 +781,18 @@ def test_daemon_loop(cfg, db, monkeypatch):
     def sleep_and_look(seconds):
         row = db.execute("SELECT * FROM daemon").fetchone()
         minutes = (store.parse(row["due"]) - store.parse(row["at"])).total_seconds() / 60
-        asleep.append((row["step"], minutes, row["failed"]))
+        asleep.append((row["step"], minutes, json.loads(row["failed"])))
         sleep(seconds)
 
     with pytest.raises(Stop):
         daemon.daemon(db, cfg, None, "t", OFF, wake(sleep_and_look), threading.Event())
-    # A failed step shows until it ends with no error.
+    # A failed step shows, with the time of its first error, until it ends with no error.
+    loops = [store.ts(NOW + timedelta(minutes=n * cfg.poll_minutes)) for n in range(3)]
     assert asleep == [
-        ("sleep", cfg.poll_minutes, '["docs"]'),
-        ("sleep", cfg.poll_minutes, '["PRs", "docs"]'),
-        ("sleep", cfg.poll_minutes, '["docs", "runs"]'),
-        ("sleep", cfg.poll_minutes, '["docs"]'),
+        ("sleep", cfg.poll_minutes, {"docs": loops[0]}),
+        ("sleep", cfg.poll_minutes, {"docs": loops[0], "PRs": loops[1]}),
+        ("sleep", cfg.poll_minutes, {"docs": loops[0], "runs": loops[2]}),
+        ("sleep", cfg.poll_minutes, {"docs": loops[0]}),
     ]
     row = db.execute("SELECT step, due, started_at FROM daemon").fetchone()
     assert tuple(row) == ("stopped", None, store.ts(NOW))
@@ -903,7 +904,7 @@ def test_each_run_handed_out_is_a_check_in(cfg, db, fakes, monkeypatch):
 
     def spy(db, cfg):
         check_in = checker(db, cfg)
-        return lambda step, failed=(): (steps.append(step), check_in(step, failed))
+        return lambda step, failed={}: (steps.append(step), check_in(step, failed))
 
     monkeypatch.setattr(daemon, "checker", spy)
     for n in (1, 2):
