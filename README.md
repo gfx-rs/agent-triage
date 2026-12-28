@@ -98,9 +98,13 @@ The design assumes that a PR author steers the model. These hold even then:
   over its setting (80% at the start). With no reading, or an old one under the limits, they are off.
   `triage run` goes on if the reading is over 30 minutes old.
 
+- On a server, `triage web` and `triage work` are two processes with two users, so the web UI cannot
+  read the Claude login or the key of the GitHub App. The tools of `triage work` run in a sandbox
+  (`bwrap`) with none of the secrets.
+
 Each of these rules has a test. See the table in `DESIGN.md`, "Safety moats", and its known gaps.
-The largest gap: the web UI is in the process that holds the Claude login and the key of the GitHub
-App, so code execution in it reaches both.
+The largest gap: `triage serve` has no sandbox, and its web UI is in the process that holds the Claude
+login and the key of the GitHub App. So code execution in it or in the tools reaches both.
 
 ## Run it
 

@@ -23,6 +23,7 @@ from triage import (
     facts,
     github,
     github_app,
+    sandbox,
     service,
     store,
     usage,
@@ -179,13 +180,14 @@ def test_no_child_process_gets_a_secret(cfg, calls, monkeypatch):
     monkeypatch.setattr(daemon, "poll", child)
     monkeypatch.setattr(service, "serve", child)
     monkeypatch.setattr(service, "work", child)
+    monkeypatch.setattr(sandbox, "check", child)
     monkeypatch.setattr(github_app, "tokens", lambda slugs, key: None)
     for argv in (["docs"], ["poll"], ["serve"], ["work"], ["web"]):
         for name in names:
             monkeypatch.setenv(name, f"secret-{name:_<40}")
         cli.main(argv)
     assert claude.login_token == f"secret-{'CLAUDE_CODE_OAUTH_TOKEN':_<40}"
-    assert len(children) == 10
+    assert len(children) == 11
     for found in children:
         assert "GH_READ_TOKEN" in found and not set(names) & set(found)
 
@@ -216,9 +218,11 @@ def test_serve(cfg, calls, monkeypatch):
 
 def test_work_has_the_loops_and_no_web_ui(cfg, calls, monkeypatch):
     monkeypatch.setattr(service, "work", lambda *args: calls.append(args))
+    monkeypatch.setattr(sandbox, "check", lambda cfg: calls.append("sandbox"))
     monkeypatch.setattr(cli, "create_app", None)
     cli.main(["work"])
-    [((wake, wake_push), loops)] = calls
+    sandboxed, ((wake, wake_push), loops) = calls
+    assert sandboxed == "sandbox"
     assert list(loops) == ["daemon", "push", "watch"]
     given, *_, wake_run, wake_loop = loops["daemon"].args
     assert (wake_run, wake_loop) == (wake, wake_push)

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -120,10 +120,11 @@ def command(system: str, schema: dict, model: str, effort: str, mcp_config: Path
     ]
 
 
-def server_config(server_args: list[str], token: str) -> dict:
-    """The MCP config of `triage_mcp.server`. Only the server gets the GitHub token."""
+def server_config(server_args: list[str], token: str, sandbox: Sequence[str] = ()) -> dict:
+    """The MCP config of `triage_mcp.server`, whose command starts with `sandbox`. Only the server
+    gets the GitHub token."""
     # `-I`: no `PYTHON*` variables, and no script or working directory on `sys.path`.
-    cmd = [sys.executable, "-I", "-m", "triage_mcp.server", *server_args]
+    cmd = [*sandbox, sys.executable, "-I", "-m", "triage_mcp.server", *server_args]
     return {
         "mcpServers": {
             SERVER: {
@@ -332,14 +333,15 @@ def run(
     max_thinking_tokens: int,
     version: str,
     hardened: bool = False,
+    sandbox: Sequence[str] = (),
     timeout: float = TIMEOUT,
 ) -> Result:
     """Run one process on the user message `message` in an empty directory with the environment
     `ENV` and the `login_token`, if there is one. Add its events to `transcript`, also when it
     fails. Call `on_usage` with the `rate_limit_info` of each `rate_limit_event`.
 
-    `version` and `hardened` are for `check_version`. The token limits go to the CLI as
-    `CLAUDE_CODE_MAX_OUTPUT_TOKENS` and `MAX_THINKING_TOKENS`.
+    `version` and `hardened` are for `check_version`, and `sandbox` for `server_config`. The token
+    limits go to the CLI as `CLAUDE_CODE_MAX_OUTPUT_TOKENS` and `MAX_THINKING_TOKENS`.
 
     Raise `ClaudeError` if the CLI fails, and `TaskError` if it fails only on this input. Raise
     `Stopped` when `STOP` is set.
@@ -362,7 +364,7 @@ def run(
         # A file and not an argument, so that `ps` does not show the token.
         config = Path(private) / "mcp.json"
         config.touch(mode=0o600)
-        config.write_text(json.dumps(server_config(server_args, token)))
+        config.write_text(json.dumps(server_config(server_args, token, sandbox)))
         stdin.write(message.encode())
         stdin.seek(0)
         process = subprocess.Popen(

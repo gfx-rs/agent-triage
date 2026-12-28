@@ -19,7 +19,7 @@ import httpx
 from triage_mcp import git as mcp_git
 from triage_mcp.server import Context, Tree
 
-from . import activity, claude, crates, docs, document, git, github, output, store, usage
+from . import activity, claude, crates, docs, document, git, github, output, sandbox, store, usage
 from .config import FORBIDDEN_LABELS, Config, Repo, Tag, label_key
 
 log = logging.getLogger(__name__)
@@ -426,6 +426,7 @@ def ask(
                     max_thinking_tokens=cfg.max_thinking_tokens,
                     version=cfg.claude_version,
                     hardened=cfg.hardened,
+                    sandbox=sandbox.prefix(cfg, Path(directory)) if cfg.hardened else (),
                 )
             except claude.ClaudeError as e:
                 errors = store.json_text([str(e)])

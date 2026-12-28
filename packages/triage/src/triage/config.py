@@ -188,8 +188,8 @@ class Config:
     claude_version: str = ""
     """The version of the `claude` CLI that was tested. See `claude.check_version`."""
     hardened: bool = False
-    """True in `triage work`, for a server: another `claude_version` is an error. Not
-    in the file."""
+    """True in `triage work`, for a server: the tools run in `triage.sandbox`, and another
+    `claude_version` is an error. Not in the file."""
     poll_minutes: int = 10
     docs_hours: int = 24
     max_failures: int = 3

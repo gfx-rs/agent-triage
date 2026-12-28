@@ -25,6 +25,7 @@ from . import (
     facts,
     github,
     github_app,
+    sandbox,
     service,
     store,
 )
@@ -259,6 +260,7 @@ def main(argv: list[str] | None = None) -> None:
                 daemon.poll(db, cfg, client, read_token, writer, args.max_runs, parallel)
             elif args.command == "work":
                 cfg = dataclasses.replace(cfg, hardened=True)
+                sandbox.check(cfg)
                 service.work(*_loops(cfg, client, read_token, writer))
             else:
                 _serve(cfg, client, read_token, writer, os.environ | secrets, args)

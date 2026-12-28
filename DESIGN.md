@@ -30,6 +30,7 @@ The repository is a uv workspace.
 | `packages/triage`         | `triage`: all other code. Its parts are the overseer, the assigner and the web UI.                            |
 | `triage/config.py`        | The config. No network, token or model.                                                                       |
 | `triage/store.py`         | The store. No network, token or model.                                                                        |
+| `triage/sandbox.py`       | The `bwrap` sandbox of the tools in `triage work`.                                                            |
 | `triage/activity.py`      | What each loop does now, and the newest log lines. The loops publish them to the database.                     |
 | `triage/assigner/`        | `triage.assigner`: priority, pool, dispatches and assignments. Database only: no network, token or model.     |
 | `triage/web/`             | `triage.web`: the web UI. Reads the PR facts through the overseer. Starts no model run, holds no `Writer`.    |
@@ -90,7 +91,7 @@ fetched, the files of the doc store, fixed GraphQL queries on the `readable` rep
 the CI logs of the checks of the PR head. It cannot choose a host, a URL, a commit outside the PR's
 mirror, a path outside the doc store or a query. GraphQL goes only through `ReadClient`, which refuses a mutation;
 the server's token should be read-only. The server has no access to `triage.sqlite`, no write and no
-shell. `triage_mcp` imports nothing from `triage`. Each call is a line of the trace, which
+shell. In `triage work`, a sandbox holds it ("Sandbox of the tools"). `triage_mcp` imports nothing from `triage`. Each call is a line of the trace, which
 the run stores.
 
 ## Safety moats
@@ -106,6 +107,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Size caps ("Tools", "Model process", "Doc store")                                                                                | `triage_mcp`, `triage.claude`, `agent_docs.fetch`     | (mcp) `test_moats::test_a_large_file_is_binary_to_diff_and_too_large_to_read`, `test_server::test_search_snippets_are_capped`, (mcp) `test_github::test_job_log_follows_no_redirect_and_stops_at_the_limit`, (agent-docs) `test_fetch::test_download`, `test_fetch::test_tarball_size_limit`, `test_claude::test_transcript_caps` |
 | Model jail ("Model process")                                                                                                     | `triage.claude`                                       | `test_claude::test_run_isolates_the_process`, `test_claude::test_check_refuses`, (triage) `test_moats::test_claude_allows_exactly_the_tools_of_the_server`                                                                                                                                                                        |
 | `triage work` runs only the tested version of the CLI ("Model process") | `triage.claude.check_version` | `test_claude::test_another_version_of_the_cli_stops_only_a_hardened_run` |
+| The tools of `triage work` run in a sandbox with no database, key, login or process of the machine, and it does not start without one ("Sandbox of the tools") | `triage.sandbox` | `test_sandbox::test_the_sandbox_hides_all_other_files_and_processes`, `test_check_finds_a_visible_secret`, `test_check_refuses_a_machine_with_no_bwrap`, `test_classify::test_the_tools_of_the_worker_run_in_the_sandbox` |
 | Fixed reads: arguments only, trees not commits, literal pathspecs, scoped GraphQL ("Tools")                                      | `triage_mcp.server`                                   | `test_server::test_git_tools`, `test_diff_file`, `test_github_tools`, `test_scoped_query`                                                                                                                                                                                                                                         |
 | Read-only client and `python -I` ("Why the MCP server is safe")                                                                  | `triage_mcp.github`, `triage.claude`                  | (mcp) `test_moats::test_the_read_client_refuses_mutations`, (triage) `test_moats::test_the_server_config_is_isolated`                                                                                                                                                                                                             |
 | `triage_mcp.server` loads no module outside `triage_mcp`                                                                         | `packages/mcp`                                        | (mcp) `test_moats::test_the_server_loads_only_triage_mcp`                                                                                                                                                                                                                                                                         |
@@ -163,15 +165,21 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 
 ### Known gaps
 
-- No OS sandbox. The MCP server and git run as the operator's user. Code execution in them (for
-  example a bug in git, httpx or the MCP SDK) could read `~/.config/gh`, the private key of the
-  GitHub App and the Claude login. Only `sandbox-exec`/`bwrap` or a separate Unix user closes this.
-- The web UI is in the process that holds all secrets. Code execution in the web part, which gets
+- Only `triage work` has a sandbox ("Sandbox of the tools"). With `serve`, `poll` and `run`, the MCP
+  server runs as the operator's user: code execution in it (for example a bug in git, httpx or the
+  MCP SDK) could read `~/.config/gh`, the key of the GitHub App and the Claude login.
+- The git of the overseer is not in the sandbox. It fetches the PR and makes its diff, so a bug in git
+  that the tools can reach, the overseer can reach too, with all secrets of the worker.
+- The sandbox has the network: the tools must reach GitHub. Code execution in them can send the token
+  that can only read, and the public data, to any host, and reach the ports of the machine.
+- With `triage serve`, the web UI is in the process that holds all secrets. Code execution in the web part, which gets
   requests from the internet, reaches the key of the GitHub App, and with it a token that writes
   labels, assignees and review requests whatever the settings say. It also reaches the Claude login,
   the start of a model run, the login secrets, and the database with all private text, including the
   security field. The rows above about the web UI and the `Writer` limit what the code does by
-  itself, not an attacker who runs code in the process.
+  itself, not an attacker who runs code in the process. With `triage web`, such an attacker gets the
+  login secrets and the database, and with it each setting, but not the key of the GitHub App or the
+  Claude login.
 - A maintainer session can turn on the GitHub writes, also for another reviewer. So can each request
   with dev login.
 - If the answer to an assignee or review request write is lost, the next push finds the value on
@@ -661,6 +669,22 @@ The environment holds only `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, 
 The process stops after 15 minutes or 32 MiB of output. The MCP server allows 200 tool calls
 (`classify.TOOL_CALL_LIMIT`), which stops only abuse, and each result of the last ones shows the calls
 left.
+
+### Sandbox of the tools
+
+In `triage work`, the command of the MCP server starts with `bwrap` (`triage.sandbox.prefix`). The
+server then sees only: the system in `/usr`, Python and its packages, the certificates and the DNS
+server, read-only; `var/git` and `var/docs`, read-only; and the directory of its context and trace. It
+has a new `/tmp`, no `/proc`, and no other process. It keeps the network. `env -u` takes
+`CLAUDE_CODE_OAUTH_TOKEN` away first, if the CLI gives it to the server.
+
+`claude` runs outside, so it can use and renew its login, and the tools cannot get the login. It has
+no built-in tool, so it runs no code of the model.
+
+Before it starts, `triage work` loads the server in the sandbox (`sandbox.check`). It exits if that
+fails, or if the sandbox shows `/proc`, the database, `CLAUDE_CONFIG_DIR` or `TRIAGE_APP_KEY_FILE`.
+
+### Transcript
 
 The overseer keeps each process's transcript from its `assistant` and `user` events, in order, also
 when the process fails. It is data only; nothing acts on it. Each entry has a `kind`: `text` or
@@ -1575,4 +1599,3 @@ Before the launch:
 
 - Make the open PRs with an old prompt run again, before `write_labels` goes on for the first time.
 - Set the HTTPS address and the callback URL of the GitHub App.
-- Run the service as its own Unix user, and the tools of the model as another one ("Known gaps").

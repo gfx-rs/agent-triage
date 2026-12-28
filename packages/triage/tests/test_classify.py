@@ -20,6 +20,7 @@ from triage import (
     github,
     github_app,
     output,
+    sandbox,
     store,
     usage,
 )
@@ -163,7 +164,12 @@ def setup(cfg, db, work, monkeypatch):
         """Write the trace lines of the answer, add a note to `transcript`, then return or raise
         its result."""
         assert token == TOKEN and '"number": 1,' in message
-        assert limits.pop("version") == cfg.claude_version and not limits.pop("hardened")
+        assert (
+            limits.pop("version") == cfg.claude_version and limits.pop("hardened") == cfg.hardened
+        )
+        directory = Path(server_args[server_args.index("--trace") + 1]).parent
+        expected = sandbox.prefix(cfg, directory) if cfg.hardened else ()
+        assert limits.pop("sandbox") == expected
         assert limits == {"max_output_tokens": 64000, "max_thinking_tokens": 32000}
         context = Path(server_args[server_args.index("--context") + 1]).read_text()
         assert Context.load(context) == Context(
@@ -296,6 +302,15 @@ def test_run_stores_the_run(cfg, db, work, setup):
         "duration_ms": 1200,
     }
     assert labels == [(SLUG, "PR_1", ["area: core", "bug", "type: bug"])]
+
+
+def test_the_tools_of_the_worker_run_in_the_sandbox(cfg, db, setup):
+    answers, *_ = setup
+    cfg.hardened = True
+    answers.append((TRACE, result(output_value())))
+    # The fake model checks the arguments.
+    run(db, cfg)
+    assert answers == []
 
 
 def test_a_run_gets_the_findings_of_the_last_run(cfg, db, setup):
