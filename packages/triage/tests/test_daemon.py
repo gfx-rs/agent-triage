@@ -543,7 +543,7 @@ def test_apply_stored(cfg, db, fakes, monkeypatch):
 
     monkeypatch.setattr(github.Writer, "add_labels", add_labels)
     # The labels of the PR come from GitHub at the write, not from the `pr` row.
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ["bug"])
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: (["bug"], []))
     add_pr(db, 1)
     add_pr(db, 2)
     add_pr(db, 3)
@@ -581,7 +581,7 @@ def test_apply_stored_adds_the_labels_of_a_dismissal(cfg, db, fakes, monkeypatch
         return []
 
     monkeypatch.setattr(github.Writer, "add_labels", add_labels)
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: [])
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
     for _ in range(3):
         daemon.apply_stored(db, cfg, None, WRITER)
     assert added == [["docs"], ["docs", "area: core"]]
@@ -629,7 +629,7 @@ def test_the_labels_of_a_poll_stop_when_the_setting_goes_off(cfg, db, monkeypatc
         return []
 
     monkeypatch.setattr(github.Writer, "add_labels", add_labels)
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: [])
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
     set_writes(db, cfg, "write_labels")
     for n in (1, 2):
         add_pr(db, n)
@@ -645,7 +645,7 @@ def test_a_failed_label_write_skips_only_its_pr(cfg, db, fakes, monkeypatch, cap
         return []
 
     monkeypatch.setattr(github.Writer, "add_labels", add_labels)
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: [])
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
     new = json.dumps({"new": ["docs"], "applied": False, "missing": []})
     add_pr(db, 1)
     add_pr(db, 2)

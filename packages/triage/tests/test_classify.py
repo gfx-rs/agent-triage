@@ -179,7 +179,7 @@ def setup(cfg, db, work, monkeypatch):
     monkeypatch.setattr(docs, "stored", lambda var: {"spec": ("v1", "The spec.")})
     monkeypatch.setattr(claude, "run", run)
     monkeypatch.setattr(github.Writer, "add_labels", add_labels)
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: [])
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
     monkeypatch.setattr(github, "referenced", lambda client, refs: [])
     return answers, labels, pr
 
@@ -338,11 +338,15 @@ def test_send_labels_sends_only_labels_of_the_config(cfg, db, setup, monkeypatch
     # PR come from a read of GitHub at the write.
     current = ["Type:  Enhancement", "BUG"]
     monkeypatch.setattr(
-        github, "pr_labels", lambda client, pr_id: current if pr_id == "PR_1" else []
+        github, "pr_labels", lambda client, pr_id: (current if pr_id == "PR_1" else [], [])
     )
     send(db, cfg, new)
     assert labels[-1] == (SLUG, "PR_1", ["area: core"])
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: [])
+    # A label that a person removed stays off.
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], ["Area: Core"]))
+    send(db, cfg, new)
+    assert labels[-1] == (SLUG, "PR_1", ["bug", "type: bug"])
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
     # A forbidden label never goes, also in a config that `config.load` did not check.
     repo = cfg.repo(SLUG)
     repo.tags += [config.Tag(label, "D") for label in config.FORBIDDEN_LABELS[:3]]

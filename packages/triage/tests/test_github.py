@@ -217,9 +217,13 @@ def test_the_client_refuses_a_mutation_and_stops():
 
 def test_pr_labels():
     nodes = {"nodes": [{"name": "a"}, {"name": "b"}]}
-    client = FakeClient({"node": {"labels": nodes}}, {"node": None})
-    assert github.pr_labels(client, "PR_1") == ["a", "b"]
-    assert github.pr_labels(client, "PR_1") == []
+    # A person removed `c` last, and an app removed `d` last.
+    removals = [("Bot", "c"), ("User", "c"), ("User", "d"), ("Bot", "d")]
+    events = [{"actor": {"__typename": t}, "label": {"name": x}} for t, x in removals]
+    events.append({"actor": None, "label": {"name": "e"}})
+    client = FakeClient({"node": {"labels": nodes, "unlabeled": {"nodes": events}}}, {"node": None})
+    assert github.pr_labels(client, "PR_1") == (["a", "b"], ["c"])
+    assert github.pr_labels(client, "PR_1") == ([], [])
     assert client.calls[0] == (github.PR_LABELS, {"id": "PR_1"})
     assert "mutation" not in github.PR_LABELS
 

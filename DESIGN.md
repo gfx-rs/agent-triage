@@ -837,9 +837,10 @@ Labels compare everywhere with case and runs of spaces ignored (`config.label_ke
 
 `triage.classify.send_labels` sends only labels of the config (the tags that are not virtual,
 and the path labels), never a label of `FORBIDDEN_LABELS`. Just before the write, it reads the PR's
-current labels from GitHub (`github.pr_labels`, at most 100): it drops a field tag if the PR has a
-label of the same field, and each label that the PR has. With an injection verdict, only the path
-labels go. The overseer never removes a label.
+current labels from GitHub (`github.pr_labels`, at most 100) and the last 100 removals of a label: it
+drops a field tag if the PR has a label of the same field, each label that the PR has, and each label
+whose last removal is by a person. With an injection verdict, only the path labels go. The overseer
+never removes a label.
 
 The config refuses a label of `FORBIDDEN_LABELS` in a tag or path label, two tags with the same
 label, a `description` over 100 characters, a tag with both `llm_description` and

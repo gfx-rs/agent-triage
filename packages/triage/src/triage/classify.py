@@ -123,20 +123,21 @@ def send_labels(
     node_id: str,
     new: list[str],
 ) -> list[str]:
-    """Add the labels of `new` that the config allows and the PR does not have. Return the missing.
+    """Add the labels of `new` that the config allows, that the PR does not have and that no person
+    removed from it. Return the missing.
 
     The config allows the tags that are not virtual and the path labels, never one of
     `FORBIDDEN_LABELS`. A field tag does not go on if the PR has a label of the same field. The
-    labels of the PR are read from GitHub just before the write. Labels compare by
-    `config.label_key`.
+    labels of the PR and their removals are read from GitHub just before the write. Labels compare
+    by `config.label_key`.
     """
     repo = cfg.repo(slug)
     allowed = {label_key(t.label): t.label for t in repo.tags if not t.virtual}
     allowed |= {label_key(p.label): p.label for p in repo.path_labels}
     for label in FORBIDDEN_LABELS:
         allowed.pop(label_key(label), None)
-    current = github.pr_labels(client, node_id)
-    have = {label_key(label) for label in current}
+    current, removed = github.pr_labels(client, node_id)
+    have = {label_key(label) for label in current + removed}
     on_pr = repo.fields_on(current)
     have |= {
         label_key(t.label) for t in repo.tags if t.field and t.field.partition(".")[0] in on_pr

@@ -538,15 +538,25 @@ def viewer(client: Client) -> str:
 
 PR_LABELS = """
 query($id: ID!) {
-  node(id: $id) { ... on PullRequest { labels(first: 100) { nodes { name } } } }
+  node(id: $id) { ... on PullRequest {
+    labels(first: 100) { nodes { name } }
+    unlabeled: timelineItems(itemTypes: [UNLABELED_EVENT], last: 100) { nodes {
+      ... on UnlabeledEvent { actor { __typename } label { name } }
+    } }
+  } }
 }
 """
 
 
-def pr_labels(client: Client, pr_id: str) -> list[str]:
-    """Return the current labels of the PR, at most 100."""
+def pr_labels(client: Client, pr_id: str) -> tuple[list[str], list[str]]:
+    """Return the current labels of the PR, at most 100, and the labels whose last removal is by a
+    person, and not an app."""
     node = client.run(PR_LABELS, id=pr_id)["node"]
-    return [label["name"] for label in node["labels"]["nodes"]] if node else []
+    if not node:
+        return [], []
+    last = {e["label"]["name"]: e["actor"] or {} for e in node["unlabeled"]["nodes"] if e}
+    removed = [x for x, actor in last.items() if actor.get("__typename") == "User"]
+    return [label["name"] for label in node["labels"]["nodes"]], removed
 
 
 def label_ids(client: Client, slug: str, labels: list[str]) -> dict[str, str | None]:
