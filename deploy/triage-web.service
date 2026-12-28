@@ -1,0 +1,33 @@
+# The web UI, with the login secrets. It has no key of the GitHub App and no Claude login.
+[Unit]
+Description=agent-triage: the web UI
+Wants=network-online.target
+# The worker brings the database to the schema version of the code.
+After=network-online.target triage-work.service
+
+[Service]
+User=triage-web
+Group=triage
+WorkingDirectory=/opt/triage/app
+ExecStart=/opt/triage/app/.venv/bin/triage web
+EnvironmentFile=/etc/triage/web.env
+Restart=always
+RestartSec=5
+MemoryMax=512M
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/triage/db
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

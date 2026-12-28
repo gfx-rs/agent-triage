@@ -1,0 +1,34 @@
+# The daemon loop and the push loop, with the key of the GitHub App and the Claude login.
+[Unit]
+Description=agent-triage: the loops
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=triage-work
+Group=triage
+WorkingDirectory=/opt/triage/app
+ExecStart=/opt/triage/app/.venv/bin/triage work
+EnvironmentFile=/etc/triage/work.env
+LoadCredential=app-key.pem:/etc/triage/app-key.pem
+Environment=TRIAGE_APP_KEY_FILE=%d/app-key.pem
+Environment=CLAUDE_CONFIG_DIR=/var/lib/triage/claude
+Restart=always
+RestartSec=30
+# Only the main process gets SIGTERM: it stops its model runs and its git processes itself.
+KillMode=mixed
+TimeoutStopSec=60
+# A model run that uses too much memory ends alone.
+OOMPolicy=continue
+MemoryMax=3G
+
+# `bwrap` makes the sandbox of the tools in this unit. So there is no RestrictNamespaces, and no
+# option that puts a mount below /proc.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/triage
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -38,6 +38,7 @@ The repository is a uv workspace.
 | `.python-version`         | The Python of local use, CI and the server: the one of Ubuntu 26.04, so the server needs no other.            |
 | `packages/*/tests`        | Tests with fakes. No network, GitHub or model.                                                                |
 | `scripts/`                | Scripts that a person runs by hand. The service does not use them.                                            |
+| `deploy/`                 | The systemd units, the Caddyfile and the scripts of a server, and `README.md` with the steps.                 |
 | `var/`                    | Not in git: `triage.sqlite`, `docs/`, `git/` (mirrors), `lock`.                                               |
 
 `triage/` is `packages/triage/src/triage/`. `triage` depends on `triage_mcp` and `agent_docs`, the
@@ -87,12 +88,13 @@ Nothing else: not the reviewers, the weights, the queues, the rest of other runs
 
 The tools run in their own process, `python -I -m triage_mcp.server`, which `claude` starts over
 stdio. The model picks only the arguments of fixed reads: git objects of mirrors that the overseer
-fetched, the files of the doc store, fixed GraphQL queries on the `readable` repositories, and
-the CI logs of the checks of the PR head. It cannot choose a host, a URL, a commit outside the PR's
-mirror, a path outside the doc store or a query. GraphQL goes only through `ReadClient`, which refuses a mutation;
-the server's token should be read-only. The server has no access to `triage.sqlite`, no write and no
-shell. In `triage work`, a sandbox holds it ("Sandbox of the tools"). `triage_mcp` imports nothing from `triage`. Each call is a line of the trace, which
-the run stores.
+fetched, the files of the doc store, fixed GraphQL queries on the `readable` repositories, and the
+CI logs of the checks of the PR head. It cannot choose a host, a URL, a commit outside the PR's
+mirror, a path outside the doc store or a query. GraphQL goes only through `ReadClient`, which
+refuses a mutation; the server's token should be read-only. The server has no access to
+`triage.sqlite`, no write and no shell. In `triage work`, a sandbox holds it ("Sandbox of the
+tools"). `triage_mcp` imports nothing from `triage`. Each call is a line of the trace, which the
+run stores.
 
 ## Safety moats
 
@@ -168,18 +170,18 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 - Only `triage work` has a sandbox ("Sandbox of the tools"). With `serve`, `poll` and `run`, the MCP
   server runs as the operator's user: code execution in it (for example a bug in git, httpx or the
   MCP SDK) could read `~/.config/gh`, the key of the GitHub App and the Claude login.
-- The git of the overseer is not in the sandbox. It fetches the PR and makes its diff, so a bug in git
-  that the tools can reach, the overseer can reach too, with all secrets of the worker.
-- The sandbox has the network: the tools must reach GitHub. Code execution in them can send the token
-  that can only read, and the public data, to any host, and reach the ports of the machine.
-- With `triage serve`, the web UI is in the process that holds all secrets. Code execution in the web part, which gets
-  requests from the internet, reaches the key of the GitHub App, and with it a token that writes
-  labels, assignees and review requests whatever the settings say. It also reaches the Claude login,
-  the start of a model run, the login secrets, and the database with all private text, including the
-  security field. The rows above about the web UI and the `Writer` limit what the code does by
-  itself, not an attacker who runs code in the process. With `triage web`, such an attacker gets the
-  login secrets and the database, and with it each setting, but not the key of the GitHub App or the
-  Claude login.
+- The git of the overseer is not in the sandbox. It fetches the PR and makes its diff, so a bug in
+  git that the tools can reach, the overseer can reach too, with all secrets of the worker.
+- The sandbox has the network: the tools must reach GitHub. Code execution in them can send the
+  token that can only read, and the public data, to any host, and reach the ports of the machine.
+- With `triage serve`, the web UI is in the process that holds all secrets. Code execution in the
+  web part, which gets requests from the internet, reaches the key of the GitHub App, and with it a
+  token that writes labels, assignees and review requests whatever the settings say. It also
+  reaches the Claude login, the start of a model run, the login secrets, and the database with all
+  private text, including the security field. The rows above about the web UI and the `Writer`
+  limit what the code does by itself, not an attacker who runs code in the process. With `triage
+  web`, such an attacker gets the login secrets and the database, and with it each setting, but not
+  the key of the GitHub App or the Claude login.
 - A maintainer session can turn on the GitHub writes, also for another reviewer. So can each request
   with dev login.
 - If the answer to an assignee or review request write is lost, the next push finds the value on
@@ -228,17 +230,17 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 - The overseer reads the whole output of `git diff` into memory. Files over 4 MiB are binary, but a
   PR with very many smaller files is bounded only by the 60 s git timeout.
 - The rate limits are in memory. A restart resets them.
-- Only `--restricted` stops the CLI from reading a file that PR text names as `@/abs/path`. A public
-  text could then hold the file. `claude_version` names the tested version. `triage serve` only warns
-  of another one, and `poll` and `run` too.
+- Only `--restricted` stops the CLI from reading a file that PR text names as `@/abs/path`. A
+  public text could then hold the file. `claude_version` names the tested version. `triage serve`
+  only warns of another one, and `poll` and `run` too.
 
 ## Processes
 
-`triage` is the CLI. `serve`, `work`, `poll` and `run` take one lock, `var/lock`; if another process
-holds it, the command exits. Then each sets each `running` run to `failed` with the error `interrupted`.
-`triage run --dry-run` takes no lock and opens `triage.sqlite` read-only (SQLite `mode=ro`) for the
-overlapping PRs, so it can run beside the service; with no file, it has no overlapping PRs. It can
-fetch into the mirror.
+`triage` is the CLI. `serve`, `work`, `poll` and `run` take one lock, `var/lock`; if another
+process holds it, the command exits. Then each sets each `running` run to `failed` with the error
+`interrupted`. `triage run --dry-run` takes no lock and opens `triage.sqlite` read-only (SQLite
+`mode=ro`) for the overlapping PRs, so it can run beside the service; with no file, it has no
+overlapping PRs. It can fetch into the mirror.
 
 At its start, before any child process, `triage` takes `TRIAGE_APP_KEY`,
 `TRIAGE_OAUTH_CLIENT_SECRET`, `TRIAGE_SESSION_SECRET` and `CLAUDE_CODE_OAUTH_TOKEN` out of its
@@ -248,19 +250,20 @@ the last one, the login of `claude setup-token`.
 ### Service
 
 `triage serve` is one process (`triage.service`): uvicorn serves the web UI in the main thread, and
-the daemon loop (`triage.daemon`), the push loop (`triage.push`) and the watch run in one background
-thread each, with its own database connection. The MCP server stays a process of its own for each model
-run.
+the daemon loop (`triage.daemon`), the push loop (`triage.push`) and the watch run in one
+background thread each, with its own database connection. The MCP server stays a process of its own
+for each model run.
 
 - The watch (`service.run_watch`) connects the loops with the web UI, only through the database. Each
   half second it publishes the activity ("Activity") and reads the new `audit` rows: each change of a
   maintainer has one.
-- The daemon loop sleeps on an event, `wake`. The watch sets it for "Triage now" and for a change of a
-  setting of the model runs, so the next poll starts at once. A wake during a poll starts one more
-  poll after it.
+- The daemon loop sleeps on an event, `wake`. The watch sets it for "Triage now" and for a change
+  of a setting of the model runs, so the next poll starts at once. A wake during a poll starts one
+  more poll after it.
 - The push loop sleeps until its event, `wake_push`, then makes a push (see "GitHub writes"). The
-  daemon loop sets this event after each assigner sync, and the watch for each new `audit` row. So a push does not wait for the model runs, and the start of the service makes none. A
-  wake during a push starts one more push after it.
+  daemon loop sets this event after each assigner sync, and the watch for each new `audit` row. So
+  a push does not wait for the model runs, and the start of the service makes none. A wake during a
+  push starts one more push after it.
 - SIGINT, SIGTERM or SIGHUP stops the server. As the server stops, `claude.STOP`, `wake` and
   `wake_push` are set, and the main thread joins the loops. Then it sets the `running` runs to
   `interrupted`. Nothing clears `claude.STOP`, so a stop at any moment holds.
@@ -270,7 +273,7 @@ run.
 - An error that ends the daemon loop is logged. The server goes on, and the header of the maintainer
   pages warns that the daemon stopped. An error of a push is logged, and the push loop goes on.
 
-On a server, two processes with two users do the same work:
+On a server, two processes with two users do the same work (`deploy/README.md`):
 
 - `triage web` serves the pages only. It takes no lock, and does not use the key of the GitHub App:
   "Refresh" reads GitHub with `GH_READ_TOKEN`, and `TRIAGE_APP_CLIENT_ID` only tells the pages that
@@ -475,11 +478,13 @@ tries in 24 hours.
 
 ### Shared database
 
-`var/triage.sqlite` uses WAL and `busy_timeout = 5000`, and has mode 0600. Each write is a short
-transaction. A model run holds no transaction: it writes its run row at the start and at the end.
-Each run of a poll runs in its own thread with its own connection; no connection goes to another
-thread. `sync`, each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so
-two dispatches cannot take the same PR. `serve`, `work`, `poll` and `run` create the overseer tables
+`var/triage.sqlite` uses WAL and `busy_timeout = 5000`, and has mode 0600. On a server, it has mode
+0660, for the users of `triage web` and `triage work`, and a directory of its own: with write
+access to `var/git`, the web user could run code in the worker. Each write is a short transaction.
+A model run holds no transaction: it writes its run row at the start and at the end. Each run of a
+poll runs in its own thread with its own connection; no connection goes to another thread. `sync`,
+each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so two dispatches
+cannot take the same PR. `serve`, `work`, `poll` and `run` create the overseer tables
 (`store.init`) and the assigner tables (`triage.assigner.init`) at start.
 
 ## Runs
@@ -663,23 +668,23 @@ events.
 The `init` event must list exactly `StructuredOutput` and the server's tools, and the server
 `harness` as connected. Else the overseer stops the process, and it is a failure of the CLI. The
 event also has the version of the CLI. If it is not `claude_version` of the config, `triage work`
-stops the process in the same way, and the other commands log a warning (`claude.check_version`). A call
-of another tool stops the process, and it is a failure of the PR.
+stops the process in the same way, and the other commands log a warning (`claude.check_version`). A
+call of another tool stops the process, and it is a failure of the PR.
 
 The environment holds only `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR` and
 `CLAUDE_CONFIG_DIR` of the overseer (`claude.ENV`), and `CLAUDE_CODE_MAX_OUTPUT_TOKENS` and
 `MAX_THINKING_TOKENS` from `max_output_tokens` and `max_thinking_tokens` of the config, and
-`CLAUDE_CODE_OAUTH_TOKEN` if it is set. The process gets no GitHub token: only the MCP server gets the tools token (see "GitHub tokens"), through a 0600 file.
-The process stops after 15 minutes or 32 MiB of output. The MCP server allows 200 tool calls
-(`classify.TOOL_CALL_LIMIT`), which stops only abuse, and each result of the last ones shows the calls
-left.
+`CLAUDE_CODE_OAUTH_TOKEN` if it is set. The process gets no GitHub token: only the MCP server gets
+the tools token (see "GitHub tokens"), through a 0600 file. The process stops after 15 minutes or
+32 MiB of output. The MCP server allows 200 tool calls (`classify.TOOL_CALL_LIMIT`), which stops
+only abuse, and each result of the last ones shows the calls left.
 
 ### Sandbox of the tools
 
 In `triage work`, the command of the MCP server starts with `bwrap` (`triage.sandbox.prefix`). The
 server then sees only: the system in `/usr`, Python and its packages, the certificates and the DNS
-server, read-only; `var/git` and `var/docs`, read-only; and the directory of its context and trace. It
-has a new `/tmp`, no `/proc`, and no other process. It keeps the network. `env -u` takes
+server, read-only; `var/git` and `var/docs`, read-only; and the directory of its context and trace.
+It has a new `/tmp`, no `/proc`, and no other process. It keeps the network. `env -u` takes
 `CLAUDE_CODE_OAUTH_TOKEN` away first, if the CLI gives it to the server.
 
 `claude` runs outside, so it can use and renew its login, and the tools cannot get the login. It has
@@ -1595,7 +1600,6 @@ positive integer, an unknown time zone, a `[defaults]` that does not have exactl
 - A higher priority for hand-written PRs.
 - An answer to a comment that names the bot.
 - A blind check of the results that differ in `scripts/compare_prompts.py`.
-- Deployment. The web UI will run behind TLS on the operator's host.
 - A message to a reviewer when a dispatch gives them a PR.
 - A view of reviewed PRs with no activity.
 - Better results of `search_github`: about half of its calls find nothing.
@@ -1603,4 +1607,4 @@ positive integer, an unknown time zone, a `[defaults]` that does not have exactl
 Before the launch:
 
 - Make the open PRs with an old prompt run again, before `write_labels` goes on for the first time.
-- Set the HTTPS address and the callback URL of the GitHub App.
+- Set up the server (`deploy/README.md`).

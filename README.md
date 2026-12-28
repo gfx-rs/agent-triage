@@ -97,14 +97,13 @@ The design assumes that a PR author steers the model. These hold even then:
 - Usage limits: no run starts while the Claude subscription's session or weekly window is at or
   over its setting (80% at the start). With no reading, or an old one under the limits, they are off.
   `triage run` goes on if the reading is over 30 minutes old.
-
 - On a server, `triage web` and `triage work` are two processes with two users, so the web UI cannot
   read the Claude login or the key of the GitHub App. The tools of `triage work` run in a sandbox
-  (`bwrap`) with none of the secrets.
+  (`bwrap`) with no database, key or login.
 
 Each of these rules has a test. See the table in `DESIGN.md`, "Safety moats", and its known gaps.
-The largest gap: `triage serve` has no sandbox, and its web UI is in the process that holds the Claude
-login and the key of the GitHub App. So code execution in it or in the tools reaches both.
+The largest gap: `triage serve` has no sandbox, and its web UI is in the process that holds the
+Claude login and the key of the GitHub App. So code execution in it or in the tools reaches both.
 
 ## Run it
 
@@ -137,7 +136,7 @@ scheduled dispatches.
 
 To write to GitHub, set up a GitHub App (below). Then turn on the label writes at `/settings`,
 "GitHub writes", and "Apply assignments to GitHub" of a reviewer at `/me` or `/queues`. A change
-applies at the next write, with no restart. Deployment is not set up.
+applies at the next write, with no restart. To put the service on a server, see `deploy/README.md`.
 
 The daemon loop of the service refreshes the specs once a day (`docs_hours`).
 The package `agent-docs` of the wgpu repository has the list of the specs and fetches them;

@@ -1,0 +1,9 @@
+[Unit]
+Description=agent-triage: a copy of the database each night
+
+[Timer]
+OnCalendar=*-*-* 04:30
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

@@ -12,8 +12,9 @@ The packages: `triage_mcp` (the MCP server of the model's tools) and `triage` (a
 parts of `triage`: `config`, `store` and `activity` (the progress and the log of the loops),
 `triage.assigner` (priority, pool, dispatches, assignments), `triage.web` (the web UI), and the
 overseer, which is the other modules (GitHub, the model, the CLI, the daemon loop, the push and the
-service). One process, `triage serve`, runs the web UI, the daemon loop and the push loop. The
-overseer uses the package `agent-docs` of the wgpu repository to fetch the specs.
+service). `triage serve` runs the web UI, the daemon loop and the push loop in one process; on a
+server, `triage web` and `triage work` are two (`deploy/`). The overseer uses the package
+`agent-docs` of the wgpu repository to fetch the specs.
 
 ## Checks
 
@@ -39,10 +40,13 @@ Run these at the root of the repository.
   review request that it added. All reads use `github.Client`. Do not add another write without a
   request from the user. Tests and checks must not write to GitHub.
 - A new secret in the environment goes into `cli.SECRETS`, so that no child process inherits it.
+- A change of a table is a new step in `store.STEPS`. Never change a step that a service has run.
+- The tools of `triage work` are in a sandbox (`triage.sandbox`). A new file that they need goes into
+  its list; a secret never does.
 - `triage.assigner` has no network: no GitHub, no model, the database only.
-- `triage.web` starts no model run and gets no `Writer`: it can only request a run, with a `request`
-  row and a wake of the loop, and wake the push. Of the overseer, it imports only `facts`, `github`
-  and `github_app`.
+- `triage.web` starts no model run and gets no `Writer`: it can only request a run, with a
+  `request` row. It meets the loops only in the database: `service.run_watch` wakes them for each
+  new `audit` row. Of the overseer, it imports only `facts`, `github` and `github_app`.
 - Long work in a loop names its parts with `activity.step` and counts with `activity.advance`, so
   that the header shows its progress.
 - Public pages get PR data only through `triage.web.views.public_pr`, and queues only through

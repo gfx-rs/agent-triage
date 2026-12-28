@@ -1,0 +1,11 @@
+# /etc/caddy/Caddyfile. Put your host name in place of triage.example.org.
+{
+	# The tools of the model can reach the ports of this machine. So `systemctl restart caddy`
+	# applies a change; `reload` does not work.
+	admin off
+}
+
+triage.example.org {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+}
