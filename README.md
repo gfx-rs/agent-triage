@@ -117,7 +117,9 @@ To write to GitHub, set up a GitHub App (below). Then turn on the label writes a
 applies at the next write, with no restart. Deployment is not set up.
 
 The daemon loop of the service refreshes the specs once a day (`docs_hours`).
-[`../agent-docs`](../agent-docs) has the list of the specs and fetches them.
+The package `agent-docs` of the wgpu repository has the list of the specs and fetches them;
+`packages/triage/pyproject.toml` pins its commit. To use a local copy, run
+`uv run --with-editable <wgpu>/agent-docs triage docs`.
 
 The first poll makes a run for each open PR and takes hours. At most `max_concurrent_runs` runs (a
 setting, 5 at the start; `poll --max-concurrent-runs N` replaces it) go at one time. The daemon

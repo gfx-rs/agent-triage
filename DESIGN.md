@@ -18,7 +18,7 @@ change and the environment variables.
 
 ## Layout
 
-The folder `agent-triage/` of the wgpu repository is a uv workspace.
+The repository is a uv workspace.
 
 | Path                      | Content                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -38,8 +38,9 @@ The folder `agent-triage/` of the wgpu repository is a uv workspace.
 | `var/`                    | Not in git: `triage.sqlite`, `docs/`, `git/` (mirrors), `lock`.                                               |
 
 `triage/` is `packages/triage/src/triage/`. `triage` depends on `triage_mcp` and `agent_docs`, the
-package in `../agent-docs` that fetches the docs. In the overseer, only the CLI, the daemon, the
-push and `triage.github` (for the settings and the switches) import `triage.assigner`.
+package `agent-docs` of the wgpu repository, which fetches the docs. In the overseer, only the CLI,
+the daemon, the push and `triage.github` (for the settings and the switches) import
+`triage.assigner`.
 
 ## Threat model
 
@@ -90,7 +91,7 @@ the run stores.
 ## Safety moats
 
 Each row has a test. When two test directories have a file of the same name, the package or the part
-of `triage` is in parentheses.
+of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu repository.
 
 | Moat                                                                                                                             | Where                                                 | Test                                                                                                                                                                                                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -688,8 +689,8 @@ and PRs that it returned, and an error.
 
 ### Doc store
 
-`agent-docs`, which also serves the agents that work in the repository, has the list of the docs
-(`../agent-docs/src/agent_docs/docs.toml`) and the code that fetches them and converts them to text.
+`agent-docs`, which also serves the agents that work in the wgpu repository, has the list of the docs
+(`agent-docs/src/agent_docs/docs.toml` there) and the code that fetches them and converts them to text.
 The triage tools keep their own copy in `var/docs/`: a directory of text files for each doc. The
 daemon brings it up to date each `docs_hours`, and `triage docs` does it at once.
 

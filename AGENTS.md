@@ -13,11 +13,11 @@ parts of `triage`: `config`, `store` and `activity` (the progress and the log of
 `triage.assigner` (priority, pool, dispatches, assignments), `triage.web` (the web UI), and the
 overseer, which is the other modules (GitHub, the model, the CLI, the daemon loop, the push and the
 service). One process, `triage serve`, runs the web UI, the daemon loop and the push loop. The
-overseer uses `../agent-docs` to fetch the specs.
+overseer uses the package `agent-docs` of the wgpu repository to fetch the specs.
 
 ## Checks
 
-Run these in `agent-triage/`.
+Run these at the root of the repository.
 
 - Tests: `uv run pytest`. They use fakes and do not touch the network, GitHub or the model.
 - Lint: `uv run ruff check`.
