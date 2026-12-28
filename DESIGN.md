@@ -920,9 +920,10 @@ limits are in memory.
 - Each table is made with `CREATE TABLE IF NOT EXISTS`, so a changed table does not change in an old
   database. `store.init` adds the later columns `size_*` and `additions*` of `pr`, and
   `triage.assigner.init` the later columns `theme`, `schedule`, `resumed_at` and `apply_to_github`
-  (0) of `reviewer` and `other_reviewer` of `assignment`. There is no other migration: after another
-  change of a table, delete `var/triage.sqlite`. The PR facts come back at the next poll, but the
-  run history, the settings, the assignments, the dispatches and the audit log are lost.
+  (0) of `reviewer` and `other_reviewer` of `assignment`. There is no other migration, so another
+  change of a table must come with its own. Do not delete `var/triage.sqlite` in place of that: only
+  the PR facts come back at the next poll. The run history, the settings, the assignments, the
+  dispatches and the audit log do not.
 
 `triage.assigner.init` inserts each missing setting and each missing reviewer from the config, with
 an `audit` row (actor `config`). It never overwrites a database value. A new reviewer row gets the
