@@ -1301,10 +1301,10 @@ The PR page is one layout. A maintainer gets the same parts in the same order, a
 on the reviewers, the private flags and verdicts, the runs and the history. "Automated review" and
 "Related" are open at first.
 
-The review ("Automated review") holds the findings of the newest `ok` run, the commit that the run
-read, and "Outdated" if the PR has another head. Its verdict comes from the findings only: "Changes
-needed" with a blocking finding, else "Minor problems", or "No findings". There is no review if the
-schema of the run has no `blocking`, as in older runs.
+The review ("Automated review") holds the findings of the newest `ok` run. Its verdict comes from
+the findings only: "Changes needed" with a blocking finding, else "Minor problems", or "No
+findings". There is no review if the schema of the run has no `blocking`, as in older runs. Below
+the summary is the commit that the run read, with "Outdated" if the PR has another head.
 
 A label chip has the color of the label on GitHub, from the `label` table. The script sets it with
 `style.setProperty`, which the CSP allows.

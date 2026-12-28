@@ -332,9 +332,9 @@ keeps its size at each width. A point shows on hover. #}
 {# The colour of the badge of each verdict of `views.public_review`. #}
 {% set VERDICT = {"Changes needed": "bad", "Minor problems": "warn"} %}
 
-{# The verdict, the state and the commit of a `views.public_review`. #}
+{# The verdict of a `views.public_review`. #}
 {% macro verdict_line(r) -%}
-<span class="badge{% if r.verdict in VERDICT %} {{ VERDICT[r.verdict] }}{% endif %}">{{ r.verdict }}</span>{{ sure(r.confidence) }}{% if r.outdated %} <span class="badge">Outdated</span>{% endif %} <code>{{ r.head[:10] }}</code>
+<span class="badge{% if r.verdict in VERDICT %} {{ VERDICT[r.verdict] }}{% endif %}">{{ r.verdict }}</span>{{ sure(r.confidence) }}
 {%- endmacro %}
 
 {# The colour of the badge of each review status and phase. #}

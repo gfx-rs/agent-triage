@@ -563,14 +563,17 @@ def test_public_review(client, db):
     minor = finding(title="Small <b>", blocking=False)
     review = shown(1, [finding(), minor])
     assert f'<span class="badge bad">Changes needed</span> {bars("high")}' in review
-    assert "</svg></span> <code>h</code>" in review
+    # The commit is below the summary of the PR.
+    assert "<p><code>h</code></p>" in client.get(f"/pr/{REPO}/1").text and "<code>h<" not in review
     assert ">2 findings<" in review and review.count(">Blocking<") == 1
     assert "Small &lt;b&gt;" in review
     assert "<code>src/a.rs:1</code></a> Finding text." in review
     review = shown(2, [minor])
     assert '<span class="badge warn">Minor problems</span>' in review and "Blocking" not in review
     review = shown(3, [], head="old")
-    assert '<span class="badge">No findings</span> <span class="badge">Outdated</span>' in review
+    assert '<span class="badge">No findings</span>' in review and "Outdated" not in review
+    outdated = '<p><span class="badge">Outdated</span> <code>old</code></p>'
+    assert outdated in client.get(f"/pr/{REPO}/3").text
     assert "<ul" not in review
     assert ">Blocking<" in shown(4, [finding(title="")])
     # An older run has no review, also with no finding.
@@ -629,8 +632,8 @@ def test_each_confidence_shows(client, github, db):
     # The verdict, 2 findings, the related item, 4 verdicts and the tag.
     assert one.count('class="confidence ') == 9
     # An older run has no confidence, and "No findings" has none.
-    assert "Changes needed</span> <code>" in three and 'class="confidence ' not in three
-    assert "No findings</span> <code>" in four
+    assert "Changes needed</span></p>" in three and 'class="confidence ' not in three
+    assert "No findings</span></p>" in four
     log_in(client, github)
     assert f"Security</span> {bars('low')}" in client.get(f"/pr/{REPO}/1").text
 
@@ -2597,7 +2600,7 @@ def test_maintainers_see_the_verdict_and_an_outdated_run(client, github, db):
     log_in(client, github)
     page = client.get(f"/pr/{REPO}/1").text
     assert f'<span class="badge bad">Changes needed</span> {bars("high")}' in page
-    assert '</svg></span> <span class="badge">Outdated</span> <code>old</code>' in page
+    assert '<p><span class="badge">Outdated</span> <code>old</code></p>' in page
     # The author of the PR is not in the list of reviewers.
     [options] = re.findall(r'<select aria-label="Reviewer">(.*?)</select>', page)
     assert "alice" not in options and "Bob" in options
