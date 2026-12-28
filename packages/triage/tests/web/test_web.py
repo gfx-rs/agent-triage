@@ -638,7 +638,7 @@ def test_a_finding_links_to_its_code(client, github, cfg, db):
         if login:
             log_in(client, github, login)
         page = client.get(f"/pr/{REPO}/1").text
-        assert re.findall(r'<a href="([^"]*)"><code>', page) == links
+        assert re.findall(r'<a href="([^"]*)" target="_blank" rel="noopener"><code>', page) == links
     # The run page links to the file in the input, never to GitHub.
     assert "/blob/" not in client.get("/run/1").text
     pr, run = views.find_pr(db, REPO, 1), store.classification(db, REPO, 1)
@@ -2743,6 +2743,8 @@ def test_only_the_logo_links_to_a_pr_on_github(client, github, db):
             client.get(path).text,
         )
         assert links and not any(links), path
+        tags = re.findall(r'<a [^>]*href="https://github.com/[^>]*>', client.get(path).text)
+        assert all('target="_blank"' in tag for tag in tags), path
 
 
 def test_label_table_matches_github_labels_as_label_key():

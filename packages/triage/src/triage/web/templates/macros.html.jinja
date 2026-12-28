@@ -2,7 +2,7 @@
 
 {# The logo of GitHub (style.css) as the link to an issue or a PR there. #}
 {% macro github_link(repo, number, url=None) -%}
-<a class="github" href="{{ url or github_url(repo, number) }}" title="GitHub" aria-label="{{ repo }}#{{ number }} on GitHub"></a>
+<a class="github" href="{{ url or github_url(repo, number) }}" target="_blank" rel="noopener" title="GitHub" aria-label="{{ repo }}#{{ number }} on GitHub"></a>
 {%- endmacro %}
 
 {# A PR: its number and its title go to its page here, the logo to GitHub. #}
@@ -404,7 +404,7 @@ page, or to `href`, if it has one. #}
 {% macro finding_list(items) %}
 <ul class="findings">
 {% for f in items %}
-<li>{% if f.title is defined %}<b>{{ f.title }}</b>{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}{{ sure(f.confidence) }}<br>{% endif %}{% if f.path %}{% set place %}{{ f.path }}{% if f.line is not none %}:{{ f.line }}{% endif %}{% endset %}{% set to = "#" ~ f.anchor if f.anchor else f.href %}{% if to %}<a href="{{ to }}"><code>{{ place }}</code></a>{% else %}<code>{{ place }}</code>{% endif %} {% endif %}{{ f.text }}</li>
+<li>{% if f.title is defined %}<b>{{ f.title }}</b>{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}{{ sure(f.confidence) }}<br>{% endif %}{% if f.path %}{% set place %}{{ f.path }}{% if f.line is not none %}:{{ f.line }}{% endif %}{% endset %}{% set to = "#" ~ f.anchor if f.anchor else f.href %}{% if to %}<a href="{{ to }}"{% if not f.anchor %} target="_blank" rel="noopener"{% endif %}><code>{{ place }}</code></a>{% else %}<code>{{ place }}</code>{% endif %} {% endif %}{{ f.text }}</li>
 {% endfor %}
 </ul>
 {% endmacro %}

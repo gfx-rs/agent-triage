@@ -1282,7 +1282,8 @@ There is no `robots.txt`: a crawler must read a page to find its `noindex`.
 
 Each login, but not of a bot, has its avatar, which the browser gets from
 `https://avatars.githubusercontent.com/<login>`. The service does not read it. The number and the
-title of a PR link to its page here. Only the logo of GitHub after them links to GitHub.
+title of a PR link to its page here. Only the logo of GitHub after them links to GitHub. Each link to
+GitHub opens a new tab.
 
 ### Public view
 
