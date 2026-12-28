@@ -881,7 +881,8 @@ Definitions:
 - `size`: the sum of additions and deletions of the files that match no `test_paths` and no
   `generated_paths`: the source files. `size_test` and `size_generated` are the sums of the other two
   classes. `additions`, `additions_test` and `additions_generated` are the additions in each. The
-  priority uses only `size`. A refresh also reads each open PR with no `additions`.
+  priority uses only `size`. A refresh also reads each open PR with no `additions`. The daemon clears
+  them at its start, so that a change of the config also changes the facts of a quiet PR.
 - `ready_at`: the time of the last `ReadyForReviewEvent`, or the creation time if there is none.
 - `human`: true for a label or an assignee if the newest event that set it, and for a review request
   if its event, has a `User` actor that is not the login of the overseer's token (GraphQL

@@ -473,6 +473,10 @@ def daemon(
     Each step, each run handed out, the sleep and the stop are a check-in (`checker`).
     """
     assigner.init(db, cfg)
+    with store.write(db):
+        # The class of the author and the sizes come from the config, which can have changed. A
+        # refresh reads each open PR with no `additions`.
+        db.execute("UPDATE pr SET additions = NULL WHERE state = 'open'")
     read_usage = usage_reader(db)
     check_in = checker(db, cfg)
     failed = set()

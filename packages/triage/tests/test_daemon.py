@@ -817,6 +817,26 @@ def test_daemon_loop(cfg, db, monkeypatch):
     assert usage_errors == [None] + ["codexbar is not on PATH"] * 6
 
 
+def test_the_daemon_reads_each_open_pr_again_at_its_start(cfg, db, fakes, monkeypatch):
+    add_pr(db, 1, additions=5)
+    add_pr(db, 2, additions=5, state="closed")
+    seen = []
+
+    def refresh(db, cfg, client, now):
+        seen.append(
+            [r["additions"] for r in db.execute("SELECT additions FROM pr ORDER BY number")]
+        )
+        db.execute("UPDATE pr SET additions = 6 WHERE additions IS NULL")
+
+    def sleep(seconds):
+        raise Stop
+
+    monkeypatch.setattr(facts, "refresh", refresh)
+    with pytest.raises(Stop):
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
+    assert seen == [[None, 5], [6, 5]]
+
+
 def test_a_due_first_run_does_not_hold_the_dispatches(cfg, db, fakes, monkeypatch):
     calls, noop = [], lambda *args: None
     fake = SimpleNamespace(
