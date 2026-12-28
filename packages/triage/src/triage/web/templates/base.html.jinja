@@ -14,8 +14,8 @@
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-{% macro item(href, name) -%}
-<a href="{{ href }}" data-text="{{ name }}"{% if path == href %} aria-current="page"{% endif %}>{{ name }}</a>
+{% macro item(href, name, under=()) -%}
+<a href="{{ href }}" data-text="{{ name }}"{% if path == href %} aria-current="page"{% elif path in under %} aria-current="true"{% endif %}>{{ name }}</a>
 {%- endmacro %}
 <header class="top">
 <div class="bar">
@@ -45,7 +45,7 @@
 {% if maintainer %}
 {{ item("/security", "Security") }}
 {% if look %}{{ item("/needs-look", "Needs a look (" ~ look ~ ")") }}{% endif %}
-{{ item("/status", "Service") }}
+{{ item("/status", "Service", ("/log", "/runs", "/dispatches", "/audit", "/settings")) }}
 {% endif %}
 </nav>
 </div>

@@ -61,6 +61,22 @@ def test_new_commits_after_changes_requested(cycle):
     assert cycle(21) == ("reviewed", 0)
 
 
+def test_new_commits_after_an_approval(cycle):
+    assert cycle(12, review="APPROVED") == ("reviewed", 0)
+    commits = {"head_sha": "new", "committed_at": "2026-12-13T12:00:00Z"}
+    assert cycle(17, **commits) == ("reviewed", 0)
+
+
+def test_a_review_that_the_facts_get_after_new_commits_ask_again(cycle, db):
+    cycle(12, review="CHANGES_REQUESTED")
+    commits = {"head_sha": "new", "committed_at": "2026-12-13T12:00:00Z"}
+    assert cycle(17, **commits, seen_at="2026-12-17T11:00:00Z") == ("active", 1)
+    since = db.execute("SELECT active_since FROM assignment").fetchone()[0]
+    assert since == "2026-12-17T11:00:00Z"
+    # The review is before the last sync, at 13:00, and after its facts.
+    assert cycle(17, review="APPROVED") == ("reviewed", 0)
+
+
 def test_a_draft_does_not_expire(cycle, db):
     db.execute("UPDATE assignment SET source = 'dispatch'")
     assigner.set_settings(db, {"expire_days": 3}, "alice")

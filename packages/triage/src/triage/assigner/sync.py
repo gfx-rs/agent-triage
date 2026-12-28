@@ -19,7 +19,7 @@ from .tables import (
 
 ACTOR = "daemon"
 
-# The sources of the assignments that a person makes. They do not expire.
+# The sources of the assignments that do not expire: a GitHub assignee and "Assign".
 BY_A_PERSON = ("human", "manual")
 
 
@@ -75,7 +75,8 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
             )
             change(db, a, {"state": state, "active_since": since}, reason, at)
         elif _changes_made(pr, cfg, me, now):
-            state, since = "active", at
+            # A review that the facts do not have yet is after this time, so rule 2 finds it.
+            state, since = "active", max(pr["seen_at"], after)
             reason = f"rule 3: new commits after the review of {a['reviewer']} at {after}"
             change(db, a, {"state": state, "active_since": since}, reason, at)
     if state == "active" and a["source"] != "human":

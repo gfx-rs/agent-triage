@@ -1242,6 +1242,17 @@ def test_dispatch_buttons_dispatch_for_the_session_login(client, github, db, mon
     assert r.status_code == 422 and r.json() == {"errors": {"dispatch": "no PR"}}
 
 
+def test_a_dispatch_starts_with_a_sync(client, github, db, cfg):
+    assigner.set_reviewer(db, cfg, "Bob", inherit_assignments=True, actor="a")
+    human = {"login": "Bob", "by": "carol", "at": "2026-12-15T00:00:00Z", "human": True}
+    add_pr(db, 1, assignees=[human])
+    add_run(db, 1)
+    log_in(client, github, "alice")
+    assert post(client, "/queue/one-more").json()["picks"] == []
+    rows = db.execute("SELECT reviewer, source FROM assignment").fetchall()
+    assert [tuple(r) for r in rows] == [("Bob", "human")]
+
+
 def test_fill_for_a_reviewer(client, github, db, cfg):
     for n in range(1, 4):
         add_pr(db, n)
@@ -1560,6 +1571,7 @@ def test_header(client, github, db):
     assert nav(client) == [*mine, ("/needs-look", "Needs a look (2)"), ("/status", "Service")]
     service = client.get("/status").text.split("<main")[1]
     for path in ("/log", "/runs", "/dispatches", "/audit", "/settings"):
+        assert 'aria-current="true">Service</a>' in client.get(path).text
         assert f'href="{path}"' in service and client.get(path).status_code == 200, path
 
 
@@ -2259,7 +2271,8 @@ def test_the_end_of_an_assignment_shows(client, github, db, cfg, now):
     row = dict(db.execute("SELECT * FROM assignment").fetchone())
     pr = dict(views.find_pr(db, REPO, 1))
     assert views.expires(row, pr | {"draft": 1}, 8, now) is None
-    for over in ({"state": "reviewed"}, {"source": "human"}, {"other_reviewer": "Bob"}):
+    sources = ({"source": "human"}, {"source": "manual"})
+    for over in ({"state": "reviewed"}, *sources, {"other_reviewer": "Bob"}):
         assert views.expires(row | over, pr, 8, now) is None, over
     assigner.sync(db, cfg, store.parse(end) + timedelta(seconds=1))
     assert state() == "ended"

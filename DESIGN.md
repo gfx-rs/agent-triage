@@ -1049,9 +1049,9 @@ for the reviewer `login` of the config:
 
 1. `wanted`: `fill` and `scheduled`: `max(0, free)`; `one_more`: 1, also at or over the limit.
 2. The pool for the reviewer, sorted by `(repo, number)`: the pool less the PRs that the reviewer
-   wrote, is blocked from or, with `write = false`, that have an approval that waits. Each other
-   open non-draft PR goes to `excluded` with the first pool rule that it fails, else `own PR`, else
-   `blocked`, else `approved with no write access`. The entry of a PR with an approval that waits
+   wrote, is blocked from or, with `write = false`, that a reviewer with no write access approved.
+   Each other open non-draft PR goes to `excluded` with the first pool rule that it fails, else `own
+   PR`, else `blocked`, else `approved with no write access`. The entry of a PR with such approvals
    has `approved_at`, the time of the oldest one.
 3. `seed = secrets.randbits(63)`, `rng = random.Random(seed)`.
 4. For each entry in pool order: `u = rng.random()`; `key = math.log(u) / weight`, or `-inf` if `u`
@@ -1085,7 +1085,7 @@ several picks, a PR's chance to be in the dispatch is not in proportion to its w
   first dispatch is on the next day of the schedule. `dispatch` makes the check in its own
   transaction, and returns None with no change if no day is due. The reviewers go in the
   `dispatch_order`, a random one, so that no reviewer always gets the first choice of the pool.
-- "One more" and "Fill" in the web UI run a `one_more` or a `fill` dispatch for the
+- "One more" and "Fill" in the web UI run a sync, then a `one_more` or a `fill` dispatch for the
   logged-in reviewer, also when paused.
 
 ### Manual changes
@@ -1110,7 +1110,7 @@ GitHub: the next push does ("GitHub writes").
   also over its limit. The row keeps its id, source and dispatch, and becomes `active`; its
   `active_since` becomes the time of the move. A move to its `other_reviewer` keeps it, and rules 1
   to 5 of the sync apply at once: the review that the `other_reviewer` made counts, so the
-  assignment becomes `reviewed`, or stays `active` if a later review request asks for that reviewer.
+  assignment becomes `reviewed`, or `active` if rule 3 applies.
   A move does not keep the PR from the old reviewer in later dispatches.
 - `assign(db, cfg, repo, number, login, actor, now)`: give an open non-draft PR of the config with
   no assignment that is not ended to the reviewer `login`, also over its limit
@@ -1134,7 +1134,7 @@ before it:
 3. `reviewed`, and a review request of a person for the reviewer is after their newest review:
    `active`, and `active_since` is the time of the request. The same if the reviewer requested
    changes and the PR has new commits after their newest review, as in "Pool"; `active_since` is then
-   the time of the sync. This never ends another assignment of the reviewer. A reviewer over the
+   the time of the facts (`seen_at`), or of the review if that is later. This never ends another assignment of the reviewer. A reviewer over the
    limit gets no more PRs until under it.
 4. `active` and not `human`: `other_reviewer` becomes the reviewer with the newest review after
    `active_since`, of any state, among those with `write = true` that did not write the PR and have

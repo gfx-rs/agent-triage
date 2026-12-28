@@ -651,7 +651,8 @@ def refresh(page: Page) -> Response:
 
 
 def _dispatch(page: Page, login: str, kind: str) -> Response:
-    """Run a dispatch of `kind` for `login`. The answer has its id and picks."""
+    """The assigner sync, then a dispatch of `kind` for `login`. The answer has its id and picks."""
+    assigner.sync(page.db, page.cfg, store.now())
     try:
         dispatch_id = assigner.dispatch(
             page.db, page.cfg, login, kind, page.maintainer, store.now()
