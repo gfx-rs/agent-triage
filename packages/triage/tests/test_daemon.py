@@ -745,9 +745,10 @@ def test_daemon_loop(cfg, db, monkeypatch):
         return "codexbar is not on PATH"
 
     monkeypatch.setattr(usage, "update", update)
-    # The refresh of the docs raises, then does not get one doc. The loop goes on.
-    stale = iter([True, False, True, False])
-    monkeypatch.setattr(docs, "stale", lambda cfg, now: next(stale))
+    # The refresh of the docs raises, then does not get one doc. The loop goes on, and tries again
+    # after an hour: in each second loop.
+    cfg.poll_minutes = 30
+    monkeypatch.setattr(docs, "stale", lambda cfg, now: True)
 
     def build(cfg):
         calls.append("docs")

@@ -31,6 +31,8 @@ _held = False
 # The minutes in which each step of the daemon must check in again. Each run handed out is a
 # check-in of `runs`: the limit is two attempts of `claude.TIMEOUT`, and time to fetch the trees.
 STEP_MINUTES = {"docs": 60, "PRs": 15, "runs": 60, "dispatches": 5}
+# The time after a failed refresh of the docs at which the daemon tries again.
+DOCS_RETRY = timedelta(hours=1)
 # The seconds between two log lines of the runs in progress.
 PROGRESS_SECONDS = 60
 
@@ -465,6 +467,8 @@ def daemon(
     set or `poll_minutes` are over. Set `wake_push` after the sync and after the assigner steps.
     When `claude.STOP` is set, return or raise `claude.Stopped`.
 
+    After a failed refresh of the docs, the next one is after `DOCS_RETRY`.
+
     The assigner steps run only if no refresh raised.
     Each step, each run handed out, the sleep and the stop are a check-in (`checker`).
     """
@@ -472,6 +476,7 @@ def daemon(
     read_usage = usage_reader(db)
     check_in = checker(db, cfg)
     failed = set()
+    docs_tried = None
 
     @contextlib.contextmanager
     def step(name: str, message: str, trace: bool = True):
@@ -491,7 +496,10 @@ def daemon(
 
     try:
         while not claude.STOP.is_set():
-            if docs.stale(cfg, store.now()):
+            now = store.now()
+            retry = "docs" in failed
+            if now - docs_tried >= DOCS_RETRY if retry else docs.stale(cfg, now):
+                docs_tried = now
                 log.info("daemon: refresh the docs")
                 activity.step("Refresh the docs")
                 with step("docs", "the refresh of the docs stopped"):

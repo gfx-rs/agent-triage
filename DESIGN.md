@@ -320,7 +320,8 @@ One poll:
 3. Make the due runs (see "Runs").
 
 Before step 1, the daemon refreshes the doc store if it is `docs_hours` or more old (see "Doc
-store"). A failure is logged and does not stop the loop.
+store"). A failure, also of one doc, is logged and does not stop the loop. The daemon tries again
+after an hour (`daemon.DOCS_RETRY`).
 
 The daemon also runs `triage.assigner.sync` after step 1. A failure of it counts as one of step 1.
 
