@@ -14,6 +14,7 @@ from conftest import SLUG, add_pr, add_run, add_usage, make_repo, output_value, 
 from triage import (
     assigner,
     classify,
+    claude,
     cli,
     config,
     daemon,
@@ -161,6 +162,8 @@ def test_with_no_read_token_the_reads_and_the_tools_get_the_own_token(calls, mon
 
 def test_no_child_process_gets_a_secret(cfg, calls, monkeypatch):
     names = ("TRIAGE_APP_KEY", "TRIAGE_OAUTH_CLIENT_SECRET", "TRIAGE_SESSION_SECRET")
+    names += ("CLAUDE_CODE_OAUTH_TOKEN",)
+    monkeypatch.setattr(claude, "login_token", "")
     assert set(cli.SECRETS) == set(names)
     code = "import os; print(*os.environ)"
     children = []
@@ -181,6 +184,7 @@ def test_no_child_process_gets_a_secret(cfg, calls, monkeypatch):
         for name in names:
             monkeypatch.setenv(name, f"secret-{name:_<40}")
         cli.main(argv)
+    assert claude.login_token == f"secret-{'CLAUDE_CODE_OAUTH_TOKEN':_<40}"
     assert len(children) == 10
     for found in children:
         assert "GH_READ_TOKEN" in found and not set(names) & set(found)

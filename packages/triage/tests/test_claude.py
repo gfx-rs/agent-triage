@@ -188,6 +188,15 @@ def test_run_errors(fake_cli, events, error, match):
     assert (error is claude.TaskError) == isinstance(raised.value, claude.TaskError)
 
 
+def test_only_the_model_process_gets_the_login_token(fake_cli, monkeypatch):
+    monkeypatch.setattr(claude, "login_token", "login-secret")
+    calls = fake_cli(printer(init(), result()))
+    run()
+    [(args, kwargs, config, _)] = calls
+    assert kwargs["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "login-secret"
+    assert "login-secret" not in str(args) + json.dumps(config)
+
+
 def test_run_gives_the_usage_of_each_event(fake_cli):
     info = {"unifiedWindows": {"five_hour": {"utilization": 0.07}}}
     fake_cli(

@@ -16,6 +16,7 @@ from . import (
     activity,
     assigner,
     classify,
+    claude,
     config,
     daemon,
     docs,
@@ -28,8 +29,14 @@ from . import (
 )
 from .web.app import create_app
 
-# The variables that `main` takes out of the environment, so that no child process gets them.
-SECRETS = ("TRIAGE_APP_KEY", "TRIAGE_OAUTH_CLIENT_SECRET", "TRIAGE_SESSION_SECRET")
+# The variables that `main` takes out of the environment, so that no child process gets them. The
+# `claude` process gets the last one from `claude.run`.
+SECRETS = (
+    "TRIAGE_APP_KEY",
+    "TRIAGE_OAUTH_CLIENT_SECRET",
+    "TRIAGE_SESSION_SECRET",
+    claude.LOGIN_VARIABLE,
+)
 
 
 def _lock(cfg):
@@ -214,6 +221,7 @@ def main(argv: list[str] | None = None) -> None:
     setup_logging()
     _stop_on_signals()
     secrets = {name: os.environ.pop(name, "") for name in SECRETS}
+    claude.login_token = secrets.pop(claude.LOGIN_VARIABLE)
     cfg = config.load(config.find())
     if args.command == "docs":
         if failed := docs.build(cfg):

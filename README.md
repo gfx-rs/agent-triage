@@ -153,6 +153,7 @@ when each job is next.
 | `TRIAGE_APP_KEY`                                   | The private key itself, in place of `TRIAGE_APP_KEY_FILE`.                                          |
 | `GH_READ_TOKEN`                                    | With no app, and for `web`: the token of all reads and of the tools, with public read access only.  |
 | `GH_TOKEN` or `GITHUB_TOKEN`, else `gh auth token` | The same, if there is no `GH_READ_TOKEN`. The tools then get a token that can possibly write.       |
+| `CLAUDE_CODE_OAUTH_TOKEN`                          | The token of `claude setup-token`, in place of the login of `claude auth login`.                    |
 | `TRIAGE_OAUTH_CLIENT_SECRET`                       | `serve`, `web`: a client secret of the GitHub App or OAuth App. Needed without `--dev-login`.       |
 | `TRIAGE_SESSION_SECRET`                            | `serve`, `web`: the key of the session cookie, 32 characters or more. Needed without `--dev-login`. |
 | `TRIAGE_BASE_URL`                                  | `serve`, `web`: replaces `web.base_url` of the config.                                              |

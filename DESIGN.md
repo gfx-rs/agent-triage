@@ -123,7 +123,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The bot removes only an assignee or a review request that it added, and does not undo a removal by a person ("GitHub writes")    | `triage.assigner`, `triage.push`                      | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once`                                                                                                                           |
 | A review request of the bot does not count as one of a person ("Sync")                                                           | `triage.facts.row`, `triage.assigner`                 | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules`                                                                                                                                                           |
 | Each GitHub write is off at the start, also in an old database ("Settings")                                                      | `config/triage.toml`, `triage.assigner.init`          | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off`                                                                                                                                                                                                                      |
-| No child process gets the login secrets or the key of the GitHub App in its environment ("Processes")                            | `triage.cli.main`                                     | `test_cli::test_no_child_process_gets_a_secret`                                                                                                                                                                                                                                                                                   |
+| No child process gets the login secrets or the key of the GitHub App in its environment, and only `claude` gets its login token ("Processes") | `triage.cli.main`, `triage.claude.run` | `test_cli::test_no_child_process_gets_a_secret`, `test_claude::test_only_the_model_process_gets_the_login_token` |
 | Runs a day and `max_concurrent_runs` ("Runs")                                                                                    | `triage.store.day_runs`, `triage.daemon`              | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`           |
 | Usage limits ("Runs")                                                                                                            | `triage.store.usage_holds`, `triage.daemon`           | `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run`                                                                                                                                           |
 | The web UI starts no run and names no `Writer`: "Triage now" writes a `request` row for the daemon loop ("Processes")            | `triage.web`                                          | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_writer`, `test_web::test_run_request`                                                                                                                                                                                                                                 |
@@ -232,8 +232,9 @@ overlapping PRs, so it can run beside the service; with no file, it has no overl
 fetch into the mirror.
 
 At its start, before any child process, `triage` takes `TRIAGE_APP_KEY`,
-`TRIAGE_OAUTH_CLIENT_SECRET` and `TRIAGE_SESSION_SECRET` out of its environment (`cli.SECRETS`), so
-that no child process inherits them.
+`TRIAGE_OAUTH_CLIENT_SECRET`, `TRIAGE_SESSION_SECRET` and `CLAUDE_CODE_OAUTH_TOKEN` out of its
+environment (`cli.SECRETS`), so that no child process inherits them. Only the `claude` process gets
+the last one, the login of `claude setup-token`.
 
 ### Service
 
@@ -652,8 +653,8 @@ of another tool stops the process, and it is a failure of the PR.
 
 The environment holds only `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR` and
 `CLAUDE_CONFIG_DIR` of the overseer (`claude.ENV`), and `CLAUDE_CODE_MAX_OUTPUT_TOKENS` and
-`MAX_THINKING_TOKENS` from `max_output_tokens` and `max_thinking_tokens` of the config. The process
-gets no token: only the MCP server gets the tools token (see "GitHub tokens"), through a 0600 file.
+`MAX_THINKING_TOKENS` from `max_output_tokens` and `max_thinking_tokens` of the config, and
+`CLAUDE_CODE_OAUTH_TOKEN` if it is set. The process gets no GitHub token: only the MCP server gets the tools token (see "GitHub tokens"), through a 0600 file.
 The process stops after 15 minutes or 32 MiB of output. The MCP server allows 200 tool calls
 (`classify.TOOL_CALL_LIMIT`), which stops only abuse, and each result of the last ones shows the calls
 left.

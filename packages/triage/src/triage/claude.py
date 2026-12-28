@@ -29,6 +29,9 @@ ENTRY_LIMIT = 200_000
 TRANSCRIPT_LIMIT = 4_000_000
 # The environment of the process: the variables that the CLI login needs, and no tokens.
 ENV = ("HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "CLAUDE_CONFIG_DIR")
+# The token of `claude setup-token`, in place of a login in `CLAUDE_CONFIG_DIR`. `cli.main` sets it.
+LOGIN_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN"
+login_token = ""
 SERVER = "harness"
 # The tools of `triage_mcp.server`. `tests/test_moats.py` checks that the lists match.
 TOOLS = [
@@ -315,8 +318,8 @@ def run(
     timeout: float = TIMEOUT,
 ) -> Result:
     """Run one process on the user message `message` in an empty directory with the environment
-    `ENV`. Add its events to `transcript`, also when it fails. Call `on_usage` with the
-    `rate_limit_info` of each `rate_limit_event`.
+    `ENV` and the `login_token`, if there is one. Add its events to `transcript`, also when it
+    fails. Call `on_usage` with the `rate_limit_info` of each `rate_limit_event`.
 
     The token limits go to the CLI as `CLAUDE_CODE_MAX_OUTPUT_TOKENS` and `MAX_THINKING_TOKENS`.
 
@@ -331,6 +334,8 @@ def run(
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max_output_tokens),
         "MAX_THINKING_TOKENS": str(max_thinking_tokens),
     }
+    if login_token:
+        env[LOGIN_VARIABLE] = login_token
     with (
         tempfile.TemporaryDirectory(prefix="triage-overseer-") as directory,
         tempfile.TemporaryDirectory(prefix="triage-overseer-mcp-") as private,
