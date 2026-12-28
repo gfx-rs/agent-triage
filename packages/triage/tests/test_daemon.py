@@ -223,9 +223,10 @@ def test_the_runs_a_day_leave_out_interrupted_runs_and_cli_errors(cfg, db):
         (10, 95, NOW, "2026-12-17T14:00:00Z", True),
         (80, 10, NOW, None, True),
         (79.5, 89, NOW, "2026-12-17T14:00:00Z", False),
-        # A past reset time, or a stale read, does not hold the runs.
+        # A past reset time does not hold the runs. An old read holds them until a known reset time.
         (100, 100, NOW, "2026-12-17T11:00:00Z", False),
-        (100, 100, NOW - timedelta(minutes=31), "2026-12-17T14:00:00Z", False),
+        (100, 100, NOW - timedelta(days=3), "2026-12-17T14:00:00Z", True),
+        (100, 100, NOW - timedelta(minutes=31), None, False),
     ],
 )
 def test_usage_limits_hold_each_run(cfg, db, fakes, session, weekly, read_at, resets_at, held):
@@ -244,6 +245,7 @@ def test_poll_reads_the_usage(cfg, db, fakes, monkeypatch):
     add_pr(db)
     window = {"key": "primary", "label": "Session", "used_percent": 100, "resets_at": None}
     monkeypatch.setattr(usage, "update", UPDATE)
+    monkeypatch.setattr(usage, "installed", lambda: True)
     monkeypatch.setattr(usage, "read", lambda run: {"windows": [window]})
     reads = []
     monkeypatch.setattr(facts, "refresh", lambda *args: reads.append("refresh"))
@@ -731,7 +733,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
     def update(db, last):
         usage_errors.append(last)
         calls.append("usage")
-        return "codexbar is not on PATH"
+        return "codexbar gave no JSON"
 
     monkeypatch.setattr(usage, "update", update)
     # The refresh of the docs raises, then does not get one doc. The loop goes on, and tries again
@@ -803,7 +805,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
         *["usage", "refresh", "sync", "runs", "usage"],
         *["refresh", "sync", "dispatches", "sleep"],
     ]
-    assert usage_errors == [None] + ["codexbar is not on PATH"] * 6
+    assert usage_errors == [None] + ["codexbar gave no JSON"] * 6
 
 
 def test_a_request_does_not_wait_for_a_run_in_flight(cfg, db, fakes, monkeypatch):

@@ -19,7 +19,7 @@ import httpx
 from triage_mcp import git as mcp_git
 from triage_mcp.server import Context, Tree
 
-from . import activity, claude, crates, docs, document, git, github, output, store
+from . import activity, claude, crates, docs, document, git, github, output, store, usage
 from .config import FORBIDDEN_LABELS, Config, Repo, Tag, label_key
 
 log = logging.getLogger(__name__)
@@ -442,6 +442,7 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
                     server_args,
                     token,
                     transcript,
+                    lambda info: usage.report(db, info),
                     max_output_tokens=cfg.max_output_tokens,
                     max_thinking_tokens=cfg.max_thinking_tokens,
                 )

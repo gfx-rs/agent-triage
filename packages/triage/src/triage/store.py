@@ -22,7 +22,7 @@ CLI_ERROR = "cli: "
 FAILURE_HOURS = 24
 # The setting that limits the used percent of a window of `usage.parse`, by window key.
 USAGE_LIMITS = {"primary": "max_session_percent", "secondary": "max_weekly_percent"}
-# The age in minutes after which a usage read is stale. The usage limits ignore a stale read.
+# The age in minutes after which a usage read is stale.
 USAGE_STALE_MINUTES = 30
 
 SCHEMA = """
@@ -375,13 +375,15 @@ def usage_stale(read_at: str, now: datetime) -> bool:
 def usage_holds(db: sqlite3.Connection, now: datetime) -> list[dict] | None:
     """The windows of the usage read that hold all runs, each with its setting as `limit`.
 
-    A window of `USAGE_LIMITS` holds the runs if its used percent is at or over its setting and its
-    reset time is after `now` or unknown. Return None if there is no read or the read is stale:
-    then the usage limits are off.
+    A window of `USAGE_LIMITS` holds the runs if its used percent is at or over its setting, until
+    its reset time: the use of a window does not go down before that. With an unknown reset time, it
+    holds the runs until the read is stale. Return None if the usage limits are off: there is no
+    read, or the read is stale and holds no runs.
     """
     row = db.execute("SELECT read_at, data FROM usage").fetchone()
-    if row is None or usage_stale(row["read_at"], now):
+    if row is None:
         return None
+    stale = usage_stale(row["read_at"], now)
     keys = tuple(USAGE_LIMITS.values())
     query = f"SELECT key, value FROM setting WHERE key IN ({', '.join('?' * len(keys))})"
     limits = {r["key"]: json.loads(r["value"]) for r in db.execute(query, keys)}
@@ -392,7 +394,7 @@ def usage_holds(db: sqlite3.Connection, now: datetime) -> list[dict] | None:
         if (
             limit is not None
             and w["used_percent"] >= limit
-            and (resets is None or parse(resets) > now)
+            and (parse(resets) > now if resets else not stale)
         ):
             held.append(w | {"limit": limit})
-    return held
+    return None if stale and not held else held

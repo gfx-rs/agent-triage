@@ -1,16 +1,17 @@
-"""The use of the Claude subscription, from the CodexBar CLI. See DESIGN.md, "Processes".
+"""The use of the Claude subscription. See DESIGN.md, "Usage limits".
 
-`poll`, the daemon and `run` read it (`daemon.usage_reader`). The `usage` table keeps the last good
-read. A failure keeps the old row. Only a fixed shape of numbers, times and short texts goes into
-the row.
+With the CodexBar CLI on `PATH`, `poll`, the daemon and `run` read it (`daemon.usage_reader`).
+Without it, each model run reports the use (`report`). The `usage` table keeps the last good read. A
+failure keeps the old row. Only a fixed shape of numbers, times and short texts goes into the row.
 """
 
 import json
 import logging
 import math
+import shutil
 import sqlite3
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime
 
 from . import store
 
@@ -20,6 +21,14 @@ COMMAND = ["codexbar", "usage", "--provider", "claude", "--format", "json"]
 TIMEOUT = 60
 # The longest text that the row keeps of each label, summary or name.
 TEXT_CHARS = 200
+# The windows of a `rate_limit_event`: the key and the minutes of each window of `parse`.
+EVENT_WINDOWS = {"five_hour": ("primary", 300), "seven_day": ("secondary", 10080)}
+LABELS = {"primary": "Session", "secondary": "Weekly"}
+
+
+def installed() -> bool:
+    """True if the CodexBar CLI is on `PATH`. Then it is the only source of the usage."""
+    return shutil.which(COMMAND[0]) is not None
 
 
 def read(run=subprocess.run) -> dict:
@@ -28,8 +37,6 @@ def read(run=subprocess.run) -> dict:
         done = run(
             COMMAND, capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL
         )
-    except FileNotFoundError:
-        raise ValueError("codexbar is not on PATH") from None
     except subprocess.TimeoutExpired:
         raise ValueError(f"codexbar took over {TIMEOUT} s") from None
     if done.returncode != 0:
@@ -63,7 +70,7 @@ def parse(data) -> dict:
         windows.append(_window(w.get("window"), None, w.get("title"), {}))
     windows = [w for w in windows if w]
     if not windows:
-        raise ValueError("codexbar gave no usage window of claude")
+        raise ValueError("no usage window of claude")
     cost = _dict(use.get("providerCost"))
     return {
         "plan": _text(use.get("loginMethod")),
@@ -84,14 +91,13 @@ def update(db: sqlite3.Connection, last: str | None, run=subprocess.run) -> str 
     """Read the usage and store it as the one row of `usage`. Never raise an `Exception`.
 
     `last` is the error of the previous call, or None. Return the error of this call, or None.
-    Log only a change of the error, so that a long outage logs once.
+    Log only a change of the error, so that a long outage logs once. Do nothing if the CLI is not
+    `installed`.
     """
+    if not installed():
+        return None
     try:
-        found = read(run)
-        db.execute(
-            "INSERT OR REPLACE INTO usage (id, read_at, data) VALUES (1, ?, ?)",
-            (store.ts(store.now()), store.json_text(found)),
-        )
+        _store(db, read(run))
         error = None
     except Exception as e:
         error = str(e) if isinstance(e, ValueError) else repr(e)
@@ -101,6 +107,43 @@ def update(db: sqlite3.Connection, last: str | None, run=subprocess.run) -> str 
         else:
             log.info("Claude usage: read again")
     return error
+
+
+def report(db: sqlite3.Connection, info) -> None:
+    """Store the usage of `info`, the `rate_limit_info` of a `rate_limit_event` of a model run.
+
+    Do nothing if the CodexBar CLI is `installed`. Never raise an `Exception`.
+    """
+    if installed():
+        return
+    try:
+        _store(db, parse(_from_event(info)))
+    except Exception as e:
+        log.warning("no Claude usage from the run: %r", e)
+
+
+def _from_event(info) -> dict:
+    """The windows of a `rate_limit_event` in the form that `parse` reads."""
+    windows = _dict(_dict(info).get("unifiedWindows"))
+    found = {}
+    for name, (key, minutes) in EVENT_WINDOWS.items():
+        w = _dict(windows.get(name))
+        # `utilization` is a fraction, and `resetsAt` is in Unix seconds.
+        used, resets = _number(w.get("utilization")), _number(w.get("resetsAt"))
+        found[key] = {
+            "usedPercent": None if used is None else round(used * 100, 1),
+            "resetsAt": resets and datetime.fromtimestamp(resets, UTC).isoformat(),
+            "windowMinutes": minutes,
+        }
+    return {"provider": "claude", "usage": found, "rateWindowLabels": LABELS}
+
+
+def _store(db: sqlite3.Connection, found: dict) -> None:
+    """Store `found`, a result of `parse`, as the one row of `usage`."""
+    db.execute(
+        "INSERT OR REPLACE INTO usage (id, read_at, data) VALUES (1, ?, ?)",
+        (store.ts(store.now()), store.json_text(found)),
+    )
 
 
 def _dict(value) -> dict:

@@ -126,7 +126,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Maintainer routes give 404 to others; the account ID checked at each request ("Access")                                          | `triage.web.app.guard`                                | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id`                                                                                                                                                                                |
 | Escaping, CSP and script rules; links hold no model text but a checked path ("Access")                                                              | `triage.web.app`, `static/app.js`                     | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_a_finding_links_to_its_code`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file`                                                                 |
 | CSRF token header and JSON body on each POST ("Access")                                                                          | `triage.web.app`                                      | `test_web::test_post_without_csrf_fails`                                                                                                                                                                                                                                                                                          |
-| The `usage` row holds no account data ("Processes")                                                                              | `triage.usage.parse`                                  | (triage) `test_usage::test_update_stores_the_read_without_the_account`                                                                                                                                                                                                                                                            |
+| The `usage` row holds no account data ("Processes")                                                                              | `triage.usage.parse`                                  | (triage) `test_usage::test_update_stores_the_read_without_the_account`, `test_usage::test_report_stores_the_usage_of_a_run`                                                                                                                                                                                                       |
 | Only `--dev-login` turns dev login on, with a login of `[[reviewer]]` ("Access")                                                 | `triage.cli.main`, `triage.web.app.create_app`        | `test_cli::test_no_variable_turns_dev_login_on`, `test_web::test_dev_login_startup_refusals`                                                                                                                                                                                                                                      |
 | Dispatches are replayable ("Dispatch")                                                                                           | `triage.assigner.dispatch`                            | `test_dispatch::test_replay_gives_the_same_picks`, `test_replay_uses_the_stored_shares`                                                                                                                                                                                                                                           |
 
@@ -343,17 +343,21 @@ due (`views.DAEMON_GRACE`), such as after a crash that wrote no stop. The header
 page warns of it ("Activity"). After the computer slept, the daemon can be overdue until its next
 check-in.
 
-The usage read: `codexbar usage --provider claude --format json` of the CodexBar CLI on `PATH`, with
-a 60 s timeout (`triage.usage`). A poll reads it at its start and at its end (`poll` also
-after an error), and step 3 reads it again before a run if the last read, good or failed, is
-`daemon.USAGE_REREAD` (30 s) or more old. `run` reads it once, before its run.
+The use of the Claude subscription (`triage.usage`) has one of two sources. If the CodexBar CLI is on
+`PATH`, it is the only source: `codexbar usage --provider claude --format json`, with a 60 s timeout.
+A poll reads it at its start and at its end (`poll` also after an error), and step 3 reads it again
+before a run if the last read, good or failed, is `daemon.USAGE_REREAD` (30 s) or more old. `run`
+reads it once, before its run. If that CLI is not on `PATH`, the source is the model runs: each
+`rate_limit_event` of a process gives the use of the session and the weekly window (`usage.report`),
+also if the run fails later. It has no plan, no pace, no cost and no other window.
+
 `usage.parse` keeps a fixed shape: the plan, the update time, each rate window (key, label, used
 percent from 0 to 100, reset time, window minutes, pace stage and summary) and the cost (used,
 limit, currency, period). It drops each other value, such as the account email, the organization
 and the identity, and each value that is not valid. A read with no valid window fails. The `usage`
-table keeps the last good read with its time. A failure keeps the old row and logs only a change of
-the error; it never stops the loop or a run. The model process and the MCP server do not see this
-data.
+table keeps the last good read with its time. A failure keeps the old row and never stops the loop or
+a run. A failed read of the CodexBar CLI logs only a change of the error. The overseer gives none of
+this data to the model process or the MCP server.
 
 A dispatch from a button runs in the request, through `triage.assigner`. The "Triage now" button
 starts no run: it writes a `request` row and wakes the loop, and the poll in progress or the next
@@ -485,15 +489,17 @@ counts, but the limit does not stop it.
 The usage limits keep the runs under the limits of the Claude subscription. Two settings set them:
 `max_session_percent` for the session window (key `primary`, 5 h) and `max_weekly_percent` for the
 weekly window (key `secondary`, 7 days). Each other window, such as "Fable only", has no limit. A
-window holds all runs if its used percent in the `usage` row is at or over its setting and its
-reset time is after now or unknown (`store.usage_holds`). Before a poll hands out each run, of each
-trigger, it checks the row; while a window holds the runs, it makes no more runs. `run` reads
-the usage, then checks the row and exits with the reason.
+window holds all runs if its used percent in the `usage` row is at or over its setting, until its
+reset time, also when the row is old: the use of a window does not go down before its reset. A window
+with no reset time holds them until the row is `store.USAGE_STALE_MINUTES` (30) old
+(`store.usage_holds`). Before a poll hands out each run, of each trigger, it checks the row; while a
+window holds the runs, it makes no more runs. `run` reads the usage, then checks the row and exits
+with the reason.
 
-The limits are off with no row, and with a row older than `store.USAGE_STALE_MINUTES` (30): a
-failed read does not stop the runs, and an old read over a limit does not hold them for ever. The
-use can go over a limit by the runs in flight, at most `max_concurrent_runs`, and by the runs that
-start in the 30 s before a read shows the limit. The `codexbar` read can also lag the real use.
+The limits are off with no row, and with an older row that holds no runs: a failed read does not stop
+the runs. The use can go over a limit by the runs in flight, at most `max_concurrent_runs`, and by the
+runs that start before a read shows the limit: in the 30 s between two reads of `codexbar`, which can
+also lag the real use, or before the first event of a run in flight.
 
 ### Steps of a run
 
@@ -1291,8 +1297,8 @@ finding, that it is not an approval.
 A label chip has the color of the label on GitHub, from the `label` table. The script sets it with
 `style.setProperty`, which the CSP allows.
 
-The usage values on `/status` and in the activity panel are text and numbers of a local tool: they
-are escaped, and none is a link.
+The usage values on `/status` and in the activity panel are text and numbers of `codexbar` or of the
+`claude` CLI: they are escaped, and none is a link.
 
 ### Review status
 

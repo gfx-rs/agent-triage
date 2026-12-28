@@ -82,6 +82,12 @@ def fake(stdout="", code=0, error=None):
     return run
 
 
+@pytest.fixture(autouse=True)
+def codexbar(monkeypatch):
+    """The CodexBar CLI is installed."""
+    monkeypatch.setattr(usage.shutil, "which", lambda name: f"/bin/{name}")
+
+
 def test_parse_keeps_the_fixed_shape():
     window = {"resets_at": "2026-12-30T08:00:00Z", "window_minutes": 10080}
     assert usage.parse(SAMPLE) == {
@@ -168,11 +174,10 @@ def test_update_stores_the_read_without_the_account(db, monkeypatch):
 @pytest.mark.parametrize(
     ("run", "error"),
     [
-        (fake(error=FileNotFoundError()), "codexbar is not on PATH"),
         (fake(error=subprocess.TimeoutExpired("codexbar", 60)), "codexbar took over 60 s"),
         (fake(code=1), "codexbar exited with code 1"),
         (fake("not json"), "codexbar gave no JSON"),
-        (fake("[]"), "codexbar gave no usage window of claude"),
+        (fake("[]"), "no usage window of claude"),
         (fake(error=PermissionError("denied")), "PermissionError('denied')"),
     ],
 )
@@ -188,9 +193,58 @@ def test_update_keeps_the_last_good_row(db, monkeypatch, caplog, run, error):
 
 def test_update_logs_a_change_of_state_only(db, caplog):
     caplog.set_level(logging.INFO)
-    missing = fake(error=FileNotFoundError())
+    missing = fake(code=1)
     last = usage.update(db, None, missing)
     last = usage.update(db, last, missing)
     assert caplog.text.count("no Claude usage") == 1
     assert usage.update(db, last, fake(json.dumps(SAMPLE))) is None
     assert "Claude usage: read again" in caplog.text
+
+
+# The `rate_limit_info` of a `rate_limit_event` of the CLI 2.1.354.
+EVENT = {
+    "status": "allowed",
+    "resetsAt": 1798507200,
+    "rateLimitType": "five_hour",
+    "overageStatus": "allowed",
+    "overageResetsAt": 1798761600,
+    "isUsingOverage": False,
+    "unifiedWindows": {
+        "five_hour": {"utilization": 0.07, "resetsAt": 1798507200, "status": "allowed"},
+        "seven_day": {"utilization": 0.57, "resetsAt": 1798513200, "status": "allowed"},
+    },
+    "usageScopes": {"others": {"264d": {"utilization": 0, "resets_at": 1, "at_limit": False}}},
+}
+
+
+def test_report_stores_the_usage_of_a_run(db, monkeypatch, caplog):
+    monkeypatch.setattr(store, "now", lambda: NOW)
+    # With the CodexBar CLI, it is the only source.
+    usage.report(db, EVENT)
+    assert db.execute("SELECT * FROM usage").fetchone() is None
+    monkeypatch.setattr(usage.shutil, "which", lambda name: None)
+    assert usage.update(db, None, fake(error=FileNotFoundError())) is None
+    usage.report(db, EVENT)
+    row = db.execute("SELECT * FROM usage").fetchone()
+    window = {"pace_stage": None, "pace_summary": None}
+    assert row["read_at"] == store.ts(NOW) and json.loads(row["data"]) == {
+        "plan": None,
+        "updated_at": None,
+        "windows": [
+            window
+            | {"key": "primary", "label": "Session", "used_percent": 7, "window_minutes": 300}
+            | {"resets_at": "2026-12-29T01:20:00Z"},
+            window
+            | {"key": "secondary", "label": "Weekly", "used_percent": 57, "window_minutes": 10080}
+            | {"resets_at": "2026-12-29T03:00:00Z"},
+        ],
+        "cost": None,
+    }
+    assert "no Claude usage" not in caplog.text
+    # An event with no window, or one that is not valid, keeps the row and does not raise.
+    reset = {"five_hour": {"utilization": 0.1, "resetsAt": 1e300}}
+    for info in (None, "x", {"status": "allowed"}, {"unifiedWindows": reset}):
+        caplog.clear()
+        usage.report(db, info)
+        assert "no Claude usage from the run" in caplog.text
+    assert dict(db.execute("SELECT * FROM usage").fetchone()) == dict(row)

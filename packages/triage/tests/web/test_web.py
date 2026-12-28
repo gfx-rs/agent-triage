@@ -2764,7 +2764,7 @@ def test_only_users_have_an_avatar(client, github, db):
 def test_claude_subscription(client, github, db):
     log_in(client, github)
     body = client.get("/status").text
-    assert "Not available: <code>poll</code> and the daemon read it with the CodexBar CLI" in body
+    assert "Limiter off: no usage reading." in body
     assert "<b>0 of 100</b><span>Runs a day</span>" in body
     assert ">Idle</span></button>" not in body and "Daemon not started</span>" in body
     window = {"label": "<b>Fable</b>", "used_percent": 21, "window_minutes": 10080}

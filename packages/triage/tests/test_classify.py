@@ -10,7 +10,7 @@ import pytest
 
 from conftest import SLUG, add_pr, commit, make_repo, output_value, pr_node, set_writes
 from conftest import git as git_cmd
-from triage import classify, claude, config, docs, git, github, github_app, output, store
+from triage import classify, claude, config, docs, git, github, github_app, output, store, usage
 from triage.config import Pin, Tag
 from triage_mcp.github import URL, GraphQLError, RateLimited
 from triage_mcp.server import Context, Tree
@@ -147,7 +147,7 @@ def setup(cfg, db, work, monkeypatch):
     monkeypatch.setattr(git, "fetch_pr", lambda var, slug, n, ref: (work / ".git", base))
     answers, labels = [], []
 
-    def run(system, message, schema, model, effort, server_args, token, transcript, **limits):
+    def run(system, message, schema, model, effort, server_args, token, transcript, *_, **limits):
         """Write the trace lines of the answer, add a note to `transcript`, then return or raise
         its result."""
         assert token == TOKEN and '"number": 1,' in message
@@ -385,6 +385,24 @@ def test_the_run_stores_the_exact_prompt_and_message(cfg, db, setup, monkeypatch
     run(db, cfg)
     [row] = runs(db)
     assert given == [(row["system_prompt"], row["input"])]
+
+
+def test_a_run_stores_the_usage_that_it_reports(cfg, db, setup, monkeypatch):
+    answers, _, _ = setup
+    answers.append(([], claude.TaskError("Claude process timed out")))
+    fake = claude.run
+
+    def run_model(*args, **kwargs):
+        args[8]({"unifiedWindows": {"seven_day": {"utilization": 0.8, "resetsAt": 1798513200}}})
+        return fake(*args, **kwargs)
+
+    monkeypatch.setattr(claude, "run", run_model)
+    monkeypatch.setattr(usage, "installed", lambda: False)
+    # Also a run that fails.
+    with pytest.raises(classify.Failed):
+        run(db, cfg)
+    [window] = json.loads(db.execute("SELECT data FROM usage").fetchone()["data"])["windows"]
+    assert (window["key"], window["used_percent"]) == ("secondary", 80)
 
 
 def test_a_lone_surrogate_of_the_model_is_stored_as_a_question_mark(cfg, db, setup):

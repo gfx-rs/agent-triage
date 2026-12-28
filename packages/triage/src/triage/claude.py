@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -307,13 +308,15 @@ def run(
     server_args: list[str],
     token: str,
     transcript: Transcript,
+    on_usage: Callable[[object], None],
     *,
     max_output_tokens: int,
     max_thinking_tokens: int,
     timeout: float = TIMEOUT,
 ) -> Result:
     """Run one process on the user message `message` in an empty directory with the environment
-    `ENV`. Add its events to `transcript`, also when it fails.
+    `ENV`. Add its events to `transcript`, also when it fails. Call `on_usage` with the
+    `rate_limit_info` of each `rate_limit_event`.
 
     The token limits go to the CLI as `CLAUDE_CODE_MAX_OUTPUT_TOKENS` and `MAX_THINKING_TOKENS`.
 
@@ -353,6 +356,8 @@ def run(
                 # Before `check`, so that the transcript shows a refused tool call.
                 transcript.add(event)
                 check(event, seen)
+                if event.get("type") == "rate_limit_event":
+                    on_usage(event.get("rate_limit_info"))
                 if event.get("type") == "assistant":
                     activity.advance(sum(b.get("type") == "tool_use" for b in _blocks(event)))
             code = process.wait(timeout=EXIT_GRACE)

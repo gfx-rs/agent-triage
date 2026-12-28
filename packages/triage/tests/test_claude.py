@@ -120,6 +120,7 @@ def run(transcript=None, **over):
         "server_args": ["--limit", "40"],
         "token": "gh-secret",
         "transcript": transcript or claude.Transcript(),
+        "on_usage": lambda info: None,
         "max_output_tokens": 64000,
         "max_thinking_tokens": 32000,
     }
@@ -185,6 +186,17 @@ def test_run_errors(fake_cli, events, error, match):
     with pytest.raises(error, match=match) as raised:
         run()
     assert (error is claude.TaskError) == isinstance(raised.value, claude.TaskError)
+
+
+def test_run_gives_the_usage_of_each_event(fake_cli):
+    info = {"unifiedWindows": {"five_hour": {"utilization": 0.07}}}
+    fake_cli(
+        printer(init(), event("rate_limit_event", rate_limit_info=info), result(is_error=True))
+    )
+    given = []
+    with pytest.raises(claude.ClaudeError):
+        run(on_usage=given.append)
+    assert given == [info]
 
 
 def no_times(transcript):

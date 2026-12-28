@@ -84,7 +84,7 @@ The design assumes that a PR author steers the model. These hold even then:
 - At most `max_runs_per_day` runs (a setting, 100 at the start) start in 24 hours. `triage run` counts,
   but the limit does not stop it.
 - Usage limits: no run starts while the Claude subscription's session or weekly window is at or
-  over its setting (80% at the start). With no fresh `codexbar` read, the limits are off.
+  over its setting (80% at the start). With no reading, or an old one under the limits, they are off.
 
 Each of these rules has a test. See the table in `DESIGN.md`, "Safety moats", and its known gaps.
 The largest gap: the web UI is in the process that holds the Claude login and the key of the GitHub
@@ -93,9 +93,9 @@ App, so code execution in it reaches both.
 ## Run it
 
 You need `uv`, `git`, the `claude` CLI logged in, and a GitHub token. Run the commands in this
-folder. The [CodexBar](https://github.com/steipete/CodexBar) CLI `codexbar` is optional: with it,
-`serve` and `poll` read the Claude subscription's use, `/status` shows it, and the usage limits
-use it.
+folder. Each model run reports the use of the Claude subscription, which `/status` shows and the
+usage limits use. The [CodexBar](https://github.com/steipete/CodexBar) CLI `codexbar` is optional: if
+it is on `PATH`, `serve` and `poll` read the use from it instead, also between the runs.
 
 ```sh
 uv sync
