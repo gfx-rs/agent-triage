@@ -655,9 +655,15 @@ function showDispatch(dialog, answer) {
     for (const pick of one.picks) {
       const line = document.createElement("li");
       const a = document.createElement("a");
-      a.className = "pr-ref";
+      a.className = "pr-link";
       a.href = `/pr/${pick.repo}/${pick.number}`;
-      a.textContent = `${pick.repo}#${pick.number}`;
+      const ref = document.createElement("span");
+      ref.className = "pr-ref";
+      ref.textContent = `${pick.repo}#${pick.number}`;
+      const title = document.createElement("span");
+      title.className = "pr-title";
+      title.textContent = pick.title;
+      a.append(ref, " ", title);
       const with_ = document.createElement("span");
       with_.className = "muted";
       if (pick.co_reviewer) with_.append(" with ", user(pick.co_reviewer));

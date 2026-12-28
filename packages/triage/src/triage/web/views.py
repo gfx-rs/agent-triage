@@ -1461,6 +1461,12 @@ def dispatches(db) -> list[dict]:
     return [dict(r) | {"picks": json.loads(r["picks"])} for r in rows]
 
 
+def picks(db, dispatch_id: int) -> list[dict]:
+    """The picks of a dispatch, each with the title of its PR."""
+    row = db.execute("SELECT picks FROM dispatch WHERE id = ?", (dispatch_id,)).fetchone()
+    return [p | {"title": find_pr(db, p["repo"], p["number"])["title"]} for p in json.loads(row[0])]
+
+
 def dispatch_page(db, dispatch_id: int) -> dict | None:
     """A dispatch with its pool and picks, and whether `replay` gives the stored picks."""
     row = db.execute("SELECT * FROM dispatch WHERE id = ?", (dispatch_id,)).fetchone()

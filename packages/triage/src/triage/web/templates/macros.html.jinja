@@ -369,7 +369,7 @@ Import it `with context`: `when` reads the zone of the page. #}
 {% if not r.queue_limit and not r.active %}<span class="muted">limit 0</span>{% endif %}
 </div>
 <span class="count{{ ' over' if r.active > r.queue_limit }}"><b>{{ r.active }}</b>/{{ r.queue_limit }}</span>
-{% if maintainer and not r.paused %}<button type="button" class="btn small" data-dispatch="/queues/{{ r.login }}/fill">Fill{% if r.empty %} ({{ r.empty }}){% endif %}</button>{% endif %}
+{% if maintainer and not r.paused %}<button type="button" class="btn small" data-dispatch="/queues/{{ r.login }}/fill"{% if not r.empty %} disabled{% endif %}>Fill{% if r.empty %} ({{ r.empty }}){% endif %}</button>{% endif %}
 {% for name, tone in OUTSIDE.items() if r.groups[name] %}
 <span class="slots"><span class="muted">{{ name }}</span>{% for a in r.groups[name] %}{{ slot(a, tone) }}{% endfor %}</span>
 {% endfor %}

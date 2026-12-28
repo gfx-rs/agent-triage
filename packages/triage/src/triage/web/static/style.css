@@ -441,7 +441,7 @@ dialog.dispatch::backdrop {
 }
 
 .dispatch section {
-  flex: 0 0 min(17rem, 100%);
+  flex: 0 0 min(24rem, 100%);
 }
 
 .dispatch ul {
@@ -826,6 +826,11 @@ button {
 button:hover {
   background: var(--surface-2);
   text-decoration: none;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 button.primary {

@@ -1161,10 +1161,13 @@ def test_dispatch_buttons_dispatch_for_the_session_login(client, github, db, mon
             db.execute("SELECT picks FROM dispatch WHERE id = ?", (dispatch_id,)).fetchone()[0]
         )
 
+    def titled(dispatch_id: int) -> list:
+        return [p | {"title": f"PR {p['number']}"} for p in picks(dispatch_id)]
+
     r = post(client, "/queue/one-more", {"reviewer": "Bob"}, token)
-    assert r.json() == {"ok": True, "dispatch": 1, "picks": picks(1)} and len(picks(1)) == 1
+    assert r.json() == {"ok": True, "dispatch": 1, "picks": titled(1)} and len(picks(1)) == 1
     r = post(client, "/queue/fill", {"reviewer": "Bob"}, token)
-    assert r.json() == {"ok": True, "dispatch": 2, "picks": picks(2)}
+    assert r.json() == {"ok": True, "dispatch": 2, "picks": titled(2)}
     rows = db.execute("SELECT reviewer, actor, kind, wanted FROM dispatch ORDER BY id").fetchall()
     assert [tuple(r) for r in rows] == [
         ("alice", "alice", "one_more", 1),
@@ -1177,6 +1180,9 @@ def test_dispatch_buttons_dispatch_for_the_session_login(client, github, db, mon
     queue = client.get("/queue").text
     picked = picks(1) + picks(2)
     assert len(picked) == 3
+    # A full queue has nothing to fill.
+    assert 'data-dispatch="/queue/fill" disabled>Fill<' in queue
+    assert 'data-dispatch="/queues/alice/fill" disabled>Fill<' in client.get("/queues").text
     for p in picked:
         assert f'href="https://github.com/{p["repo"]}/pull/{p["number"]}"' in queue
         assert f'aria-label="Details of {p["repo"]}#{p["number"]}"' in queue
@@ -1230,13 +1236,8 @@ def test_fill_all(client, github, db, cfg):
     rows = db.execute("SELECT id, reviewer, actor, kind FROM dispatch").fetchall()
     assert {d["reviewer"] for d in got} == {r["reviewer"] for r in rows} == {"alice", "dan"}
     assert {(r["actor"], r["kind"]) for r in rows} == {("alice", "fill")}
-    assert all(
-        d["picks"]
-        == json.loads(
-            db.execute("SELECT picks FROM dispatch WHERE id = ?", (d["dispatch"],)).fetchone()[0]
-        )
-        for d in got
-    )
+    assert all(d["picks"] == views.picks(db, d["dispatch"]) for d in got)
+    assert all(p["title"] == f"PR {p['number']}" for d in got for p in d["picks"])
 
 
 def test_clear_all(client, github, db, cfg):

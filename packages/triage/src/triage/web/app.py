@@ -595,8 +595,8 @@ def fill_all(page: Page) -> Response:
         dispatch_id = assigner.dispatch(
             page.db, page.cfg, login, "fill", page.maintainer, store.now()
         )
-        row = page.db.execute("SELECT picks FROM dispatch WHERE id = ?", (dispatch_id,)).fetchone()
-        out.append({"dispatch": dispatch_id, "reviewer": login, "picks": json.loads(row["picks"])})
+        picks = views.picks(page.db, dispatch_id)
+        out.append({"dispatch": dispatch_id, "reviewer": login, "picks": picks})
     return answer({}, dispatches=out)
 
 
@@ -673,8 +673,7 @@ def _dispatch(page: Page, login: str, kind: str) -> Response:
         )
     except ValueError as e:
         return answer({"dispatch": str(e)})
-    row = page.db.execute("SELECT picks FROM dispatch WHERE id = ?", (dispatch_id,)).fetchone()
-    return answer({}, dispatch=dispatch_id, picks=json.loads(row["picks"]))
+    return answer({}, dispatch=dispatch_id, picks=views.picks(page.db, dispatch_id))
 
 
 def queues(page: Page) -> Response:
