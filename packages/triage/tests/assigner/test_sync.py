@@ -255,6 +255,7 @@ def test_rule_6_unknown_assign_event(db, cfg, add_pr, now):
 
 
 def test_a_fact_of_github_ends_no_dispatch_assignment(db, cfg, add_pr, add_run, now):
+    inherit(db, cfg, "bob")
     request = {"by": "carol", "reviewer": "Bob", "at": SINCE, "human": True, "open": True}
     approval = {"by": "Bob", "at": SINCE, "state": "APPROVED", "head": "h"}
     facts = ({"requests": [request]}, {"reviews": [approval]})

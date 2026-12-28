@@ -6,9 +6,10 @@ from datetime import datetime, timedelta
 
 from .. import store
 from .priority import priority
-from .tables import find_pr_row, open_assignments, settings
+from .tables import find_pr_row, find_reviewer_row, open_assignments, settings
 
-# How long an open review request of a person keeps a PR out of the pool.
+# How long an open review request of a person keeps a PR out of the pool, if the reviewer inherits
+# assignments.
 REQUEST_AGE = timedelta(days=21)
 # The age at which new commits after a request for changes count as a request for a new review.
 COMMITS_AGE = timedelta(days=3)
@@ -99,7 +100,8 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
         return reason, None
     for q in human_requests(pr):
         new = now - store.parse(q["at"]) < REQUEST_AGE
-        if q.get("open", True) and new and cfg.is_reviewer(q["reviewer"]):
+        r = cfg.is_reviewer(q["reviewer"]) and find_reviewer_row(db, q["reviewer"])
+        if r and r["inherit_assignments"] and new and q.get("open", True):
             return f"review requested from {q['reviewer']} at {q['at']}", None
     entry = priority(pr, run, s, now, rank(db, pr), cfg)
     if s[f"share_{entry['category']}"] <= 0:

@@ -1007,8 +1007,8 @@ A PR is in the pool if each of these is true, checked in this order:
   newest review, less the `COMMENTED` ones. A request of a person for that reviewer after the review
   ends the wait. So do new commits: the head is not the commit of the review, and `committed_at` and
   the review are at least 3 days ago (`COMMITS_AGE`).
-- No review request of a person for a reviewer of `[[reviewer]]` is `open` and less than 21 days old
-  (`REQUEST_AGE`).
+- No review request of a person for a reviewer with "Inherit assignments" on is `open` and less than
+  21 days old (`REQUEST_AGE`).
 - The share of its category is above 0.
 
 A review of the author does not count. These rules have no effect on an assignment that exists. A

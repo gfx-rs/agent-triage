@@ -86,6 +86,7 @@ def test_an_approval_with_no_write_access(db, cfg, add_pr, add_run, now):
 def test_an_open_review_request(db, cfg, add_pr, add_run, now):
     ask = {"by": "carol", "reviewer": "dan", "human": True, "open": True}
     ask["at"] = "2026-11-26T12:00:01Z"
+    assigner.set_reviewer(db, cfg, "dan", inherit_assignments=True, actor="a")
     add_pr(1)
     add_run(1)
     for over, want in (
@@ -94,6 +95,7 @@ def test_an_open_review_request(db, cfg, add_pr, add_run, now):
         ({"open": False}, None),
         ({"human": False}, None),
         ({"reviewer": "zed"}, None),
+        ({"reviewer": "alice"}, None),
     ):
         add_pr(1, requests=[ask | over])
         assert reason(db, cfg, 1, now) == want, over
