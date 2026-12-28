@@ -111,8 +111,6 @@ def _serve(cfg, client, read_token, writer, env, args) -> None:
         client,
         env=env,
         dev_login=args.dev_login,
-        wake=wake,
-        wake_push=wake_push,
         can_write=writer.token is not None,
     )
     loops = {
@@ -120,6 +118,7 @@ def _serve(cfg, client, read_token, writer, env, args) -> None:
             service.run_loop, cfg, client, read_token, writer, wake, wake_push
         ),
         "push": functools.partial(service.run_push, cfg, client, writer, wake_push),
+        "watch": functools.partial(service.run_watch, cfg, wake, wake_push),
     }
     wakes = (wake, wake_push)
     service.serve(app, args.host, args.port, wakes, {} if args.web_only else loops)

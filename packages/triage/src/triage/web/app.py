@@ -1,7 +1,7 @@
 """The web UI: the app factory and the route table with the access of each route.
 
-No handler starts a model run: "Triage now" writes a `request` row and wakes the daemon loop. The
-network calls are the two OAuth calls and the PR facts refresh, with the client that can only read.
+No handler starts a model run: "Triage now" writes a `request` row for the daemon loop. The network
+calls are the two OAuth calls and the PR facts refresh, with the client that can only read.
 """
 
 import contextlib
@@ -11,7 +11,6 @@ import logging
 import re
 import secrets
 import sqlite3
-import threading
 import unicodedata
 import zoneinfo
 from collections.abc import Mapping
@@ -90,7 +89,8 @@ class Page:
             data["subscription"] = views.subscription(self.db, now)
             data["day_runs"] = store.day_runs(self.db, now)
             data["daemon"] = views.daemon_status(self.db, now)
-            data |= {"loops": activity.loops(), "lines_kept": activity.lines()}
+            data["loops"] = activity.stored_loops(self.db)
+            data["lines_kept"] = activity.stored_lines(self.db)
             data["look"] = len(assigner.needs_look(self.db, self.cfg, now))
         else:
             zone = "UTC"
@@ -411,8 +411,6 @@ def guard(handler, who: str):
                 db.close()
 
         response = await run_in_threadpool(call)
-        if request.method == "POST" and response.status_code == 200:
-            state.wake_push.set()
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -583,14 +581,13 @@ def assign(page: Page) -> Response:
 
 
 def request_run(page: Page) -> Response:
-    """Ask the daemon for a `manual` run of the PR, and wake its loop."""
+    """Ask the daemon for a `manual` run of the PR."""
     p = page.request.path_params
     repo = f"{p['owner']}/{p['name']}"
     try:
         assigner.request_run(page.db, page.cfg, repo, p["number"], page.maintainer, store.now())
     except ValueError as e:
         return answer({"run": str(e)})
-    page.request.app.state.wake.set()
     return answer({})
 
 
@@ -747,7 +744,8 @@ def status(page: Page) -> Response:
 def activity_state(page: Page) -> Response:
     """The parts of a page that show the activity, with the log lines after the id `after`."""
     after = page.request.query_params.get("after", "")
-    lines = activity.lines(int(after) if after.isdecimal() and len(after) < 20 else 0)
+    after = int(after) if after.isdecimal() and len(after) < 19 else 0
+    lines = activity.stored_lines(page.db, after)
     return page.render("activity.html.jinja", lines=lines)
 
 
@@ -798,7 +796,7 @@ def settings(page: Page) -> Response:
 
 def settings_post(page: Page) -> Response:
     """Save each setting of the body, or none if one is not valid. The answer names the settings
-    that changed. A change of a limit of the model runs wakes the daemon loop.
+    that changed.
     """
     current = assigner.settings(page.db)
     errors = {}
@@ -818,8 +816,6 @@ def settings_post(page: Page) -> Response:
             changed = assigner.set_settings(page.db, page.body, page.maintainer)
         except ValueError as e:
             errors["form"] = str(e)
-    if set(changed) & set(views.SETTING_GROUPS["Model runs"]):
-        page.request.app.state.wake.set()
     return answer(errors, changed=changed)
 
 
@@ -976,8 +972,6 @@ def create_app(
     client: github.Client,
     *,
     env: Mapping[str, str],
-    wake: threading.Event,
-    wake_push: threading.Event,
     can_write: bool,
     http=auth.http,
     dev_login: str | None = None,
@@ -987,8 +981,7 @@ def create_app(
     `TRIAGE_BASE_URL` and `TRIAGE_OAUTH_CLIENT_ID` replace `web.base_url` and
     `web.github_client_id` of the config. `http` sends the two OAuth requests; tests replace it.
     With `dev_login`, a login in `[[reviewer]]`, the app needs no secret and has no OAuth routes.
-    `client` reads the PR facts. `wake` wakes the daemon loop, and `wake_push` the push loop.
-    `can_write` tells the pages that there is a GitHub App.
+    `client` reads the PR facts. `can_write` tells the pages that there is a GitHub App.
     """
     if dev_login is not None:
         reviewer = cfg.reviewer(dev_login)
@@ -1032,8 +1025,6 @@ def create_app(
     app.state.db_path = db_path
     app.state.http = http
     app.state.github = client
-    app.state.wake = wake
-    app.state.wake_push = wake_push
     app.state.can_write = can_write
     app.state.client_secret = client_secret
     app.state.dev_login = dev_login

@@ -30,7 +30,7 @@ The repository is a uv workspace.
 | `packages/triage`         | `triage`: all other code. Its parts are the overseer, the assigner and the web UI.                            |
 | `triage/config.py`        | The config. No network, token or model.                                                                       |
 | `triage/store.py`         | The store. No network, token or model.                                                                        |
-| `triage/activity.py`      | What each loop does now, and the newest log lines, in memory.                                                 |
+| `triage/activity.py`      | What each loop does now, and the newest log lines. The loops publish them to the database.                     |
 | `triage/assigner/`        | `triage.assigner`: priority, pool, dispatches and assignments. Database only: no network, token or model.     |
 | `triage/web/`             | `triage.web`: the web UI. Reads the PR facts through the overseer. Starts no model run, holds no `Writer`.    |
 | The rest of `triage/`     | The overseer: all GitHub and model access, the CLI, the daemon loop and the service. Holds the GitHub writes. |
@@ -126,7 +126,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | No child process gets the login secrets or the key of the GitHub App in its environment ("Processes")                            | `triage.cli.main`                                     | `test_cli::test_no_child_process_gets_a_secret`                                                                                                                                                                                                                                                                                   |
 | Runs a day and `max_concurrent_runs` ("Runs")                                                                                    | `triage.store.day_runs`, `triage.daemon`              | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`           |
 | Usage limits ("Runs")                                                                                                            | `triage.store.usage_holds`, `triage.daemon`           | `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run`                                                                                                                                           |
-| The web UI starts no run and names no `Writer`: "Triage now" writes a `request` row and wakes the loop ("Processes")             | `triage.web`                                          | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_writer`, `test_web::test_run_request`                                                                                                                                                                                                                                 |
+| The web UI starts no run and names no `Writer`: "Triage now" writes a `request` row for the daemon loop ("Processes")            | `triage.web`                                          | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_writer`, `test_web::test_run_request`                                                                                                                                                                                                                                 |
 | Public pages show only the public view ("Public view")                                                                           | `triage.web.views.public_pr`, `public_boards`         | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`                                                                                                                                                                                               |
 | Two PRs that differ only in the security verdict or the no-classification reason give the same public pages ("Public view")      | `triage.web.views.public_pr`                          | `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages`                                                                                                                                                                                                                 |
 | Maintainer routes give 404 to others; the account ID checked at each request ("Access")                                          | `triage.web.app.guard`                                | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id`                                                                                                                                                                                |
@@ -238,21 +238,24 @@ that no child process inherits them.
 ### Service
 
 `triage serve` is one process (`triage.service`): uvicorn serves the web UI in the main thread, and
-the daemon loop (`triage.daemon`) and the push loop (`triage.push`) run in one background thread
-each, with its own database connection. The MCP server stays a process of its own for each model
+the daemon loop (`triage.daemon`), the push loop (`triage.push`) and the watch run in one background
+thread each, with its own database connection. The MCP server stays a process of its own for each model
 run.
 
-- The loop sleeps on an event, `wake`. "Triage now" and a change of a setting of the model runs set it,
-  so the next poll starts at once. A wake during a poll starts one more poll after it.
+- The watch (`service.run_watch`) connects the loops with the web UI, only through the database. Each
+  half second it publishes the activity ("Activity") and reads the new `audit` rows: each change of a
+  maintainer has one.
+- The daemon loop sleeps on an event, `wake`. The watch sets it for "Triage now" and for a change of a
+  setting of the model runs, so the next poll starts at once. A wake during a poll starts one more
+  poll after it.
 - The push loop sleeps until its event, `wake_push`, then makes a push (see "GitHub writes"). The
-  daemon loop sets this event after each assigner sync, and the web UI after each POST that
-  succeeds. So a push does not wait for the model runs, and the start of the service makes none. A
+  daemon loop sets this event after each assigner sync, and the watch for each new `audit` row. So a push does not wait for the model runs, and the start of the service makes none. A
   wake during a push starts one more push after it.
 - SIGINT, SIGTERM or SIGHUP stops the server. As the server stops, `claude.STOP`, `wake` and
-  `wake_push` are set, and the main thread joins the two loops. Then it sets the `running` runs to
+  `wake_push` are set, and the main thread joins the loops. Then it sets the `running` runs to
   `interrupted`. Nothing clears `claude.STOP`, so a stop at any moment holds.
 - `claude.STOP` stops the `claude` processes in flight, each GitHub read at its next request, and
-  the two loops. The main thread also ends the worker processes of a doc build. The stop waits for
+  the loops. The main thread also ends the worker processes of a doc build. The stop waits for
   the rest: a GitHub request, a usage read, or a git fetch that the signal did not reach.
 - An error that ends the daemon loop is logged. The server goes on, and the header of the maintainer
   pages warns that the daemon stopped. An error of a push is logged, and the push loop goes on.
@@ -377,7 +380,7 @@ a run. A failed read of the CodexBar CLI logs only a change of the error. The ov
 this data to the model process or the MCP server.
 
 A dispatch from a button runs in the request, through `triage.assigner`. The "Triage now" button
-starts no run: it writes a `request` row and wakes the loop, and the poll in progress or the next
+starts no run: it writes a `request` row, which wakes the loop, and the poll in progress or the next
 one makes the run. The "Refresh" button reads the PR facts in the request, with the code of the poll
 (`facts.refresh`), also while the loop does the same: each row is one write, and a row that gets
 older facts is read again at the next refresh.
@@ -962,6 +965,7 @@ column. The sessions of the web UI are signed cookies, and its rate limits are i
   `triage.assigner.init` and the web UI, each change with an `audit` row. An `assignment` row
   changes only by the rules of "Assignment", each change with an `audit` row. `on_github` rows
   change only in a push.
+- `activity` has at most one row, and `log` the newest 1,000 lines.
 - `usage` has at most one row; each good read replaces it. `daemon` has at most one row; each
   check-in replaces it. `api_token` has at most one row for each reviewer.
 - The classification of a PR is its newest `ok` run on the current head. With none, it is its newest
@@ -1381,15 +1385,16 @@ of both, and the "Refresh" button.
 
 ### Activity
 
-`triage.activity` keeps what each loop does now, and the newest `activity.LINES` (1,000) log lines,
-in the memory of the service. A restart starts with none. The loops are "Poll" (the daemon loop),
+`triage.activity` keeps what each loop does now, and the newest `activity.LINES` (1,000) log lines, in
+memory. The watch copies each change to the tables `activity` and `log`, and the pages read these. A
+stop of the service clears `activity`. The loops are "Poll" (the daemon loop),
 "Push", "Refresh" (the button) and one "Run" for each model run in flight. A loop has the part of
 its work that it does now, with the time since its start and, where one is known, the count of what
 is done: the PRs of a facts refresh, the due runs of a poll, the tool calls of a model run. The code
 gives them with `activity.step` and `activity.advance`, which find the loop in a context variable,
 so `triage poll` and `triage run` keep nothing.
 
-The lines are those of the loggers `triage` and `agent_docs` at `INFO` and up, each with the loop
+The lines are those of the process of the loops, of the loggers `triage` and `agent_docs` at `INFO` and up, each with the loop
 that logged it, if one did: no request line of uvicorn. `/log` shows them all, newest first, with a
 box to filter them.
 

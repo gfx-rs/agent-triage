@@ -35,6 +35,14 @@ SETTINGS = (
     "write_labels",
     "write_label_descriptions",
 )
+# The settings of the model runs. A change of one starts a poll.
+RUN_SETTINGS = (
+    "max_session_percent",
+    "max_weekly_percent",
+    "max_runs_per_day",
+    "max_concurrent_runs",
+    "retriage_hours",
+)
 # The highest value of the `max_concurrent_runs` setting: the size of the pool of run threads.
 MAX_CONCURRENT_RUNS = 16
 # Labels that change a CI guard or the merge. The overseer never adds them.

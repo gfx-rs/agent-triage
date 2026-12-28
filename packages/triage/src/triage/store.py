@@ -136,6 +136,16 @@ CREATE TABLE IF NOT EXISTS daemon (
   failed TEXT NOT NULL,            -- ["step"], each step whose last try raised
   docs_at TEXT                     -- the last refresh of the docs
 );
+
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  loops TEXT NOT NULL              -- [{...}], the fields of `activity.Loop`
+);
+
+CREATE TABLE IF NOT EXISTS log (
+  id INTEGER PRIMARY KEY,          -- the newest `activity.LINES` lines
+  line TEXT NOT NULL               -- {...}, the fields of `activity.Line`
+);
 """
 
 

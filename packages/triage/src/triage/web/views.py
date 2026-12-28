@@ -20,7 +20,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .. import assigner, store
-from ..config import Config, label_key
+from ..config import RUN_SETTINGS, Config, label_key
 
 TYPES = ("bug", "enhancement")
 IMPACTS = ("webgpu", "native")
@@ -54,13 +54,7 @@ SETTING_GROUPS = {
     "Concurrency": ("concurrency_half",),
     "Wait": ("wait_days", "wait_cap"),
     "Queue and dispatches": ("queue_limit", "dispatch_hour", "expire_days"),
-    "Model runs": (
-        "max_session_percent",
-        "max_weekly_percent",
-        "max_runs_per_day",
-        "max_concurrent_runs",
-        "retriage_hours",
-    ),
+    "Model runs": RUN_SETTINGS,
     "GitHub writes": ("write_labels", "write_label_descriptions"),
 }
 

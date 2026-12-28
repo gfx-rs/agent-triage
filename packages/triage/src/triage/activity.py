@@ -1,17 +1,22 @@
-"""What each loop of the service does now, and the newest log lines, in memory.
+"""What each loop of the service does now, and the newest log lines.
 
 A thread names its loop with `loop`, and then each part of its work with `step`. Below that,
-`advance` counts. Outside of a `loop`, as in `triage poll`, `step` and `advance` do nothing. The web
-UI reads the state with `loops` and `lines`. See DESIGN.md, "Activity".
+`advance` counts. Outside of a `loop`, as in `triage poll`, `step` and `advance` do nothing. The
+state is in memory. `publish` copies it to the database, where the web UI, which can be another
+process, reads it with `stored_loops` and `stored_lines`. See DESIGN.md, "Activity".
 """
 
 import contextlib
+import json
 import logging
+import sqlite3
 import threading
 import time
 from collections import deque
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
+
+from . import store
 
 # The count of the log lines that are kept.
 LINES = 1000
@@ -34,12 +39,12 @@ class Loop:
     unit: str = ""
     """What `done` counts, if there is no `total`."""
     since: float = 0
-    """The `time.monotonic` of the start of the step."""
+    """The `time.time` of the start of the step."""
 
     @property
     def seconds(self) -> float:
         """The time since the start of the step."""
-        return time.monotonic() - self.since
+        return max(0, time.time() - self.since)
 
 
 @dataclass(frozen=True)
@@ -63,7 +68,7 @@ _lines: deque[Line] = deque(maxlen=LINES)
 @contextlib.contextmanager
 def loop(name: str, pr: tuple[str, int] | None = None):
     """The block is the loop `name`: `loops` has it until the block ends."""
-    me = Loop(name, pr, since=time.monotonic())
+    me = Loop(name, pr, since=time.time())
     token = _current.set(me)
     with _lock:
         _loops.append(me)
@@ -81,7 +86,7 @@ def step(text: str, total: int | None = None, unit: str = "") -> None:
     if me := _current.get():
         with _lock:
             me.step, me.done, me.total, me.unit = text, 0, total, unit
-            me.since = time.monotonic()
+            me.since = time.time()
 
 
 def advance(n: int = 1) -> None:
@@ -101,6 +106,38 @@ def lines(after: int = 0) -> list[Line]:
     """The log lines whose id is over `after`, newest first."""
     with _lock:
         return [x for x in reversed(_lines) if x.id > after]
+
+
+def publish(db: sqlite3.Connection, old: list[Loop] | None) -> list[Loop]:
+    """Store the loops and the new log lines, if there is a change. `old` is the result of the last
+    call, or None. Return the loops."""
+    now = loops()
+    new = lines(db.execute("SELECT coalesce(max(id), 0) FROM log").fetchone()[0])
+    if now != old or new:
+        with store.write(db):
+            db.execute(
+                "INSERT OR REPLACE INTO activity (id, loops) VALUES (1, ?)",
+                (store.json_text([asdict(x) for x in now]),),
+            )
+            rows = [(x.id, store.json_text(asdict(x))) for x in new]
+            db.executemany("INSERT INTO log (id, line) VALUES (?, ?)", rows)
+            db.execute(
+                "DELETE FROM log WHERE id NOT IN (SELECT id FROM log ORDER BY id DESC LIMIT ?)",
+                (LINES,),
+            )
+    return now
+
+
+def stored_loops(db: sqlite3.Connection) -> list[Loop]:
+    """The loops of the last `publish`."""
+    row = db.execute("SELECT loops FROM activity").fetchone()
+    return [Loop(**x) for x in json.loads(row["loops"])] if row else []
+
+
+def stored_lines(db: sqlite3.Connection, after: int = 0) -> list[Line]:
+    """The published log lines whose id is over `after`, newest first."""
+    rows = db.execute("SELECT line FROM log WHERE id > ? ORDER BY id DESC", (after,))
+    return [Line(**json.loads(row["line"])) for row in rows]
 
 
 class Handler(logging.Handler):

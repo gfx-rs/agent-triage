@@ -4,7 +4,6 @@ import base64
 import json
 import logging
 import re
-import threading
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -127,8 +126,6 @@ class NoGitHub:
 def create_app(cfg, **options):
     """The app with no GitHub App and no way to GitHub."""
     options = {
-        "wake": threading.Event(),
-        "wake_push": threading.Event(),
         "can_write": False,
     } | options
     return web.create_app(cfg, store.path(cfg), NoGitHub(), **options)
@@ -1053,18 +1050,6 @@ def test_settings_validation(client, github, db):
     assert '<label for="s-share_native_enhancement">Native enhancement</label>' in page
 
 
-def test_a_changed_limit_of_the_runs_wakes_the_loop(client, github, db):
-    log_in(client, github)
-    token, wake = csrf(client), client.app.app.state.wake
-    for body, woken in (
-        ({"max_runs_per_day": "100"}, False),
-        ({"queue_limit": "4"}, False),
-        ({"max_runs_per_day": "101"}, True),
-    ):
-        assert post(client, "/settings", body, token).status_code == 200
-        assert wake.is_set() == woken, body
-
-
 def test_the_github_writes(client, github, db):
     log_in(client, github)
     boxes = [f'<input type="checkbox" name="{key}" value="1"' for key in WRITES]
@@ -1100,22 +1085,6 @@ def test_the_switch_of_each_reviewer(client, github, db, cfg):
         page = client.get(path).text
         assert "No GitHub App" not in page and f"{box} checked" in page, path
         assert "disabled" not in page.split(box)[1].split(">")[0], path
-
-
-def test_each_post_that_succeeds_wakes_the_push(client, github, db):
-    log_in(client, github)
-    token = csrf(client)
-    wake = client.app.app.state.wake_push
-    wake.clear()
-    client.get("/me")
-    for body, headers in (({"queue_limit": "51"}, token), ({"queue_limit": "5"}, "wrong")):
-        assert post(client, "/me", body, headers).status_code in (403, 422)
-    assert not wake.is_set()
-    add_pr(db, 1)
-    for path, body in ((f"/pr/{REPO}/1/assign", {"reviewer": "alice"}), ("/queue/fill", {})):
-        assert post(client, path, body, token).status_code == 200
-        assert wake.is_set(), path
-        wake.clear()
 
 
 def test_one_field_saves(client, github, db, cfg):
@@ -2723,14 +2692,9 @@ def test_run_request(client, github, db):
     assert post(client, path, {}, "wrong").status_code == 403
     assert db.execute("SELECT count(*) FROM request").fetchone()[0] == 0
     # A draft and a classified PR take a request; it shows on the PR page and the list.
-    wake = client.app.app.state.wake
-    assert not wake.is_set()
     for n in (1, 2):
         r = post(client, f"/pr/{REPO}/{n}/triage", {}, token)
         assert r.status_code == 200 and r.json() == {"ok": True}
-        # Each request wakes the daemon loop.
-        assert wake.is_set()
-        wake.clear()
     rows = db.execute("SELECT repo, number, actor, at FROM request ORDER BY number").fetchall()
     assert [tuple(x) for x in rows] == [
         (REPO, 1, "Bob", "2026-12-17T12:00:00Z"),
@@ -2758,8 +2722,7 @@ def test_run_request(client, github, db):
         r = post(client, f"/pr/{REPO}/{n}/triage", {}, token)
         assert r.status_code == 422 and message in r.json()["errors"]["run"], n
     assert db.execute("SELECT count(*) FROM request").fetchone()[0] == 2
-    # A refused request wakes nothing, and the web UI starts no run.
-    assert not wake.is_set()
+    # The web UI starts no run.
     assert db.execute("SELECT count(*) FROM run").fetchone()[0] == 2
     assert f'data-act="/pr/{REPO}/3/triage"' not in client.get(f"/pr/{REPO}/3").text
     assert "Triage now" not in client.get(f"/pr/{REPO}/4").text
@@ -2924,30 +2887,34 @@ def test_activity(client, github, db):
         found = re.search(r'data-activity="chip"( data-busy)?>(.*?)</span>\n', page, re.S)
         return bool(found[1]), re.sub("<[^>]*>", "", found[2])
 
+    def get(path):
+        activity.publish(db, None)
+        return client.get(path)
+
     with activity.loop("Poll"):
-        page = client.get("/activity").text
+        page = get("/activity").text
         assert chip(page) == (False, "Idle") and "in 5 min</time>" in page
         activity.step("Read <b>", 4)
         activity.advance(1)
-        page = client.get("/activity").text
+        page = get("/activity").text
         assert chip(page) == (True, "Read &lt;b&gt; 1 of 4") and 'width="25.0"' in page
         # More work than expected is not over the end of the bar.
         activity.advance(4)
-        page = client.get("/activity").text
+        page = get("/activity").text
         assert "4 of 4" in page and 'width="100"' in page
         activity.step("Model", unit="tool call")
         activity.advance(2)
-        assert "Model 2 tool calls" in re.sub("<[^>]*>", "", client.get("/activity").text)
+        assert "Model 2 tool calls" in re.sub("<[^>]*>", "", get("/activity").text)
         # The page itself has the state too, before its script runs.
-        assert chip(client.get("/audit").text)[0]
+        assert chip(get("/audit").text)[0]
         activity.step("")
         with activity.loop("Run", (REPO, 7)):
             activity.step("Read the PR")
-            page = client.get("/activity").text
+            page = get("/activity").text
             # A run is in the panel only.
             assert chip(page) == (False, "Idle") and f'href="/pr/{REPO}/7"' in page
     add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z", failed='["PRs", "docs"]')
-    page = client.get("/activity").text
+    page = get("/activity").text
     assert chip(page) == (False, "Read the PRs, Docs failed ")
     assert '<span class="badge bad">Read the PRs' in page
 
@@ -2966,6 +2933,7 @@ def test_log(client, github, db):
         logger.warning("second")
     finally:
         logging.getLogger().removeHandler(handler)
+    activity.publish(db, None)
     page = client.get("/log").text.split("<main")[1]
     assert (
         f'<span class="loop">Poll</span> <span class="text"><b>WARNING</b> {MARK}&lt;b&gt;' in page

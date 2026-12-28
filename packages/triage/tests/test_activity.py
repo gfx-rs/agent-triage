@@ -56,6 +56,30 @@ def test_an_error_ends_the_loop():
     assert state() == []
 
 
+def test_publish_stores_the_state_for_another_process(db, monkeypatch):
+    monkeypatch.setattr(activity, "LINES", 2)
+    logger = logging.getLogger("triage.test")
+    monkeypatch.setattr(logging.getLogger(), "handlers", [activity.Handler()])
+    logger.setLevel(logging.INFO)
+    assert activity.stored_loops(db) == [] and activity.stored_lines(db) == []
+    with activity.loop("Run", ("o/r", 1)):
+        activity.step("Model", unit="tool call")
+        for text in ("a", "b", "c"):
+            logger.info(text)
+        shown = activity.publish(db, None)
+        [run] = activity.stored_loops(db)
+        assert (run.name, run.pr, run.step) == ("Run", ["o/r", 1], "Model") and run.seconds < 60
+        assert [x.text for x in activity.stored_lines(db)] == ["c", "b"]
+        [newest] = activity.stored_lines(db, activity.stored_lines(db)[1].id)
+        assert newest == activity.lines()[0]
+        # With no change, there is no write.
+        changes = db.total_changes
+        assert activity.publish(db, shown) == shown and db.total_changes == changes
+        activity.advance()
+        activity.publish(db, shown)
+        assert activity.stored_loops(db)[0].done == 1
+
+
 def test_the_kept_lines(monkeypatch):
     log = logging.getLogger("triage.test")
     handler = activity.Handler()

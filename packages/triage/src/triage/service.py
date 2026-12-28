@@ -1,5 +1,5 @@
-"""The service: the web UI in the main thread, and the daemon loop and the push loop in one
-background thread each.
+"""The service: the web UI in the main thread, and the daemon loop, the push loop and the watch in
+one background thread each.
 
 See DESIGN.md, "Processes".
 """
@@ -8,15 +8,20 @@ import contextlib
 import logging
 import multiprocessing
 import signal
+import sqlite3
 import threading
 from collections.abc import Callable, Collection, Mapping
 
 import uvicorn
 
 from . import activity, claude, daemon, github, push, store
-from .config import Config
+from .config import RUN_SETTINGS, Config
 
 log = logging.getLogger(__name__)
+
+# The seconds between two looks of `run_watch` at the database, and after an error.
+WATCH_SECONDS = 0.5
+WATCH_RETRY = 60
 
 
 class _Server(uvicorn.Server):
@@ -74,6 +79,32 @@ def run_push(
                 return
             except Exception:
                 log.exception("the push of the assignments stopped")
+
+
+def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) -> None:
+    """Connect the loops with the web UI, which can be another process, through the database. Return
+    when `claude.STOP` is set.
+
+    Publish the activity. Each change of a maintainer has an `audit` row: set `wake_push` for a new
+    row, and `wake` for a request of a run and for a change of one of `RUN_SETTINGS`.
+    """
+    with contextlib.closing(store.connect(store.path(cfg))) as db:
+        last = db.execute("SELECT coalesce(max(id), 0) FROM audit").fetchone()[0]
+        shown, wait = None, WATCH_SECONDS
+        while not claude.STOP.wait(wait):
+            try:
+                shown = activity.publish(db, shown)
+                query = "SELECT id, kind, subject FROM audit WHERE id > ? ORDER BY id"
+                for row in db.execute(query, (last,)).fetchall():
+                    last = row["id"]
+                    wake_push.set()
+                    if row["kind"] == "request" or row["subject"] in RUN_SETTINGS:
+                        wake.set()
+                wait = WATCH_SECONDS
+            except sqlite3.Error:
+                log.exception("the watch of the database failed")
+                wait = WATCH_RETRY
+        db.execute("DELETE FROM activity")
 
 
 def serve(

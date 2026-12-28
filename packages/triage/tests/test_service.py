@@ -6,6 +6,7 @@ import logging
 import multiprocessing
 import os
 import signal
+import sqlite3
 import threading
 import time
 
@@ -14,6 +15,7 @@ import pytest
 from conftest import SLUG, add_pr
 from triage import (
     activity,
+    assigner,
     classify,
     claude,
     cli,
@@ -180,6 +182,63 @@ def test_the_push_loop_makes_no_push_before_a_wake(cfg, app, monkeypatch):
     service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
     timer.join()
     assert pushes == [] and "push" not in {t.name for t in threading.enumerate()}
+
+
+@pytest.fixture
+def watch(cfg, db):
+    """`run_watch` in a thread. Return `wait(wakes)`, which waits until these events are set."""
+    assigner.init(db, cfg)
+    add_pr(db)
+    wakes = {"daemon": threading.Event(), "push": threading.Event()}
+    thread = threading.Thread(target=service.run_watch, args=(cfg, *wakes.values()))
+    thread.start()
+
+    def wait(*names):
+        """Wait for a look that starts after this call, then compare the wakes."""
+        with activity.loop(f"mark {time.time()}") as _:
+            mark = activity.loops()[-1].name
+            end = time.monotonic() + WAIT
+            while mark not in {x.name for x in activity.stored_loops(db)}:
+                assert time.monotonic() < end
+                time.sleep(0.01)
+        # The wakes come after the write of the activity.
+        time.sleep(0.1)
+        assert {name for name, wake in wakes.items() if wake.is_set()} == set(names)
+        for wake in wakes.values():
+            wake.clear()
+
+    yield wait
+    claude.STOP.set()
+    thread.join()
+    assert activity.stored_loops(db) == []
+
+
+def test_the_changes_of_a_maintainer_wake_the_loops(cfg, db, watch, monkeypatch):
+    # The start rows of the config wake nothing.
+    watch()
+    assigner.request_run(db, cfg, SLUG, 1, "eve", store.now())
+    watch("daemon", "push")
+    assigner.set_settings(db, {"queue_limit": 4}, "eve")
+    watch("push")
+    assigner.set_settings(db, {"max_runs_per_day": 7}, "eve")
+    watch("daemon", "push")
+    assigner.set_reviewer(db, cfg, "eve", actor="eve", apply_to_github=True)
+    watch("push")
+    watch()
+
+
+def test_an_error_of_the_database_does_not_end_the_watch(cfg, db, watch, monkeypatch, caplog):
+    monkeypatch.setattr(service, "WATCH_RETRY", 0)
+    publish, errors = activity.publish, [sqlite3.OperationalError("database is locked")]
+
+    def fail_once(*args):
+        if errors:
+            raise errors.pop()
+        return publish(*args)
+
+    monkeypatch.setattr(activity, "publish", fail_once)
+    watch()
+    assert not errors and "the watch of the database failed" in caplog.text
 
 
 def test_the_access_log_has_no_line_for_the_activity(app):
