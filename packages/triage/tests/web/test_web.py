@@ -1190,6 +1190,7 @@ def test_dispatch_buttons_dispatch_for_the_session_login(client, github, db, mon
     assert "gives the stored picks" in page
     assert f"<div>{user('alice')}: 2</div>" in page
     assert "size_half: 400\n" in page
+    assert re.search(r'<h2>Pool</h2>\s+<details class="block">\n<summary>\d+ PRs?</summary>', page)
     queue = client.get("/queue").text
     picked = picks(1) + picks(2)
     assert len(picked) == 3

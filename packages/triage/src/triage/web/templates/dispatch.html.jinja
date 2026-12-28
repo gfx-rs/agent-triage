@@ -30,6 +30,8 @@
 
 <h2>Pool</h2>
 {% if dispatch.pool %}
+<details class="block">
+<summary>{{ plural(dispatch.pool | length, "PR") }}</summary>
 <div class="scroll">
 <table class="cards" role="table" data-filter="PRs">
 <thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader">Category</th><th role="columnheader">Run</th><th role="columnheader" class="num">Key</th><th role="columnheader" class="num">Weight</th>{% for name in dispatch.pool[0].factors %}<th role="columnheader" class="num">{{ name }}</th>{% endfor %}<th role="columnheader">Inputs</th></tr></thead>
@@ -49,6 +51,7 @@
 </tbody>
 </table>
 </div>
+</details>
 {% else %}
 {% call empty() %}The pool was empty.{% endcall %}
 {% endif %}
@@ -56,7 +59,7 @@
 <h2>Not in the pool</h2>
 {% if dispatch.excluded %}
 <details class="block">
-<summary>{{ dispatch.excluded | length }} PRs</summary>
+<summary>{{ plural(dispatch.excluded | length, "PR") }}</summary>
 <div class="scroll">
 <table class="cards" role="table" data-filter="PRs">
 <thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Reason</th></tr></thead>
