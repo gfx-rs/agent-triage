@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import sqlite3
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -336,6 +337,34 @@ def run_state(
     if now >= due:
         return "head", f"run {ok[-1]['id']} classified another head"
     return None, f"run {ok[-1]['id']} classified another head; a run is due at {ts(due)}"
+
+
+def day_runs(
+    db: sqlite3.Connection, now: datetime, handed: Sequence[str] = (), last_id: int | None = None
+) -> dict:
+    """Return `{"count", "limit", "held", "until"}`: the runs that started in the last 24 hours, and
+    the `max_runs_per_day` setting.
+
+    The runs that `is_interrupted_or_cli_error` matches do not count. `held` is true if the count is
+    at the limit; then `until` is when it is under the limit again, or None if the limit is 0.
+    `handed` holds the start times (`ts`) of the runs that a poll handed out, which can have no row
+    yet. The rows with an id over `last_id` are of these runs, so they do not count again.
+    """
+    start = ts(now - timedelta(days=1))
+    # SQLite reads the large texts before `error` in a row to get to it, so only for a failed run.
+    rows = db.execute(
+        "SELECT id, status, started_at, CASE status WHEN 'failed' THEN error END AS error FROM run"
+        " WHERE started_at > ?",
+        (start,),
+    )
+    old = [r for r in rows if last_id is None or r["id"] <= last_id]
+    starts = [r["started_at"] for r in old if not is_interrupted_or_cli_error(r)]
+    starts = sorted(starts + [t for t in handed if t > start])
+    query = "SELECT value FROM setting WHERE key = 'max_runs_per_day'"
+    limit = json.loads(db.execute(query).fetchone()["value"])
+    over = len(starts) - limit
+    until = ts(parse(starts[over]) + timedelta(days=1)) if limit and over >= 0 else None
+    return {"count": len(starts), "limit": limit, "held": over >= 0, "until": until}
 
 
 def usage_stale(read_at: str, now: datetime) -> bool:

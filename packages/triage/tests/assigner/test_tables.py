@@ -121,10 +121,11 @@ def test_an_old_database_gets_the_github_writes_off(db, cfg):
 
 def test_an_old_database_keeps_its_settings_and_gets_the_later_ones(db, cfg):
     assigner.set_settings(db, {"max_weekly_percent": 95}, "alice")
-    db.execute("DELETE FROM setting WHERE key = 'retriage_hours'")
+    db.execute("DELETE FROM setting WHERE key IN ('max_runs_per_day', 'retriage_hours')")
     assigner.init(db, cfg)
     s = assigner.settings(db)
-    assert (s["max_weekly_percent"], s["retriage_hours"]) == (95, 24)
+    keys = ("max_weekly_percent", "max_runs_per_day", "retriage_hours")
+    assert [s[key] for key in keys] == [95, 100, 24]
 
 
 def test_limits_match_the_checks():

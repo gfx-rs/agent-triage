@@ -49,7 +49,7 @@ For what config and settings are, see `DESIGN.md`, "Config".
 | `[[repo.path_label]]`                  | Labels that a changed path adds. The model can add a tag that no path shows.                            |
 | `impact` in `[[repo]]`                 | `"native"`: each PR of the repository is native, and the model gets no `webgpu` field.                  |
 | `[[reviewer]]`                         | The maintainers, their GitHub account IDs, write access and start time zone.                            |
-| Top-level keys                         | The run budget, retries, model, effort and token limits.                                                |
+| Top-level keys                         | The retries, model, effort and token limits.                                                            |
 | `[defaults]`                           | The start values of the settings.                                                                       |
 | Web UI, `/settings`                    | The settings: priority, queue limit, dispatch hour, expiry, limits of the runs, GitHub writes.          |
 | Web UI, `/me`                          | Your own queue limit, time zone, refill days, pause, theme and switches for the assignments on GitHub.  |
@@ -81,10 +81,10 @@ The design assumes that a PR author steers the model. These hold even then:
 - No child process inherits the login secrets or the key of the GitHub App.
 - Private fields stay private: the injection, security and serious-fix fields, and the transcript, are
   on maintainer pages only.
-- A run budget caps the retry and head runs per hour and per day. First runs have no budget: each PR
-  gets one.
+- At most `max_runs_per_day` runs (a setting, 100 at the start) start in 24 hours. `triage run` counts,
+  but the limit does not stop it.
 - Usage limits: no run starts while the Claude subscription's session or weekly window is at or
-  over its setting (80% and 90% at the start). With no fresh `codexbar` read, the limits are off.
+  over its setting (80% at the start). With no fresh `codexbar` read, the limits are off.
 
 Each of these rules has a test. See the table in `DESIGN.md`, "Safety moats", and its known gaps.
 The largest gap: the web UI is in the process that holds the Claude login and the key of the GitHub
@@ -124,9 +124,9 @@ The package `agent-docs` of the wgpu repository has the list of the specs and fe
 
 The first poll makes a run for each open PR and takes hours. At most `max_concurrent_runs` runs (a
 setting, 5 at the start; `poll --max-concurrent-runs N` replaces it) go at one time. The daemon
-makes the scheduled dispatches after the last first run. It sleeps when no run is due, when the run
-budget or the usage limits stop the due runs, and after an error. `/status` shows when the daemon last
-checked in and when each job is next.
+makes the scheduled dispatches after the last first run. It sleeps when no run is due, when a limit
+holds the due runs, and after an error. `/status` shows when the daemon last checked in and when each
+job is next.
 
 | Variable                                           | Content                                                                                          |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |

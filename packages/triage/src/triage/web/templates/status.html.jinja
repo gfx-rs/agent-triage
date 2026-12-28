@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import JOB, ago, soon, run_link, pr_link with context %}
+{% from "macros.html.jinja" import JOB, ago, soon, run_link, pr_link, day_runs_bar with context %}
 {% block title %}Service{% endblock %}
 {% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block main %}
@@ -47,7 +47,7 @@
 </div>
 </section>
 <section class="subscription" id="subscription" data-live="subscription">
-<h2>Claude subscription</h2>
+<h2>Claude limits</h2>
 {% set s = subscription %}
 {% if s %}
 <p class="meta">{% if s.plan %}{{ s.plan }} · {% endif %}read <time class="ago" datetime="{{ s.read_at }}" title="{{ s.read_at | when(zone) }}">{{ s.read_at | age }} ago</time>{% if s.stale %} <span class="badge warn">stale</span>{% endif %}</p>
@@ -56,7 +56,19 @@
 {% elif s.held is none %}
 <p class="muted">Limiter off: the usage reading is stale.</p>
 {% endif %}
+{% else %}
+<p class="muted">Not available: <code>poll</code> and the daemon read it with the CodexBar CLI (<code>codexbar</code>).</p>
+<p class="muted">Limiter off: no usage reading.</p>
+{% endif %}
+{% if day_runs.held %}
+<p><span class="badge bad">Runs held</span> {{ day_runs.count }} runs started in the last 24 hours, at or over the limit of {{ day_runs.limit }}{% if day_runs.until %}; the next can start {{ day_runs.until | when }}{% endif %}.</p>
+{% endif %}
 <div class="stats">
+<div class="stat">
+<b>{{ day_runs.count }} of {{ day_runs.limit }}</b><span>Runs a day</span>
+{{ day_runs_bar() }}
+</div>
+{% if s %}
 {% for w in s.windows %}
 <div class="stat">
 <b>{{ w.used_percent | num }}%</b><span>{{ w.label }}{% if w.window_minutes %} ({{ (w.window_minutes / 1440) | days }}){% endif %}</span>
@@ -65,13 +77,10 @@
 {% if w.pace_summary %}<span>{{ w.pace_summary }}</span>{% endif %}
 </div>
 {% endfor %}
-</div>
-{% if s.cost and s.cost.limit %}
-<p>Extra use: {{ s.cost.used | num }} of {{ s.cost.limit | num }} {{ s.cost.currency }}{% if s.cost.period %} ({{ s.cost.period }}){% endif %}</p>
 {% endif %}
-{% else %}
-<p class="muted">Not available: <code>poll</code> and the daemon read it with the CodexBar CLI (<code>codexbar</code>).</p>
-<p class="muted">Limiter off: no usage reading.</p>
+</div>
+{% if s and s.cost and s.cost.limit %}
+<p>Extra use: {{ s.cost.used | num }} of {{ s.cost.limit | num }} {{ s.cost.currency }}{% if s.cost.period %} ({{ s.cost.period }}){% endif %}</p>
 {% endif %}
 </section>
 <section data-live="storage">

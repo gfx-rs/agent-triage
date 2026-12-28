@@ -119,8 +119,6 @@ def test_a_manual_run_deletes_its_request(cfg, db, fakes):
     assert fakes.runs == [(1, "manual"), (2, "manual"), (3, "manual")]
     # An error that stops the poll deletes the request too, so a request gives one run.
     assert db.execute("SELECT * FROM request").fetchall() == []
-    # Manual runs have no budget and do not count.
-    assert daemon.budget(db, cfg, NOW) is None
     # The next poll makes no manual run: the failed PRs are `retry`.
     fakes.runs.clear()
     fakes.stop = set()
@@ -176,40 +174,46 @@ def test_poll_stops_at_a_cli_error(cfg, db, fakes):
     assert [r[0] for r in fakes.runs] == [1]
 
 
-def test_budget_stops_retry_and_head_runs(cfg, db, fakes, caplog):
+def test_the_runs_a_day_hold_each_run(cfg, db, fakes, caplog):
     caplog.set_level(logging.INFO)
-    for n in range(1, 6):
+    for n in range(1, 5):
         add_pr(db, n)
-        add_run(db, n, status="failed", trigger="retry", started=NOW - timedelta(days=2))
-    add_pr(db, 6)
-    cfg.max_runs_per_hour, cfg.max_runs_per_day = 2, 3
-    # A head run 2 hours ago counts for the day only. First and manual runs never count.
-    add_pr(db, 7)
-    add_run(db, 7, trigger="head", started=NOW - timedelta(hours=2))
-    add_run(db, 7, trigger="first")
-    add_run(db, 7, trigger="manual")
+    # Runs of each trigger count, for 24 hours.
+    add_run(db, 4, started=NOW - timedelta(hours=24))
+    add_run(db, 4, trigger="head", started=NOW - timedelta(hours=23))
+    add_run(db, 4, trigger="manual", started=NOW - timedelta(hours=2))
+    assigner.set_settings(db, {"max_runs_per_day": 3}, "test")
     daemon.poll(db, cfg, None, "t", OFF)
-    assert fakes.runs == [(6, "first"), (1, "retry"), (2, "retry")]
-    assert (
-        "2 retry and head runs in the last hour (limit 2), 3 in the last 24 hours (limit 3)"
-        in caplog.text
-    )
+    assert fakes.runs == [(1, "first")]
+    held = "runs held: 3 in the last 24 hours (limit 3)"
+    assert held in caplog.text
+    # A request waits too, and gets its run when an old run no longer counts.
+    request(db, 3, store.ts(NOW))
     fakes.runs.clear()
-    cfg.max_runs_per_hour = 10
     daemon.poll(db, cfg, None, "t", OFF)
-    assert fakes.runs == []
-    assert daemon.budget(db, cfg, NOW + timedelta(days=1, hours=2)) is None
+    assert fakes.runs == [] and list(store.requests(db)) == [(SLUG, 3)]
+    day = store.day_runs(db, NOW)
+    assert day == {"count": 3, "limit": 3, "held": True, "until": "2026-12-17T13:00:00Z"}
+    later = store.parse(day["until"])
+    assert not store.day_runs(db, later)["held"]
+    assert store.day_runs(db, later - timedelta(seconds=1))["held"]
+    assigner.set_settings(db, {"max_runs_per_day": 4}, "test")
+    daemon.poll(db, cfg, None, "t", OFF)
+    assert fakes.runs == [(3, "manual")] and store.requests(db) == {}
+    # With a limit of 0, no run starts.
+    assigner.set_settings(db, {"max_runs_per_day": 0}, "test")
+    empty = {"count": 0, "limit": 0, "held": True, "until": None}
+    assert store.day_runs(db, NOW + timedelta(days=2)) == empty
 
 
-def test_budget_ignores_interrupted_runs_and_cli_errors(cfg, db):
+def test_the_runs_a_day_leave_out_interrupted_runs_and_cli_errors(cfg, db):
+    assigner.init(db, cfg)
     add_pr(db)
-    cfg.max_runs_per_hour = 2
     for error in ["interrupted", "cli: x", "cli: y"]:
-        add_run(db, status="failed", trigger="retry", error=error)
-    add_run(db, status="failed", trigger="head", error="invalid output")
-    assert daemon.budget(db, cfg, NOW) is None
-    add_run(db, status="running", trigger="retry")
-    assert daemon.budget(db, cfg, NOW).startswith("2 retry and head runs in the last hour")
+        add_run(db, status="failed", error=error)
+    add_run(db, status="failed", error="invalid output")
+    add_run(db, status="running")
+    assert store.day_runs(db, NOW)["count"] == 2
 
 
 @pytest.mark.parametrize(
@@ -335,19 +339,11 @@ def test_a_slow_usage_read_does_not_hold_each_run(cfg, db, fakes, monkeypatch):
     assert len(fakes.runs) == 5 and len(reads) == 1
 
 
-def test_first_runs_have_no_budget_and_max_runs_stops(cfg, db, fakes):
+def test_max_runs_stops_a_poll(cfg, db, fakes):
     for n in range(1, 5):
         add_pr(db, n)
-    cfg.max_runs_per_hour = cfg.max_runs_per_day = 0
-    daemon.make_runs(db, cfg, None, "t", OFF, 2)
+    daemon.poll(db, cfg, None, "t", OFF, max_runs=2)
     assert [r[0] for r in fakes.runs] == [1, 2]
-    # #1 and #2 failed, so they are retry runs, which the budget stops.
-    daemon.make_runs(db, cfg, None, "t", OFF, None)
-    assert [r[0] for r in fakes.runs] == [1, 2, 3, 4]
-    fakes.runs.clear()
-    cfg.max_runs_per_hour = cfg.max_runs_per_day = 10
-    daemon.poll(db, cfg, None, "t", OFF, max_runs=1)
-    assert fakes.runs == [(1, "retry")]
 
 
 def test_a_pr_that_breaks_the_cli_waits_after_max_failures(cfg, db, fakes):
@@ -400,28 +396,26 @@ def test_runs_are_made_with_max_concurrent_runs_at_once(cfg, db, fakes, limit, f
     assert high[0] == limit
 
 
-def test_the_budget_counts_runs_in_flight(cfg, db, fakes, monkeypatch, caplog):
-    caplog.set_level(logging.INFO)
+def test_the_runs_a_day_count_the_runs_in_flight(cfg, db, fakes, monkeypatch):
     for n in (1, 2):
         add_pr(db, n)
-        add_run(db, n, status="failed", started=NOW - timedelta(days=2))
     set_runs(db, cfg, 2)
-    cfg.max_runs_per_hour = 1
-    # The run of #1 has no row until the budget check of #2 is done.
+    assigner.set_settings(db, {"max_runs_per_day": 1}, "test")
+    # The run of #1 has no row until the check of #2 is done.
     checks, checked = [], threading.Event()
-    real_budget = daemon.budget
+    real = store.day_runs
 
-    def budget(*args):
-        checks.append(counts := real_budget(*args))
+    def day_runs(*args):
+        checks.append(day := real(*args))
         if len(checks) == 2:
             checked.set()
-        return counts
+        return day
 
     fakes.hook = lambda number: checked.wait(WAIT)
-    monkeypatch.setattr(daemon, "budget", budget)
+    monkeypatch.setattr(store, "day_runs", day_runs)
     daemon.make_runs(db, cfg, None, "t", OFF, None)
-    assert fakes.runs == [(1, "retry")]
-    assert "1 retry and head runs in the last hour (limit 1)" in caplog.text
+    assert fakes.runs == [(1, "first")]
+    assert [day["held"] for day in checks] == [False, True]
 
 
 def test_a_stop_error_lets_the_runs_in_flight_finish(cfg, db, fakes, monkeypatch, caplog):
@@ -877,7 +871,7 @@ def test_a_due_first_run_does_not_hold_the_dispatches(cfg, db, fakes, monkeypatc
     assert calls == ["dispatches"]
 
 
-def test_daemon_sleeps_when_the_budget_blocks_the_next_run(cfg, db, fakes, monkeypatch):
+def test_daemon_sleeps_when_the_runs_a_day_hold_the_next_run(cfg, db, fakes, monkeypatch):
     noop = lambda *args: None  # noqa: E731
     fake = SimpleNamespace(
         init=noop, sync=noop, scheduled_dispatches=lambda *args: [], settings=assigner.settings
@@ -886,21 +880,15 @@ def test_daemon_sleeps_when_the_budget_blocks_the_next_run(cfg, db, fakes, monke
     monkeypatch.setattr(usage, "update", noop)
     for n in (1, 2, 3):
         add_pr(db, n)
-    add_run(db, 3, status="failed", started=NOW - timedelta(days=2))
-    cfg.max_runs_per_hour = 0
+    assigner.set_settings(db, {"max_runs_per_day": 2}, "test")
 
     def sleep(seconds):
         raise Stop
 
-    # The first runs have no budget. The retry run of #3 is due, but the budget blocks it.
     with pytest.raises(Stop):
         daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
     assert fakes.runs == [(1, "first"), (2, "first")]
-    assert [(pr["number"], t) for pr, t in daemon.due(db, cfg, NOW)] == [
-        (1, "retry"),
-        (2, "retry"),
-        (3, "retry"),
-    ]
+    assert (3, "first") in [(pr["number"], t) for pr, t in daemon.due(db, cfg, NOW)]
 
 
 def test_each_run_handed_out_is_a_check_in(cfg, db, fakes, monkeypatch):

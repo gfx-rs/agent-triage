@@ -121,6 +121,7 @@ LIMITS = {
     "size_floor": Limit(0, 1),
     "max_session_percent": Limit(1, 100, integer=True),
     "max_weekly_percent": Limit(1, 100, integer=True),
+    "max_runs_per_day": Limit(0, 1000, integer=True),
     "max_concurrent_runs": Limit(1, MAX_CONCURRENT_RUNS, integer=True),
     "retriage_hours": Limit(1, 8760, integer=True),
     "write_labels": Limit(0, 1, integer=True),

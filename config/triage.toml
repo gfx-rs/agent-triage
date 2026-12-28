@@ -9,9 +9,6 @@ readable = ["gfx-rs/wgpu", "gfx-rs/wgpu-native"]
 poll_minutes = 10
 # The daemon looks for changed docs at this interval.
 docs_hours = 24
-# The run budget: it limits and counts only retry and head runs.
-max_runs_per_hour = 10
-max_runs_per_day = 60
 # After this count of failed runs on one head, no run is due.
 max_failures = 3
 
@@ -34,7 +31,8 @@ concurrency_half = 2
 wait_days = 180
 wait_cap = 1.5
 max_session_percent = 80 # no run starts at or over this use of the session window
-max_weekly_percent = 90
+max_weekly_percent = 80
+max_runs_per_day = 100 # in the last 24 hours, of each trigger
 max_concurrent_runs = 5 # the most claude processes at one time, 1 to 16
 retriage_hours = 24 # a PR with a new head gets an automatic run at most once in this time
 # The GitHub writes, 0 (off) or 1 (on). They need a GitHub App.

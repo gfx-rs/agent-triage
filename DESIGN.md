@@ -118,7 +118,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | A review request of the bot does not count as one of a person ("Sync")                                                           | `triage.facts.row`, `triage.assigner`                 | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules`                                                                                                                                                           |
 | Each GitHub write is off at the start, also in an old database ("Settings")                                                      | `config/triage.toml`, `triage.assigner.init`          | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off`                                                                                                                                                                                                                      |
 | No child process gets the login secrets or the key of the GitHub App in its environment ("Processes")                            | `triage.cli.main`                                     | `test_cli::test_no_child_process_gets_a_secret`                                                                                                                                                                                                                                                                                   |
-| Run budget and `max_concurrent_runs` ("Runs")                                                                                    | `triage.daemon`                                       | `test_daemon::test_budget_stops_retry_and_head_runs`, `test_daemon::test_first_runs_have_no_budget_and_max_runs_stops`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_budget_counts_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`           |
+| Runs a day and `max_concurrent_runs` ("Runs")                                                                                    | `triage.store.day_runs`, `triage.daemon`              | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`           |
 | Usage limits ("Runs")                                                                                                            | `triage.store.usage_holds`, `triage.daemon`           | `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run`                                                                                                                                           |
 | The web UI starts no run and names no `Writer`: "Triage now" writes a `request` row and wakes the loop ("Processes")             | `triage.web`                                          | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_writer`, `test_web::test_run_request`                                                                                                                                                                                                                                 |
 | Public pages show only the public view ("Public view")                                                                           | `triage.web.views.public_pr`, `public_boards`         | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`                                                                                                                                                                                               |
@@ -177,9 +177,9 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 - The default token. Without a GitHub App and without `GH_READ_TOKEN`, the overseer prints a warning
   and the tools get `GH_TOKEN`, `GITHUB_TOKEN` or the token of `gh`, which can possibly write. A
   token with public read access only is safer.
-- First runs have no budget, so each new PR costs one model run, also from a user who opens many
-  PRs. First runs sort before `retry` and `head` runs, so many new PRs delay the re-runs. The daemon
-  does not sleep while first runs are due, so only `max_concurrent_runs` bounds their rate.
+- A user who opens many PRs can use up the runs of a day: each new PR gets a first run, and first
+  runs go before `retry` and `head` runs. Then the requests of maintainers wait too.
+- A stolen maintainer session can raise the limits of the runs. The audit log shows it.
 - `overlapping_prs` is as fresh as the last facts refresh. `triage run` on a database that no poll
   filled has no overlapping PRs.
 - A steered model can drop each path label of the PR, and add each free tag, which is each
@@ -308,7 +308,7 @@ of the daemon for the row of a run whose end could not be written.
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `serve [--host H] [--port N] [--dev-login LOGIN] [--web-only]` | The service: the web UI, and a loop of a poll, the assigner steps and a sleep. `--web-only` has no loop, and makes no model run and no GitHub write.                    |
 | `poll [--max-runs N] [--max-concurrent-runs N]`                | One poll, and no assigner step. `--max-runs N` (0 or more) makes at most N runs of any trigger. `--max-concurrent-runs N` (1 to 16) replaces the setting for this poll. |
-| `run <owner/name> <n> [--dry-run]`                             | Refreshes one PR's facts and makes one `manual` run on it, with no due or budget check.                                                                                 |
+| `run <owner/name> <n> [--dry-run]`                             | Refreshes one PR's facts and makes one `manual` run on it, with no check of the due rule or the runs a day.                                                             |
 | `labels`                                                       | Prints each label whose description on GitHub is not the one of the config. It takes no lock.                                                                           |
 | `docs`                                                         | Brings the doc store up to date. It takes no lock and no GitHub token.                                                                                                  |
 
@@ -331,8 +331,8 @@ The daemon runs the assigner steps (`triage.assigner.sync`, then
 `triage.assigner.scheduled_dispatches`) after steps 2 and 3. As these can take hours, it refreshes
 the PR facts again first; if that fails, it skips the assigner steps. A failure in step 2 or 3 is
 logged and does not skip the assigner steps. A failed refresh is logged and skips the rest of that
-loop. Then the loop sleeps `poll_minutes` or until a wake: also when the run budget or the usage
-limits stop step 3, and when the refresh or step 3 raised.
+loop. Then the loop sleeps `poll_minutes` or until a wake: also when a limit holds the runs of step 3,
+and when the refresh or step 3 raised.
 
 The daemon checks in at the start of each step, at each run that it hands out, at the sleep and when
 it stops (`daemon.checker`): it writes the step, the time, the time when the next check-in is due
@@ -388,7 +388,7 @@ A poll logs the count of the changed PRs before the facts refresh of a repositor
 the reads after it; a header with the open PRs, the due runs by trigger, a run limit that stops
 some, and the state of the usage limits; a start and an end line for each run (a failed run ends at
 `WARNING`); at most each `daemon.PROGRESS_SECONDS` (60), the runs in progress; each change of the
-usage limits' state; a stop of the run budget; and, if it made runs, the count of each end state.
+usage limits' state; a stop at the runs a day; and, if it made runs, the count of each end state.
 The daemon logs each scheduled dispatch, with its picks, and each sleep.
 
 ### Errors
@@ -463,24 +463,22 @@ Due runs go in this order: by trigger (`manual`, `first`, `retry`, `head`), then
 most `max_concurrent_runs` (a setting) runs at one time, so at most that many `claude` processes
 run. The poll reads the setting and the due runs before each hand-out, so a change of the setting
 applies at the next run start, and a new request goes next: with a free worker, it starts in some
-seconds (`daemon.REQUEST_SECONDS`). After a spent run budget, a request waits for the next poll. The
-poll ends when no due run is left and none is in flight. It makes one run of a PR, and one more for each request, so a failed run is
-tried again in the next poll. `--max-runs` counts the runs handed out. Two runs, or a run and
-`triage run --dry-run`, can use the same mirror: an `flock` of `<mirror>.lock` lets one fetch (and
-the resolve of the ref that it fetched) into it at a time. The holder first deletes the old lock files
-of git in the mirror, which a power loss can leave (`git.STALE_LOCK`). The model process runs outside
-that lock.
+seconds (`daemon.REQUEST_SECONDS`). While a limit holds the runs, a request waits. The poll ends when
+no due run is left and none is in flight. It makes one run of a PR, and one more for each request, so
+a failed run is tried again in the next poll. `--max-runs` counts the runs handed out. Two runs, or a
+run and `triage run --dry-run`, can use the same mirror: an `flock` of `<mirror>.lock` lets one fetch
+(and the resolve of the ref that it fetched) into it at a time. The holder first deletes the old lock
+files of git in the mirror, which a power loss can leave (`git.STALE_LOCK`). The model process runs
+outside that lock.
 
-### Run budget
+### Runs a day
 
-`max_runs_per_hour` and `max_runs_per_day` limit abuse through repeated runs. The budget limits and
-counts only `retry` and `head` runs. Before it hands out each of them, the overseer counts the
-`retry` and `head` rows of `run` that started in the last hour and in the last 24 hours, less the
-failed runs with the error `interrupted` or `cli: `, plus the `retry` and `head` runs that this poll
-handed out and that have no row yet. If either count is at its limit, the poll makes no more runs
-(each later due run is `retry` or `head` too) and logs the counts. `first` runs have no budget and
-do not count: their bound is one per PR, because a failed first run makes the PR's next run a
-`retry`. `manual` runs (of `triage run` and of requests) have no budget and do not count.
+`max_runs_per_day` (a setting) limits the runs of all triggers in the last 24 hours. Before a poll
+hands out each run, it counts the rows of `run` that started in that time, less the failed runs with
+the error `interrupted` or `cli: ` (a restart or a lost login must not use up the day), plus the runs
+that this poll handed out and that have no row yet (`store.day_runs`). At the limit, the poll makes no
+more runs and logs the count. A `request` row stays, and a later poll makes its run first. `run`
+counts, but the limit does not stop it.
 
 ### Usage limits
 
@@ -1355,8 +1353,8 @@ box to filter them.
 
 The header of each maintainer page has a button with the step and the count of the first loop that
 works, else "Idle", and warns of a daemon that is overdue, stopped or not started, of each job whose
-last try raised, and of runs that a usage limit holds. Its panel has each loop, the model runs, the
-Claude limits and the newest 8 lines. While the tab is visible, the script fetches `GET
+last try raised, and of runs that a limit holds. Its panel has each loop, the model runs, the runs a
+day, the Claude limits and the newest 8 lines. While the tab is visible, the script fetches `GET
 /activity?after=<id of the newest line it has>`: each second while a loop works, the panel is open
 or the page is `/log`, else each 5 s. If a fetch fails, the button says "Not connected", and the
 script tries again each 5 s. After a 4xx answer, such as when the session ended, it stops: more
@@ -1408,11 +1406,11 @@ fetches would use up the rate limit of a visitor.
 A setting change is valid only if the value is a finite number, each share is at least 0,
 `queue_limit` is an integer from 0 to 50, `dispatch_hour` is an integer from 0 to 23, `expire_days`
 is an integer from 0 to 3650, `max_session_percent` and `max_weekly_percent` are integers from 1 to
-100, `max_concurrent_runs` is an integer from 1 to 16 (`config.MAX_CONCURRENT_RUNS`, the size of the
-pool of run threads), `retriage_hours` is an integer from 1 to 8760, `write_labels` and
-`write_label_descriptions` are 0 or 1, `size_floor` is from 0 to 1, each other setting is above 0,
-and `author_floor` is at most 1. `triage.assigner.limit`
-gives these limits, and the form fields take their `min`, `max` and `step` from it. A change of
+100, `max_runs_per_day` is an integer from 0 to 1000, `max_concurrent_runs` is an integer from 1 to 16
+(`config.MAX_CONCURRENT_RUNS`, the size of the pool of run threads), `retriage_hours` is an integer
+from 1 to 8760, `write_labels` and `write_label_descriptions` are 0 or 1, `size_floor` is from 0 to
+1, each other setting is above 0, and `author_floor` is at most 1. `triage.assigner.limit` gives
+these limits, and the form fields take their `min`, `max` and `step` from it. A change of
 `queue_limit` does not change the limit of a reviewer who has a row. A POST takes a number as text
 of at most 9 digits before and after the point.
 
@@ -1438,9 +1436,9 @@ answer is 429. Static files and unknown paths do not count.
 in `var/triage.sqlite`: maintainers change them in the web UI, and the audit log keeps each change.
 The settings are the keys of `[defaults]` (`config.SETTINGS`: the category shares, the factor
 settings, `queue_limit`, `dispatch_hour`, `expire_days`, `max_session_percent`,
-`max_weekly_percent`, `max_concurrent_runs`, `retriage_hours`, `write_labels` and
-`write_label_descriptions`) and each reviewer's queue limit, time zone, schedule, pause, theme, "Inherit assignments" and "Apply
-assignments to GitHub". `[defaults]` and `[[reviewer]]` give their start values; a pause starts as
+`max_weekly_percent`, `max_runs_per_day`, `max_concurrent_runs`, `retriage_hours`, `write_labels` and
+`write_label_descriptions`) and each reviewer's queue limit, time zone, schedule, pause, theme,
+"Inherit assignments" and "Apply assignments to GitHub". `[defaults]` and `[[reviewer]]` give their start values; a pause starts as
 on, a schedule as `daily`, a theme as `system`, and "Inherit assignments" and "Apply assignments to
 GitHub" as off. A page with no maintainer (the public view) and the 404 of an unknown path use
 `system`. `README.md`, "What you can change", maps each file to what it controls, and `README.md`,
@@ -1460,8 +1458,6 @@ with `name`, `slug`, `package` and `tag`), `[[reviewer]]` (`login`, `id`, `write
 | `readable`                | the slugs of `[[repo]]` | The repositories that the GitHub tools can read.                |
 | `poll_minutes`            | 10                      | The daemon's sleep.                                             |
 | `docs_hours`              | 24                      | See "Doc store".                                                |
-| `max_runs_per_hour`       | 10                      | See "Run budget".                                               |
-| `max_runs_per_day`        | 60                      | See "Run budget".                                               |
 | `max_failures`            | 3                       | See "Runs".                                                     |
 
 `[web]` has `base_url` (`TRIAGE_BASE_URL` replaces it), `github_client_id`

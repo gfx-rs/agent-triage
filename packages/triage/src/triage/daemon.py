@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 
@@ -20,8 +20,6 @@ log = logging.getLogger(__name__)
 
 # The run order of the triggers. A `manual` run of the daemon comes from a `request` row.
 TRIGGER_RANK = {"manual": 0, "first": 1, "retry": 2, "head": 3}
-# The triggers that the run budget limits and counts.
-BUDGETED = ("retry", "head")
 # The age of the last usage read at which the daemon reads it again before a run.
 USAGE_REREAD = timedelta(seconds=30)
 # The longest time in seconds that `make_runs` blocks. Python runs the handler of a SIGINT that a
@@ -47,39 +45,6 @@ def interrupt(db: sqlite3.Connection) -> None:
             "UPDATE run SET status = 'failed', error = ?, finished_at = ? WHERE status = 'running'",
             (store.INTERRUPTED, store.ts(store.now())),
         )
-
-
-def budget(
-    db: sqlite3.Connection,
-    cfg: Config,
-    now: datetime,
-    handed: Sequence[str] = (),
-    last_id: int | None = None,
-) -> str | None:
-    """Return the run counts if a count is at its limit, else None.
-
-    Only runs with a trigger of `BUDGETED` count, less the runs that
-    `store.is_interrupted_or_cli_error` matches. `handed` holds the start times (`store.ts`) of the
-    budgeted runs that this poll handed out. Rows with an id over `last_id` are of these runs, so
-    they do not count again.
-    """
-    day_start, hour_start = store.ts(now - timedelta(days=1)), store.ts(now - timedelta(hours=1))
-    query = (
-        "SELECT id, status, error, started_at FROM run WHERE started_at >= ?"
-        f" AND trigger IN ({', '.join('?' * len(BUDGETED))})"
-    )
-    rows = db.execute(query, (day_start, *BUDGETED)).fetchall()
-    old = [r for r in rows if last_id is None or r["id"] <= last_id]
-    started = [r["started_at"] for r in old if not store.is_interrupted_or_cli_error(r)]
-    started += [t for t in handed if t >= day_start]
-    hour = sum(t >= hour_start for t in started)
-    day = len(started)
-    if hour < cfg.max_runs_per_hour and day < cfg.max_runs_per_day:
-        return None
-    return (
-        f"{hour} retry and head runs in the last hour (limit {cfg.max_runs_per_hour}),"
-        f" {day} in the last 24 hours (limit {cfg.max_runs_per_day})"
-    )
 
 
 def usage_hold(db: sqlite3.Connection, now: datetime) -> str | None:
@@ -254,11 +219,12 @@ def make_runs(
     run, and one more for each request. Hand out at most `max_runs` runs, or no limit if None, with
     at most the `max_concurrent_runs` setting in flight, or `parallel` if given. A change of the
     setting applies at the next hand-out. First delete the `request` rows of PRs that are not open:
-    they never run. No run starts while the usage limits hold the runs (`usage_hold`). Before each
-    run, call `read_usage(False)` if given (see `usage_reader`). After an error that is not
-    `classify.Failed`, hand out no more runs, wait for the runs in flight, and raise the error of
-    this thread, else the first error of a run in hand-out order. An error of this thread that is
-    not an `Exception`, such as Ctrl-C, sets `claude.STOP`, which stops the runs in flight.
+    they never run. No run starts while the usage limits (`usage_hold`) or the runs a day
+    (`store.day_runs`) hold the runs. Before each run, call `read_usage(False)` if given (see
+    `usage_reader`). After an error that is not `classify.Failed`, hand out no more runs, wait for
+    the runs in flight, and raise the error of this thread, else the first error of a run in
+    hand-out order. An error of this thread that is not an `Exception`, such as Ctrl-C, sets
+    `claude.STOP`, which stops the runs in flight.
     """
     describe_labels(db, cfg, client, writer)
     apply_stored(db, cfg, client, writer)
@@ -267,9 +233,9 @@ def make_runs(
             "DELETE FROM request WHERE NOT EXISTS (SELECT 1 FROM pr WHERE pr.repo = request.repo"
             " AND pr.number = request.number AND pr.state = 'open')"
         )
-    # The rows with a higher id are of the runs of this call, which `budgeted` counts.
+    # The rows with a higher id are of the runs of this call, which `started` counts.
     last_id = db.execute("SELECT coalesce(max(id), 0) FROM run").fetchone()[0]
-    made, budgeted, errors, running = 0, [], [], set()
+    started, errors, running = [], [], set()
     # The hand-out index of each run, so that errors come in hand-out order.
     order = {}
     todo = due(db, cfg, store.now())
@@ -329,20 +295,18 @@ def make_runs(
                 now = store.now()
                 if _check_usage(db, now):
                     break
-                # Due runs are in `TRIGGER_RANK` order, so each run after a budgeted run is budgeted
-                # too. The check is here, in this thread, so that the runs in flight count.
-                if trigger in BUDGETED and (counts := budget(db, cfg, now, budgeted, last_id)):
-                    log.info("run budget spent: %s", counts)
+                day = store.day_runs(db, now, started, last_id)
+                if day["held"]:
+                    text = "runs held: %d in the last 24 hours (limit %d)"
+                    log.info(text, day["count"], day["limit"])
                     break
-                if max_runs is not None and made >= max_runs:
+                if max_runs is not None and len(started) >= max_runs:
                     break
-                made += 1
-                if trigger in BUDGETED:
-                    budgeted.append(store.ts(now))
+                started.append(store.ts(now))
                 slug, number = pr["repo"], pr["number"]
                 args = (cfg, client, read_token, writer, slug, number, trigger)
                 future = pool.submit(_run_one, *args)
-                order[future] = made
+                order[future] = len(started)
                 handed[future] = (slug, number, time.monotonic())
                 running.add(future)
             errors += _collect(running, 0, order, progress)[0]
@@ -354,13 +318,13 @@ def make_runs(
     for e in errors[1:]:
         if not isinstance(e, claude.Stopped):
             log.error("another error while the runs stopped: %r", e)
-    if made:
+    if started:
         query = "SELECT status, count(*) FROM run WHERE id > ? GROUP BY status"
         counts = dict(db.execute(query, (last_id,)).fetchall())
         text = ", ".join(f"{n} {status}" for status, n in sorted(counts.items())) or "no run row"
         log.info(
             "poll: %s in %s: %s",
-            store.count(made, "run"),
+            store.count(len(started), "run"),
             store.span(time.monotonic() - start),
             text,
         )

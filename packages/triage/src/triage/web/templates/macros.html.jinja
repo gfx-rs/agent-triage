@@ -81,7 +81,7 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 {% set down = daemon.status not in ("Sleeping", "Working") -%}
 <span data-activity="chip"{% if busy %} data-busy{% endif %}>
 {%- if down %}<span class="held">Daemon {{ daemon.status | lower }}</span> {% elif daemon.failed %}<span class="held">{% for name in daemon.failed %}{{ JOB[name] }}{{ ", " if not loop.last }}{% endfor %} failed</span> {% endif %}
-{%- if subscription and subscription.held %}<span class="held">Runs held</span> {% endif %}
+{%- if day_runs.held or (subscription and subscription.held) %}<span class="held">Runs held</span> {% endif %}
 {%- if busy %}{{ busy[0].step }} {{ progress(busy[0]) }}{% elif not down and not daemon.failed %}Idle{% endif -%}
 </span>
 {%- endmacro %}
@@ -102,6 +102,11 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 </li>
 {% endmacro %}
 
+{# The runs of the last 24 hours as a bar of their limit. #}
+{% macro day_runs_bar() -%}
+<svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ ([day_runs.count / day_runs.limit, 1] | min * 100) | round(1) if day_runs.limit else 100 }}" height="10"/></svg>
+{%- endmacro %}
+
 {# The loops, the model runs and the Claude limits. #}
 {% macro activity_panel() %}
 <div data-activity="panel">
@@ -115,9 +120,15 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 {{ activity_row(l) }}
 {% if loop.last %}</ul>{% endif %}
 {% endfor %}
-{% if subscription %}
-<h2><a href="/status#subscription">Claude</a>{% if subscription.held %} <span class="badge bad">Runs held</span>{% endif %}{% if subscription.stale %} <span class="badge warn">stale</span>{% endif %}</h2>
+<h2><a href="/status#subscription">Claude</a>{% if day_runs.held or (subscription and subscription.held) %} <span class="badge bad">Runs held</span>{% endif %}{% if subscription and subscription.stale %} <span class="badge warn">stale</span>{% endif %}</h2>
 <ul class="loops">
+<li>
+<b>Runs a day</b>
+<span class="muted">{% if day_runs.until %}next {{ soon(day_runs.until) }}{% endif %}</span>
+<span class="num">{{ day_runs.count }} of {{ day_runs.limit }}</span>
+{{ day_runs_bar() }}
+</li>
+{% if subscription %}
 {% for w in subscription.windows %}
 <li>
 <b>{{ w.label }}</b>
@@ -126,8 +137,8 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 <svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ w.used_percent | round(1) }}" height="10"/></svg>
 </li>
 {% endfor %}
-</ul>
 {% endif %}
+</ul>
 </div>
 {% endmacro %}
 

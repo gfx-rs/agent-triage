@@ -29,6 +29,7 @@ DEFAULTS = {
     "wait_cap": 3,
     "max_session_percent": 80,
     "max_weekly_percent": 90,
+    "max_runs_per_day": 100,
     "max_concurrent_runs": 5,
     "retriage_hours": 24,
     "write_labels": 0,

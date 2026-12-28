@@ -174,7 +174,9 @@ def main(argv: list[str] | None = None) -> None:
         metavar="N",
         help="make at most N runs at one time; replaces the setting",
     )
-    one = sub.add_parser("run", help="make one run on one PR, with no due or budget check")
+    one = sub.add_parser(
+        "run", help="make one run on one PR, with no check of the due rule or the runs a day"
+    )
     one.add_argument("repo")
     one.add_argument("number", type=int)
     one.add_argument(

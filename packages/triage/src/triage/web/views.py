@@ -57,6 +57,7 @@ SETTING_GROUPS = {
     "Model runs": (
         "max_session_percent",
         "max_weekly_percent",
+        "max_runs_per_day",
         "max_concurrent_runs",
         "retriage_hours",
     ),
@@ -83,6 +84,7 @@ LABELS = {
     "expire_days": "Days to take back",
     "max_session_percent": "Session limit (%)",
     "max_weekly_percent": "Weekly limit (%)",
+    "max_runs_per_day": "Runs a day",
     "max_concurrent_runs": "Parallel runs",
     "retriage_hours": "Hours between automatic runs of a PR",
     "write_labels": "Labels of PRs",
@@ -1325,8 +1327,8 @@ def daemon_jobs(db, cfg: Config, status: dict, system: dict, boards: list[dict],
     """The jobs of the daemon: the step, the last time and the next time of each.
 
     `status` is of `daemon_status`, and `system` of `system`. A job that is due waits for the next
-    loop. The runs wait for the reset of a usage limit that holds them, and the dispatches wait for
-    the first runs. Only a daemon that is "Sleeping" or "Working" has next times.
+    loop. The runs wait for the end of each limit that holds them, and the dispatches wait for the
+    first runs. Only a daemon that is "Sleeping" or "Working" has next times.
     """
     loop = status["next"]
     read = [f["at"] for f in freshness(db, cfg, now)]
@@ -1336,9 +1338,9 @@ def daemon_jobs(db, cfg: Config, status: dict, system: dict, boards: list[dict],
     later = [store.ts(d["at"]) for d in coming if not d["due"]]
     docs = status["docs_at"]
     docs_next = docs and store.ts(store.parse(docs) + timedelta(hours=cfg.docs_hours))
-    usage = subscription(db, now)
-    held = bool(usage and usage["held"])
-    runs_next = usage["until"] if held else loop
+    limits = (subscription(db, now), store.day_runs(db, now))
+    held = [x["until"] for x in limits if x and x["held"]]
+    runs_next = (None if None in held else max(held)) if held else loop
     if any(d["due"] for d in coming):
         dispatch_next = runs_next if system["waiting"]["first"] else loop
     else:
@@ -1350,7 +1352,7 @@ def daemon_jobs(db, cfg: Config, status: dict, system: dict, boards: list[dict],
             "last": run["at"],
             "next": runs_next if system["due"] else None,
             "due": system["due"],
-            "held": held,
+            "held": bool(held),
         },
         {
             "step": "dispatches",

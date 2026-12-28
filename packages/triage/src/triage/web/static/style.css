@@ -2150,7 +2150,7 @@ div.activity {
   color: var(--bad);
 }
 
-/* The use of the Claude subscription on `/status`. */
+/* The Claude limits on `/status`. */
 .subscription .stat span {
   display: block;
 }

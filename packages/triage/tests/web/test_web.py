@@ -41,6 +41,7 @@ DEFAULTS = {
     "wait_cap": 3,
     "max_session_percent": 80,
     "max_weekly_percent": 90,
+    "max_runs_per_day": 100,
     "max_concurrent_runs": 5,
     "retriage_hours": 24,
     "write_labels": 0,
@@ -2764,7 +2765,7 @@ def test_claude_subscription(client, github, db):
     log_in(client, github)
     body = client.get("/status").text
     assert "Not available: <code>poll</code> and the daemon read it with the CodexBar CLI" in body
-    assert 'href="/status#subscription"' not in body
+    assert "<b>0 of 100</b><span>Runs a day</span>" in body
     assert ">Idle</span></button>" not in body and "Daemon not started</span>" in body
     window = {"label": "<b>Fable</b>", "used_percent": 21, "window_minutes": 10080}
     window |= {"resets_at": None, "pace_stage": "behind", "pace_summary": "Lasts until reset"}
@@ -2786,9 +2787,10 @@ def test_claude_subscription(client, github, db):
         r'<b>([^<]+)</b>\n<span class="muted">(.*?)</span>\n<span class="num">([^<]+)<', panel
     )
     assert [(name, used) for name, _, used in rows] == [
-        *[("Session", "5%"), ("Weekly", "12.5%"), ("&lt;b&gt;Fable&lt;/b&gt;", "21%")]
+        ("Runs a day", "0 of 100"),
+        *[("Session", "5%"), ("Weekly", "12.5%"), ("&lt;b&gt;Fable&lt;/b&gt;", "21%")],
     ]
-    assert "resets <time" in rows[0][1] and rows[2][1] == ""
+    assert "resets <time" in rows[1][1] and rows[0][1] == rows[3][1] == ""
     add_usage(db, read_at="2026-12-17T11:00:00Z")
     body = client.get("/status").text
     assert '1 h ago</time> <span class="badge warn">stale</span>' in body
@@ -2985,6 +2987,42 @@ def test_usage_limits_show_why_runs_are_held(client, github, db):
         "UPDATE usage SET data = json_set(data, '$.windows[0].resets_at', ?)",
         (store.ts(datetime(2026, 12, 17, 11, tzinfo=UTC)),),
     )
+    assert "Runs held" not in client.get("/status").text
+
+
+def test_the_runs_a_day_show_why_runs_are_held(client, github, db, cfg):
+    log_in(client, github)
+    add_pr(db, 1)
+    add_pr(db, 2)
+    for hour in (9, 10, 11):
+        run = add_run(db, 1)
+        at = f"2026-12-17T{hour:02}:00:00Z"
+        db.execute("UPDATE run SET started_at = ? WHERE id = ?", (at, run))
+    assigner.set_settings(db, {"max_runs_per_day": 3}, "alice")
+    body = client.get("/status").text
+    held = (
+        "3 runs started in the last 24 hours, at or over the limit of 3; the next can start <time"
+    )
+    assert (
+        f'<span class="badge bad">Runs held</span> {held} datetime="2026-12-18T09:00:00Z">' in body
+    )
+    assert "<b>3 of 3</b><span>Runs a day</span>" in body
+    assert '<span class="held">Runs held</span>' in body.split("</button>")[0]
+    now = store.now()
+    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z")
+    status, system = views.daemon_status(db, now), views.system(db, cfg, now)
+    [job] = [j for j in views.daemon_jobs(db, cfg, status, system, [], now) if j["step"] == "runs"]
+    assert (job["held"], job["next"]) == (True, "2026-12-18T09:00:00Z")
+    # With both limits, the runs wait for the last end.
+    window = {"key": "primary", "label": "Session", "used_percent": 99, "window_minutes": 300}
+    window |= {"resets_at": "2026-12-17T15:00:00Z", "pace_stage": None, "pace_summary": None}
+    add_usage(db, windows=[window])
+    [job] = [j for j in views.daemon_jobs(db, cfg, status, system, [], now) if j["step"] == "runs"]
+    assert job["next"] == "2026-12-18T09:00:00Z"
+    assigner.set_settings(db, {"max_runs_per_day": 0}, "alice")
+    body = client.get("/status").text
+    assert "over the limit of 0." in body and "<b>3 of 0</b>" in body
+    assigner.set_settings(db, {"max_runs_per_day": 4, "max_session_percent": 100}, "alice")
     assert "Runs held" not in client.get("/status").text
 
 
