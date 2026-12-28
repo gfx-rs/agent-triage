@@ -44,6 +44,9 @@ MARKER = "===== triage:"
 # What `MARKER` becomes in text of the PR. It has no `=`, so no marker can form around it.
 DEFUSED = "~~~~~ triage:"
 
+# The last section of the message.
+END = f"{MARKER}end =====\n"
+
 CLASS_ORDER = {"source": 0, "test": 1, "generated": 2}
 # A path in C-style quotes, as git writes a path with a quote, a backslash or a control character.
 QUOTED = r'"(?:[^"\\]|\\.)*"'
@@ -379,7 +382,8 @@ def build(
 
     `pr` is its GraphQL node, `diff` the output of `build_diff`, `ci` the output of `ci_facts`,
     `overlap` the output of `overlapping`, and `trees` and `docs` the description of each tree
-    and doc that the tools can read. `referenced` is empty; `classify.prepare` fills it.
+    and doc that the tools can read. `referenced` and `earlier_findings` are empty;
+    `classify.prepare` fills them.
     """
     omitted = diff["omitted"]
     listed = [f for f in omitted if len(f["path"]) <= PATH_CHARS]
@@ -412,6 +416,7 @@ def build(
             "omitted": listed[:PATH_LIMIT],
             "omitted_count": len(omitted),
         },
+        "earlier_findings": [],
     }
 
 
@@ -429,6 +434,19 @@ def _section(kind: str, meta: dict | None = None, text: str = "") -> str:
     if text and not text.endswith("\n"):
         text += "\n"
     return f"{head} =====\n{text}"
+
+
+def earlier_findings(findings: list[dict]) -> str:
+    """Return a section for each finding of `store.last_findings`, with an `id` from 1."""
+    keys = ("head", "path", "line", "blocking")
+    return "".join(
+        _section(
+            "earlier-finding",
+            {"id": n} | {k: f[k] for k in keys},
+            f"{f['title']}\n{f['text']}",
+        )
+        for n, f in enumerate(findings, 1)
+    )
 
 
 def message(doc: dict) -> str:
@@ -458,5 +476,5 @@ def message(doc: dict) -> str:
             parts.append(_section("thread-comment", meta, c["body"]))
     for f in diff["files"]:
         parts.append(_section("file", {"path": f["path"], "class": f["class"]}, f["patch"]))
-    parts.append(_section("end"))
-    return store.clean("".join(parts))
+    parts.append(earlier_findings(doc["earlier_findings"]))
+    return store.clean("".join(parts) + END)

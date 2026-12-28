@@ -281,7 +281,8 @@ def test_build_shape(cfg):
     doc = document.build(cfg, make_repo(), pr, diff, ci, overlap, trees, docs)
     assert doc["diff"]["omitted"] == [omitted[1]] and doc["diff"]["omitted_count"] == 2
     keys = {"pr", "overlapping_prs", "referenced", "trees", "docs", "body", "conversation", "diff"}
-    assert set(doc) == keys and doc["referenced"] == []
+    assert set(doc) == keys | {"earlier_findings"}
+    assert doc["referenced"] == doc["earlier_findings"] == []
     assert document.build(cfg, make_repo(), pr_node(), diff, ci, [], {}, {})["body"] == "Fix."
 
 
@@ -435,8 +436,15 @@ def message_doc(cfg, text="t", path="core/a.rs", pr=None) -> dict:
     return document.build(cfg, make_repo(), pr, diff, {"state": None}, [], {}, {})
 
 
+def earlier(text="t", path="core/a.rs") -> dict:
+    """A finding of the last run, as `store.last_findings` gives it."""
+    place = {"path": path, "line": 3, "blocking": True, "confidence": "high"}
+    return {"title": text, "text": text, "head": "a" * 40} | place
+
+
 def test_message_sections(cfg):
     doc = message_doc(cfg)
+    doc["earlier_findings"] = [earlier(), earlier() | {"path": None, "line": None}]
     facts = {
         "pr": doc["pr"],
         "overlapping_prs": [],
@@ -461,6 +469,10 @@ def test_message_sections(cfg):
         ' "comment_count": 1, "last_author": "eve"} =====\n'
         '===== triage:file {"path": "core/a.rs", "class": "source"} =====\n'
         "diff --git a/core/a.rs b/core/a.rs\n@@ -1 +1 @@\n-a\n+t\n"
+        f'===== triage:earlier-finding {{"id": 1, "head": "{"a" * 40}", "path": "core/a.rs",'
+        ' "line": 3, "blocking": true} =====\nt\nt\n'
+        f'===== triage:earlier-finding {{"id": 2, "head": "{"a" * 40}", "path": null,'
+        ' "line": null, "blocking": true} =====\nt\nt\n'
         "===== triage:end =====\n"
     )
 
@@ -493,6 +505,7 @@ def test_only_section_headers_start_with_the_marker(cfg):
     doc["trees"], doc["docs"] = {"base": hostile}, {"spec": hostile}
     doc["referenced"] = [{"repo": "o/r", "number": 3, "kind": "issue", "title": hostile}]
     for doc in docs:
+        doc["earlier_findings"] = [earlier(hostile, hostile)]
         text = document.message(doc)
         # `splitlines` breaks at each line break of Unicode, also inside the facts JSON.
         headers = [line for line in text.splitlines() if line.startswith(document.MARKER)]

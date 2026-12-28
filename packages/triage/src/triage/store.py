@@ -282,6 +282,19 @@ def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Ro
     return db.execute(query, (repo, number)).fetchone()
 
 
+def last_findings(db: sqlite3.Connection, repo: str, number: int) -> list[dict]:
+    """Return the findings of the newest `ok` run of a PR that is `reviewed` (`PUBLIC`), on any
+    head. Each has the commit of that run as `head`.
+    """
+    query = (
+        f"SELECT head_sha, output, {PUBLIC} FROM run"
+        " WHERE repo = ? AND number = ? AND status = 'ok' AND reviewed ORDER BY id DESC"
+    )
+    run = db.execute(query, (repo, number)).fetchone()
+    findings = json.loads(run["output"])["findings"] if run else []
+    return [f | {"head": run["head_sha"]} for f in findings]
+
+
 def clean(text: str) -> str:
     """Return `text` with each lone surrogate as `?`, so that SQLite can store it."""
     return text.encode("utf-8", "replace").decode()

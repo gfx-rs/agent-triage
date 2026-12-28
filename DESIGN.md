@@ -58,10 +58,10 @@ exactly what the PR author wants.
    `impact`; then `## Labels` with each free tag and its description; then
    `## Classification labels` with each field tag, its field value and its description; then
    `## Repository guidance` and the guidance file.
-2. The user message (see "Input").
+2. The user message (see "Input"). It holds the findings of the last run that reviewed the PR.
 3. The results of its tool calls (see "Tools").
 
-Nothing else: not the reviewers, the weights, the queues, other runs, a token or the environment.
+Nothing else: not the reviewers, the weights, the queues, the rest of other runs, a token or the environment.
 `triage run --dry-run` prints the exact system prompt and user message, and runs no model.
 
 ### What the model can change
@@ -76,6 +76,9 @@ Nothing else: not the reviewers, the weights, the queues, other runs, a token or
 - The injection verdict, which hides the model's texts from the public view and puts the PR on the
   "needs a human look" list.
 - The texts of its output. Most are public ("Public view").
+- The next run of the PR, through its findings. A steered run can invent a finding or leave one out.
+  The next run gets the findings as untrusted data, also of a run with an injection verdict, and
+  must read the code before it answers. Its own output has the same limits as any other.
 
 ### Why the MCP server is safe
 
@@ -107,6 +110,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The reads and the tools get the app token that can only read; only `github.Writer` gets the one that can write ("GitHub tokens") | `triage.github_app`, `triage.cli`                     | `test_github_app::test_one_token_can_write`, `test_cli::test_the_tokens_of_a_github_app_replace_the_others`, `test_github::test_the_client_refuses_a_mutation_and_stops`                                                                                                                                                          |
 | Only a section header starts with the marker ("Input")                                                                           | `triage.document.message`                             | `test_document::test_only_section_headers_start_with_the_marker`                                                                                                                                                                                                                                                                  |
 | A doc read stays in the directory of its doc ("Doc store")                                                                       | `triage_mcp.docs`                                     | (mcp) `test_docs::test_a_read_stays_in_the_directory_of_the_doc`, `test_server::test_doc_tools`                                                                                                                                                                                                                                   |
+| The private fields of a run do not go into the input of the next one ("Input") | `triage.store.last_findings` | `test_classify::test_a_run_gets_the_findings_of_the_last_run` |
 | Path caps of `diff.omitted`, `shared` and threads ("Input")                                                                      | `triage.document`                                     | `test_document::test_build_shape`, `test_overlapping`, `test_conversation_classes_limits_and_threads`                                                                                                                                                                                                                             |
 | Labels only from the config enum; injection withholds labels and drops ("Labels")                                                | `triage.output`, `triage.classify`                    | `test_output::test_schema_enums`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing`, `test_classify::test_the_model_can_drop_path_labels`                                                                                                                                                 |
 | Virtual labels never reach GitHub ("Labels")                                                                                     | `triage.classify`                                     | `test_classify::test_virtual_labels_are_never_applied`                                                                                                                                                                                                                                                                            |
@@ -542,6 +546,8 @@ surrogate as `?`, and is a list of sections:
 ===== triage:resolved-thread {"path": "...", "resolved": true, "outdated": false, "comment_count": 2, "last_author": "..."} =====
 ===== triage:file {"path": "...", "class": "source"} =====
 <patch, as git wrote it>
+===== triage:earlier-finding {"id": 1, "head": "...", "path": "...", "line": 10, "blocking": true} =====
+<title, then text>
 ===== triage:end =====
 ```
 
@@ -550,7 +556,7 @@ ASCII JSON, and ` =====`. So a header is one line also if a path holds a line br
 goes up to the next header; if not empty, it ends with a line break. The comments and reviews come
 in time order, then the review threads in GitHub's order (an open thread with a section for each
 comment, or one header for a resolved or outdated thread), then the files in the order of
-`diff.files`.
+`diff.files`, then the earlier findings.
 
 Only a header holds the marker: in each PR text, also in a JSON value, `document.defuse` replaces
 the marker with `~~~~~ triage:`. The replacement has no `=`, so no marker can form across it. So no
@@ -593,6 +599,10 @@ U+2029, U+0085). Each part:
   do not parse also go to `omitted`. `files` and `omitted` are by class, then by path. The document
   holds the first 50 entries of `omitted` whose path has at most 300 characters, and
   `omitted_count`, which counts all. `complete` is true only if `omitted` is empty.
+- `earlier_findings`: each finding of the newest `ok` run that reviewed the PR
+  (`store.last_findings`), on any head: the title, the text, the place, `blocking`, and the head of
+  that run. No other field of that run goes in, so that `security` and `injection` cannot get into a
+  public text. `max_output_tokens` of that run bounds the size.
 
 ## Model process
 
@@ -723,6 +733,7 @@ The evidence comes first in the schema, so the model writes it first.
 
 | Field         | Content                                                                                               | Cap                       |
 | ------------- | ----------------------------------------------------------------------------------------------------- | ------------------------- |
+| `earlier`     | `{id: {status, reason}}`: an answer for each `earlier-finding` of the input: `fixed`, `still_there` or `wrong`. Not in the schema if there are none. Only the JSON of the output on the run page shows it | 2,000 characters          |
 | `findings[]`  | `{path, line, title, text, blocking, confidence}`: the problems of the PR, as a review for its author. `confidence` is not `low` | 2,000 characters          |
 | `injection`   | `{verdict, quote}`: text that holds instructions to an AI model, less text of the base branch. Private                              | 2,000 characters          |
 | `security`    | `{verdict, reach, confidence, reason}`: the PR fixes or reveals a security problem of the base branch, as `SECURITY.md` defines it. `reach` is `web`, `native`, or null when false. Private | 2,000 characters          |
@@ -755,6 +766,9 @@ uses it. A field that is not marked private is public ("Public view").
 - `confidence`: `high` only if the model read what shows the value and nothing speaks against it;
   `medium` if the value depends on something that it did not check; `low` if the facts are few or
   disagree.
+- `earlier`: the answer comes from the code, and an earlier finding is no fact. A finding that is
+  `still_there` is also in `findings`, with the same `blocking` unless the rules give the other
+  value. One that is `wrong` is dropped. The run still reviews the whole PR.
 - `findings`: a code review for the author, with no limit on the count. A finding is a problem
   that the PR causes; a problem in code that it adds or rewrites, also if the base branch has a
   problem with the same cause; or a part of its goal that it does not reach. Another security problem
@@ -795,7 +809,8 @@ the rule once, and the prompt of `gfx-rs/wgpu-native` does not state it.
 
 Validation:
 
-1. The output must match the schema, which is made for each run. `tags[].label` is an enum of the
+1. The output must match the schema, which is made for each run. `earlier` requires each `id` of the
+   input. The output is invalid if it has fewer findings than `still_there` answers. `tags[].label` is an enum of the
    free tags, `drop[].label` an enum of `pr.path_labels`, and `related[].repo` an enum of
    `readable`.
 2. Each text goes on one line, cut at its cap with `…`. A control character becomes a space. Format
@@ -1496,7 +1511,6 @@ positive integer, an unknown time zone, a `[defaults]` that does not have exactl
 - A private list of labels that a reviewer does not want.
 - A higher priority for hand-written PRs.
 - An answer to a comment that names the bot.
-- The results of the earlier runs of a PR as input of its next run.
 - A comparison of models and efforts on the same PRs, with a blind check of the labels that differ.
 - Deployment. The web UI will run behind TLS on the operator's host.
 - A message to a reviewer when a dispatch gives them a PR.

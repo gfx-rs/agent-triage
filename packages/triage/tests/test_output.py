@@ -61,6 +61,26 @@ def test_a_repository_with_impact_has_no_webgpu_field():
     assert output.validate(output_value(), schema, doc(), set())[0] is None
 
 
+def test_each_earlier_finding_needs_an_answer():
+    schema = output.schema(make_repo(), READABLE, PATHS, 2)
+    assert list(schema["properties"])[:2] == schema["required"][:2] == ["earlier", "findings"]
+
+    def check(findings, **statuses):
+        answers = {n.removeprefix("f"): {"status": s, "reason": "r"} for n, s in statuses.items()}
+        raw = output_value(earlier=answers, findings=findings)
+        return output.validate(raw, schema, doc(), set())[:2]
+
+    value, errs = check([finding()], f1="still_there", f2="wrong")
+    assert errs == [] and value["earlier"]["2"] == {"status": "wrong", "reason": "r"}
+    assert check([], f1="fixed", f2="wrong")[1] == []
+    assert check([], f1="fixed")[1] == ["earlier: '2' is a required property"]
+    assert check([], f1="fixed", f2="gone")[0] is None
+    assert output.validate(output_value(), schema, doc(), set())[0] is None
+    # A finding that is still there cannot go away.
+    missing = ["findings: an earlier finding that is still there is missing"]
+    assert check([finding()], f1="still_there", f2="still_there") == (None, missing)
+
+
 def test_validate_keeps_valid_output():
     value, errs, cuts = validate(output_value())
     assert (value, errs, cuts) == (output_value(), [], [])

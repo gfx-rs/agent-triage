@@ -10,7 +10,19 @@ import pytest
 
 from conftest import SLUG, add_pr, commit, make_repo, output_value, pr_node, set_writes
 from conftest import git as git_cmd
-from triage import classify, claude, config, docs, git, github, github_app, output, store, usage
+from triage import (
+    classify,
+    claude,
+    config,
+    docs,
+    document,
+    git,
+    github,
+    github_app,
+    output,
+    store,
+    usage,
+)
 from triage.config import Pin, Tag
 from triage_mcp.github import URL, GraphQLError, RateLimited
 from triage_mcp.server import Context, Tree
@@ -283,6 +295,35 @@ def test_run_stores_the_run(cfg, db, work, setup):
         "duration_ms": 1200,
     }
     assert labels == [(SLUG, "PR_1", ["area: core", "bug", "type: bug"])]
+
+
+def test_a_run_gets_the_findings_of_the_last_run(cfg, db, setup):
+    answers, _, pr = setup
+    lost = {"path": "core/a.rs", "line": 1, "title": "No check", "text": "It panics."}
+    lost |= {"blocking": True, "confidence": "high"}
+    security = {"verdict": True, "reach": "web", "confidence": "high", "reason": "SECRET-1"}
+    private = {"security": security, "injection": {"verdict": True, "quote": "SECRET-2"}}
+    private["serious_fix"] = {"verdict": True, "confidence": "high", "reason": "SECRET-3"}
+    answers.append(([], result(output_value(findings=[lost], **private))))
+    run(db, cfg)
+    answers.append(([], claude.TaskError("Claude process timed out")))
+    with pytest.raises(classify.Failed):
+        run(db, cfg)
+    fixed = {"1": {"status": "fixed", "reason": "The check is there."}}
+    answers.append(([], result(output_value(earlier=fixed))))
+    run(db, cfg)
+    answers.append(([], result(output_value())))
+    run(db, cfg)
+    first, _, second, third = runs(db)
+    header = {"id": 1, "head": pr["headRefOid"], "path": "core/a.rs", "line": 1, "blocking": True}
+    section = f"===== triage:earlier-finding {json.dumps(header)} =====\nNo check\nIt panics.\n"
+    assert second["input"].endswith(section + document.END)
+    # The private fields of the last run are not in the input.
+    assert "SECRET" in first["output"] and "SECRET" not in second["input"]
+    assert json.loads(second["output"])["earlier"] == fixed
+    # Only the last run counts: it has no findings.
+    for row in (first, third):
+        assert "earlier-finding" not in row["input"] and '"earlier"' not in row["schema"]
 
 
 def test_injection_withholds_model_labels_and_the_setting_off_writes_nothing(cfg, db, setup):

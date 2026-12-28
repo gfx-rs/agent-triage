@@ -12,6 +12,7 @@ AUTHORSHIP = ["hand_written", "ai_assisted", "ai_written", "not_stated"]
 TYPES = ["bug", "enhancement"]
 CONFIDENCE = ["low", "medium", "high"]
 REACH = ["web", "native"]
+EARLIER = ["fixed", "still_there", "wrong"]
 
 # The caps of the texts, in characters. They are far above the length that the prompt asks for, so
 # they stop only runaway text.
@@ -36,13 +37,14 @@ _CONFIDENCE = {"enum": CONFIDENCE}
 _VERDICT = _object(verdict={"type": "boolean"}, confidence=_CONFIDENCE, reason={"type": "string"})
 
 
-def schema(repo: Repo, readable: list[str], path_labels: list[str]) -> dict:
+def schema(repo: Repo, readable: list[str], path_labels: list[str], earlier: int = 0) -> dict:
     """Return the output schema for a PR of `repo`. It has no length caps; `validate` cuts.
 
     The evidence (`findings`, `injection`, `security`, `related`) comes before the verdicts, so
     the model writes it first. `tags` holds free tags only, and `drop` only `path_labels`, the
     path labels of the PR. A finding has no `low` confidence. A repository with `impact` gets no
-    `webgpu` field.
+    `webgpu` field. `earlier` is the count of the earlier findings in the input: the field `earlier`
+    requires an answer for each, by its `id`, and is not in the schema if there are none.
     """
     labels = [t.label for t in repo.free_tags]
     tag_label = {"enum": labels} if labels else {"type": "string"}
@@ -94,6 +96,11 @@ def schema(repo: Repo, readable: list[str], path_labels: list[str]) -> dict:
         },
         summary={"type": "string", "minLength": 1},
     )
+    if earlier:
+        answer = _object(status={"enum": EARLIER}, reason=text)
+        answers = _object(**{str(n): answer for n in range(1, earlier + 1)})
+        value["required"].insert(0, "earlier")
+        value["properties"] = {"earlier": answers} | value["properties"]
     if repo.impact:
         value["required"].remove("webgpu")
         del value["properties"]["webgpu"]
@@ -143,6 +150,11 @@ def validate(
     if errs := errors(schema, raw):
         return None, errs, []
     v, cuts = copy.deepcopy(raw), []
+    earlier = v.get("earlier", {}).values()
+    if sum(e["status"] == "still_there" for e in earlier) > len(v["findings"]):
+        return None, ["findings: an earlier finding that is still there is missing"], []
+    for e in earlier:
+        e["reason"] = _cut(e["reason"], TEXT_CAP, "earlier.reason", cuts)
     for f in v["findings"]:
         clean_place(f, cuts)
         f["title"] = _cut(f["title"], TEXT_CAP, "finding.title", cuts)

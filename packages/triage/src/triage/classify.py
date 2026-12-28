@@ -334,8 +334,8 @@ def prepare(
     A PR that is not open fails, and a draft fails unless `draft` is true.
 
     `base` is the commit of the base branch that the fetch got. `docs` is the version of each doc
-    that the tools can read. The overlapping PRs come from the open `pr` rows of `db`; with no
-    `db`, there are none.
+    that the tools can read. The overlapping PRs come from the open `pr` rows of `db`, and the
+    earlier findings from its runs; with no `db`, there are none.
     """
     repo = cfg.repo(slug)
     activity.step("Read the PR")
@@ -379,6 +379,8 @@ def prepare(
         # The facts are complete without it, so an error of one PR leaves `referenced` empty.
         with github.of_one_pr(slug, number, "read of the referenced items"):
             doc["referenced"] = github.referenced(client, refs)
+    if db:
+        doc["earlier_findings"] = store.last_findings(db, slug, number)
     return {"pr": pr, "base": base, "context": context, "diff": diff, "doc": doc, "docs": versions}
 
 
@@ -462,7 +464,8 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
     # Before the run starts, so that an error of the token, less a read timeout, stores no run.
     token = read_token()
     system = system_prompt(cfg, repo)
-    schema = output.schema(repo, cfg.readable, doc["pr"]["path_labels"])
+    earlier = len(doc["earlier_findings"])
+    schema = output.schema(repo, cfg.readable, doc["pr"]["path_labels"], earlier)
     text = document.message(doc)
     state["run_id"] = run_id = _insert(
         db,

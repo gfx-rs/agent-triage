@@ -1,3 +1,4 @@
+import json
 import stat
 from datetime import timedelta
 from zoneinfo import ZoneInfo
@@ -65,6 +66,21 @@ def test_classification_is_the_newest_ok_run_on_any_head(db):
     add_run(db, status="failed")
     assert store.classification(db, SLUG, 1)["id"] == first
     assert [r["id"] for r in store.runs(db, SLUG, 1)] == [first, first + 1]
+
+
+def test_last_findings_are_of_the_newest_ok_run_that_reviewed_the_pr(db):
+    add_pr(db)
+    assert store.last_findings(db, SLUG, 1) == []
+
+    def reviewed(title, schema='{"blocking"}', **over):
+        output = json.dumps({"findings": [{"title": title}]})
+        return add_run(db, output=output, schema=schema, **over)
+
+    reviewed("a")
+    reviewed("b", head="o" * 40)
+    reviewed("c", schema="{}")
+    add_run(db, status="failed")
+    assert store.last_findings(db, SLUG, 1) == [{"title": "b", "head": "o" * 40}]
 
 
 def test_classification_prefers_the_current_head(db):

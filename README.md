@@ -17,8 +17,9 @@ The model gets three inputs, and nothing else:
 1. The system prompt: `config/prompt.md`, `config/prompt-webgpu.md` (not for wgpu-native), the
    tag descriptions of `config/triage.toml`, and the guidance file of the repository.
 2. One user message of sections: a JSON block of the PR facts and the names of the trees and docs
-   that the tools can read, then the body, each comment, review and thread, and the patch of each
-   file, as plain text. Only the header of a section can start with `===== triage:`.
+   that the tools can read, then the body, each comment, review and thread, the patch of each file
+   and the findings of the last run on the PR, as plain text. Only the header of a section can start
+   with `===== triage:`.
 3. The results of its tool calls: read-only git, doc and GitHub reads. The prompt tells it to read
    the code around the diff and to search GitHub for related PRs and issues in each run.
 
