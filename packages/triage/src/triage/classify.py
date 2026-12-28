@@ -388,7 +388,7 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
     p = prepare(db, cfg, client, slug, number, draft=trigger == "manual")
     pr, diff, doc = p["pr"], p["diff"], p["doc"]
     state["head_sha"] = pr["headRefOid"]
-    # Before the run starts, so that an error of the token stores no run.
+    # Before the run starts, so that an error of the token, less a read timeout, stores no run.
     token = read_token()
     system = system_prompt(cfg, repo)
     schema = output.schema(repo, cfg.readable, doc["pr"]["path_labels"])

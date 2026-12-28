@@ -1437,7 +1437,7 @@ svg .one {
   }
 }
 
-/* The order of a dispatch: the names and the bar of each step. */
+/* The order of a dispatch: the categories with their bar, then the formula of the weight. */
 
 ol.shares {
   clear: right;

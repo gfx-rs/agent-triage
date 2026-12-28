@@ -222,7 +222,8 @@ The session cookie is `Secure` only if the base URL starts with `https://`.
 ## How priority and assignment work
 
 Each pick draws a category by its share, from the categories that have a PR: maintainer 6/12, WebGPU
-bug 2/12, native bug 2/12, WebGPU enhancement 1/12, native enhancement 1/12. In a category, a PR has a chance in proportion to its weight:
+bug 2/12, native bug 2/12, WebGPU enhancement 1/12, native enhancement 1/12. In a category, a PR has
+a chance in proportion to its weight:
 
 `weight = size × author × concurrency × wait`
 
