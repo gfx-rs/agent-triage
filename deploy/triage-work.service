@@ -20,7 +20,7 @@ KillMode=mixed
 TimeoutStopSec=60
 # A model run that uses too much memory ends alone.
 OOMPolicy=continue
-MemoryMax=3G
+MemoryMax=1500M
 
 # `bwrap` makes the sandbox of the tools in this unit. So there is no RestrictNamespaces, and no
 # option that puts a mount below /proc.

@@ -1,26 +1,37 @@
 #!/bin/sh
-# Put a tag or a commit on this server. See README.md, "Deploy". Run it as root.
+# Put a tag, a branch or a commit on this server. See README.md, "Deploy". Run it as root.
 set -eu
 
 # A function, because the checkout replaces this file while the shell reads it.
 main() {
     cd /opt/triage/app
     git fetch --tags origin
-    git rev-parse --verify --quiet "$1^{commit}" >/dev/null
+    commit=$(git rev-parse --verify --quiet "origin/$1^{commit}" ||
+        git rev-parse --verify --quiet "$1^{commit}") || {
+        echo "$1 is not a tag, a branch or a commit" >&2
+        exit 1
+    }
 
     db=/var/lib/triage/db/triage.sqlite
+    git log -1 --oneline "$commit"
     echo "Model runs that this stops; they start again after the deploy:"
     runuser -u triage-work -- sqlite3 $db \
         "SELECT repo || '#' || number FROM run WHERE status = 'running'" || true
-    printf "Deploy %s? [y/N] " "$1"
+    printf "Deploy? [y/N] "
     read -r answer
-    [ "$answer" = y ]
+    [ "$answer" = y ] || { echo "Not deployed." >&2; exit 1; }
 
     systemctl stop triage-web triage-work
-    runuser -u triage-backup -- deploy/backup.sh "before-$1"
-    git checkout --quiet --detach "$1"
+    # The database of a new server is empty.
+    if [ -s $db ]; then
+        copy=before-$(date +%Y%m%dT%H%M%S)
+        runuser -u triage-backup -- deploy/backup.sh "$copy"
+        echo "The copy of the database is $copy."
+        find /var/backups/triage -name 'before-*' -mtime +30 -delete
+    fi
+    git checkout --quiet --detach "$commit"
     # The service users can read the Python of the system, not one that uv installs for root.
-    UV_PYTHON_DOWNLOADS=never uv sync --frozen --all-packages --no-dev --compile-bytecode
+    UV_PYTHON_PREFERENCE=only-system uv sync --frozen --all-packages --no-dev --compile-bytecode
     systemctl daemon-reload
     systemctl start triage-work triage-web
     # Not healthy until the first check-in of the daemon.

@@ -90,7 +90,7 @@ def test_the_kept_lines(monkeypatch):
             log.info("line %d", n)
     log.debug("a detail")
     logging.getLogger("triagex").error("another logger")
-    logging.getLogger("uvicorn.access").error("GET /")
+    logging.getLogger("uvicorn.access").error("%s %s %s", "127.0.0.1", "GET", "/")
     try:
         raise ValueError("boom")
     except ValueError:

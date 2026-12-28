@@ -9,7 +9,6 @@ import functools
 import logging
 import multiprocessing
 import signal
-import sqlite3
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping
@@ -103,7 +102,7 @@ def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) ->
                     if row["kind"] == "request" or row["subject"] in RUN_SETTINGS:
                         wake.set()
                 wait = WATCH_SECONDS
-            except sqlite3.Error:
+            except Exception:
                 log.exception("the watch of the database failed")
                 wait = WATCH_RETRY
         db.execute("DELETE FROM activity")

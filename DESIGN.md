@@ -1435,8 +1435,9 @@ of both, and the "Refresh" button.
 
 `triage.activity` keeps what each loop does now, and the newest `activity.LINES` (1,000) log lines, in
 memory. The watch copies each change to the tables `activity` and `log`, and the pages read these. A
-stop of the service clears `activity`. The loops are "Poll" (the daemon loop),
-"Push", "Refresh" (the button) and one "Run" for each model run in flight. A loop has the part of
+stop of the service clears `activity`. The loops are "Poll" (the daemon loop), "Push", "Refresh" (the
+button; only in `triage serve`, where the pages and the watch are one process) and one "Run" for each
+model run in flight. A loop has the part of
 its work that it does now, with the time since its start and, where one is known, the count of what
 is done: the PRs of a facts refresh, the due runs of a poll, the tool calls of a model run. The code
 gives them with `activity.step` and `activity.advance`, which find the loop in a context variable,
