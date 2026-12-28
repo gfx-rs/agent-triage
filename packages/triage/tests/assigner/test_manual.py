@@ -5,7 +5,6 @@ import pytest
 
 from triage import assigner, store
 from triage.assigner.tables import insert_assignment
-from triage.config import Reviewer
 
 
 def prs(add_pr, add_run, numbers, **over):
@@ -16,7 +15,7 @@ def prs(add_pr, add_run, numbers, **over):
 
 def rows(db):
     return [
-        (a["number"], a["reviewer"], a["source"], a["state"], a["end_reason"], a["partner_id"])
+        (a["number"], a["reviewer"], a["source"], a["state"], a["end_reason"])
         for a in db.execute("SELECT * FROM assignment ORDER BY id")
     ]
 
@@ -38,7 +37,7 @@ def test_give_back_blocks_until_unblock(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1])
     a = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
     assigner.give_back(db, a, "alice", now)
-    assert rows(db) == [(1, "alice", "manual", "ended", "given_back", None)]
+    assert rows(db) == [(1, "alice", "manual", "ended", "given_back")]
     assert audits(db)[-1] == (a, "alice", "given back by alice")
     # Back in the pool, but not for alice.
     assert [e["number"] for e in assigner.pool(db, cfg, now)] == [1]
@@ -53,42 +52,19 @@ def test_give_back_blocks_until_unblock(db, cfg, add_pr, add_run, now):
         assigner.unblock(db, "o/r", 1, "alice", "Bob", now)
 
 
-def test_give_back_of_a_co_makes_the_pick_wait(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1])
-    assigner.dispatch(db, cfg, "dan", "one_more", "dan", now, seed=1)
-    main, co = (a["id"] for a in db.execute("SELECT id FROM assignment ORDER BY id"))
-    assert rows(db)[1][1] == "alice"
-    assigner.give_back(db, co, "alice", now)
-    assert rows(db) == [
-        (1, "dan", "dispatch", "active", None, None),
-        (1, "alice", "co", "ended", "given_back", main),
-    ]
-    assert audits(db)[-1] == (
-        main,
-        "alice",
-        f"co-reviewer {co} ended as given_back, so it waits for a co-reviewer",
-    )
-    # alice gave it back, so her dispatch does not take it; Bob's does.
-    assigner.dispatch(db, cfg, "alice", "one_more", "alice", now, seed=1)
-    assert len(rows(db)) == 2
-    assigner.dispatch(db, cfg, "Bob", "one_more", "Bob", now, seed=1)
-    assert rows(db)[2][1:3] == ("Bob", "co")
-
-
 def test_clear_ends_all_but_human(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1, 2, 3])
     assigner.assign(db, cfg, "o/r", 2, "alice", "alice", now)
     with db:
         human = insert_assignment(db, {"repo": "o/r", "number": 3}, "Bob", "human", "t")
     assigner.dispatch(db, cfg, "dan", "one_more", "dan", now, seed=1)
-    assert assigner.clear(db, "alice", now) == 3
-    assert [r[:5] for r in rows(db)] == [
+    assert assigner.clear(db, "alice", now) == 2
+    assert rows(db) == [
         (2, "alice", "manual", "ended", "returned"),
         (3, "Bob", "human", "active", None),
         (1, "dan", "dispatch", "ended", "returned"),
-        (1, "alice", "co", "ended", "returned"),
     ]
-    assert {a[2] for a in audits(db)[-3:]} == {"cleared by alice"}
+    assert {a[2] for a in audits(db)[-2:]} == {"cleared by alice"}
     assert human not in {a[0] for a in audits(db)}
     # No reviewer is blocked from the cleared PRs.
     assert pool_of(db, cfg, now, "alice") == [1, 2]
@@ -107,15 +83,6 @@ def test_giving_a_pr_to_a_blocked_reviewer_clears_the_block(db, cfg, add_pr, add
     assigner.move(db, cfg, c, "Bob", "alice", now)
     assert audits(db)[-2] == (b, "alice", "block cleared: given to Bob by alice")
     assert [r[4] for r in rows(db)] == ["returned", "returned", None]
-
-
-def test_a_removed_co_reviewer_makes_the_pick_wait(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1])
-    assigner.dispatch(db, cfg, "dan", "one_more", "dan", now, seed=1)
-    assert rows(db)[1][1] == "alice"
-    cfg.reviewers[:] = [r for r in cfg.reviewers if r.login != "alice"]
-    assigner.sync(db, cfg, now)
-    assert [r[3:6] for r in rows(db)] == [("active", None, None), ("ended", "removed", 1)]
 
 
 def test_refusals(db, cfg, add_pr, add_run, now):
@@ -188,90 +155,10 @@ def test_a_reviewed_assignment_can_change(db, cfg, add_pr, add_run, now):
     # The review of alice is before the move, so it does not count for Bob.
     assigner.sync(db, cfg, later)
     assert rows(db) == [
-        (1, "Bob", "manual", "active", None, None),
-        (2, "alice", "manual", "ended", "given_back", None),
+        (1, "Bob", "manual", "active", None),
+        (2, "alice", "manual", "ended", "given_back"),
     ]
     assert [e["number"] for e in assigner.pool(db, cfg, later)] == [2]
-
-
-def test_move_adds_or_ends_the_co_reviewer(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1])
-    assigner.dispatch(db, cfg, "alice", "one_more", "alice", now)
-    # To dan, who has no write access: a co-reviewer with the most free slots, ties by login, and
-    # not alice, from whom the PR moved.
-    assigner.move(db, cfg, 1, "dan", "x", now)
-    assert rows(db) == [
-        (1, "dan", "dispatch", "active", None, 2),
-        (1, "Bob", "co", "active", None, 1),
-    ]
-    cfg.reviewers.append(Reviewer("eve", 4, write=False))
-    with pytest.raises(ValueError, match="eve has no write access, so cannot co-review"):
-        assigner.move(db, cfg, 2, "eve", "x", now)
-    # The co moves to alice; dan keeps the PR.
-    assigner.move(db, cfg, 2, "alice", "x", now)
-    assert [r[1] for r in rows(db)] == ["dan", "alice"]
-    with pytest.raises(ValueError, match="alice already has an assignment"):
-        assigner.move(db, cfg, 1, "alice", "x", now)
-    # To Bob, a write reviewer: the co ends, and only the audit row keeps the link to it.
-    assigner.move(db, cfg, 1, "Bob", "x", now)
-    assert rows(db) == [
-        (1, "Bob", "dispatch", "active", None, None),
-        (1, "alice", "co", "ended", "partner", 1),
-    ]
-    old, new = db.execute(
-        "SELECT old, new FROM audit WHERE subject = '1' ORDER BY id DESC"
-    ).fetchone()
-    assert json.loads(old)["partner_id"] == 2 and json.loads(new)["partner_id"] is None
-
-
-def test_move_resets_the_clock_of_the_partner(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1, 2])
-    assigner.set_settings(db, {"expire_days": 2}, "a")
-    cfg.reviewers.append(Reviewer("eve", 4, write=False))
-    assigner.init(db, cfg)
-    main = assigner.assign(db, cfg, "o/r", 1, "dan", "a", now)
-    co = assigner.assign(db, cfg, "o/r", 2, "dan", "a", now) + 1
-    later = now + timedelta(days=1.5)
-    # The main moves and its co stays; the co moves and its main stays.
-    assigner.move(db, cfg, main, "eve", "a", later)
-    assigner.move(db, cfg, co, "alice", "a", later)
-    since = [a["active_since"] for a in db.execute("SELECT * FROM assignment ORDER BY id")]
-    assert since == ["2026-12-19T00:00:00Z"] * 4
-    assigner.sync(db, cfg, now + timedelta(days=2.5))
-    assert [r[3] for r in rows(db)] == ["active"] * 4
-
-
-def test_move_and_assign_audit_the_partner_link(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1, 2])
-    a = assigner.assign(db, cfg, "o/r", 1, "dan", "x", now)
-    new = [json.loads(r[0]) for r in db.execute("SELECT new FROM audit WHERE kind = 'assignment'")]
-    assert [(n["id"], n["partner_id"]) for n in new] == [(a, a + 1), (a + 1, a)]
-    assigner.dispatch(db, cfg, "alice", "one_more", "alice", now)
-    assigner.move(db, cfg, a + 2, "dan", "x", now)
-    old, new = db.execute(
-        "SELECT old, new FROM audit WHERE subject = ? ORDER BY id DESC", (str(a + 2),)
-    ).fetchone()
-    assert (json.loads(old), json.loads(new)) == ({"partner_id": None}, {"partner_id": a + 3})
-
-
-def test_assign_to_a_reviewer_with_no_write_access(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1, 2])
-    assigner.set_reviewer(db, cfg, "Bob", paused=True, actor="a")
-    a = assigner.assign(db, cfg, "o/r", 1, "dan", "alice", now)
-    assert rows(db) == [
-        (1, "dan", "manual", "active", None, a + 1),
-        (1, "alice", "co", "active", None, a),
-    ]
-    assert audits(db)[1][2].startswith(f"co-reviewer of assignment {a}, as dan has no write")
-    # alice is the only write reviewer that is not paused, and her free slots go to 0.
-    assigner.set_reviewer(db, cfg, "alice", queue_limit=1, actor="a")
-    b = assigner.assign(db, cfg, "o/r", 2, "dan", "alice", now)
-    assert rows(db)[2] == (2, "dan", "manual", "active", None, None)
-    assert audits(db)[2] == (
-        b,
-        "alice",
-        "assigned by alice; no write reviewer has a free slot, so it waits for a co-reviewer",
-    )
 
 
 def test_sync_keeps_manual_changes(db, cfg, add_pr, add_run, now):
@@ -292,23 +179,6 @@ def test_sync_keeps_manual_changes(db, cfg, add_pr, add_run, now):
         ("manual", "ended"),
         ("manual", "active"),
         ("human", "active"),
-    ]
-
-
-def test_sync_returns_the_co_of_a_manual_assignment_over_the_limit(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1])
-    a = assigner.assign(db, cfg, "o/r", 1, "dan", "dan", now)
-    assert rows(db)[1][1:3] == ("alice", "co")
-    # A GitHub assignee puts alice over her limit. Her co returns, and dan's assignment waits.
-    cfg.simulate_no_assignments = False
-    assigner.set_reviewer(db, cfg, "alice", queue_limit=1, actor="a")
-    assignee = {"login": "alice", "by": "c", "at": "2026-12-17T00:00:00Z", "human": True}
-    prs(add_pr, add_run, [2], assignees=[assignee])
-    assigner.sync(db, cfg, now)
-    assert rows(db) == [
-        (1, "dan", "manual", "active", None, None),
-        (1, "alice", "co", "ended", "returned", a),
-        (2, "alice", "human", "active", None, None),
     ]
 
 

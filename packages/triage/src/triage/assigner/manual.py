@@ -12,8 +12,6 @@ from datetime import datetime
 
 from .. import store
 from ..config import label_key
-from .dispatch import co_reviewer
-from .pool import given_back
 from .sync import apply_rules, change, end, no_other
 from .tables import (
     assignment,
@@ -21,24 +19,19 @@ from .tables import (
     find_pr_row,
     insert_assignment,
     open_assignments,
-    reviewers,
     settings,
 )
 
 
 def give_back(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
-    """End an assignment as `given_back`, which blocks the reviewer from the PR until `unblock`.
-
-    For a `co` assignment, its partner waits for a new co-reviewer. Else its partner ends as
-    `partner`, and the PR goes back to the pool.
-    """
+    """End an assignment as `given_back`, which blocks the reviewer from the PR until `unblock`."""
     at = store.ts(now)
     with store.write(db):
         end(db, _open(db, assignment_id), "given_back", f"given back by {actor}", at, actor)
 
 
 def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
-    """Keep an assignment that has an `other_reviewer`, and its partner if it has one too.
+    """Keep an assignment that has an `other_reviewer`.
 
     `active_since` becomes the time of that review, so it does not count and the assignment uses a
     slot again. A later review of the reviewer counts, also if the PR facts do not have it yet.
@@ -52,9 +45,7 @@ def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) 
         reviews = json.loads(find_pr_row(db, a["repo"], a["number"])["reviews"])
         since = max(x["at"] for x in reviews if x["by"].lower() == other.lower())
         reason = f"kept by {actor} after the review of {other}"
-        for x in (a, a["partner_id"] and assignment(db, a["partner_id"])):
-            if x and x["other_reviewer"]:
-                change(db, x, {"active_since": since, "other_reviewer": None}, reason, at, actor)
+        change(db, a, {"active_since": since, "other_reviewer": None}, reason, at, actor)
 
 
 def unblock(db: sqlite3.Connection, repo: str, number: int, login: str, actor: str, now) -> None:
@@ -102,12 +93,10 @@ def move(
 ) -> None:
     """Give an assignment to the reviewer `login`, also over its limit.
 
-    The assignment becomes `active`. Its `active_since`, and that of its partner if active, becomes
-    `now`. A move to its `other_reviewer` keeps them and applies the sync rules, so that the review
-    of `login` counts. A `co` assignment moves only to a write reviewer. For another assignment, a
-    move to a write reviewer ends the co-reviewer and clears `partner_id`, and a move to a reviewer
-    with no write access adds one or waits for one. A block of `login` from the PR ends. An
-    assignment of a repository that is not in the config does not move.
+    The assignment becomes `active`, and its `active_since` becomes `now`. A move to its
+    `other_reviewer` keeps `active_since` and applies the sync rules, so that the review of `login`
+    counts. A block of `login` from the PR ends. An assignment of a repository that is not in the
+    config does not move.
     """
     at = store.ts(now)
     with store.write(db):
@@ -116,35 +105,15 @@ def move(
             raise ValueError(f"{a['repo']} is not a repository of the config")
         pr = find_pr_row(db, a["repo"], a["number"])
         to = _target(db, cfg, pr, login)
-        if a["source"] == "co" and not to.write:
-            raise ValueError(f"{to.login} has no write access, so cannot co-review")
         _clear_block(db, pr, to.login, f"block cleared: given to {to.login} by {actor}", at, actor)
-        old = a["reviewer"]
-        partner = assignment(db, a["partner_id"]) if a["partner_id"] else None
-        if partner and partner["state"] == "ended":
-            partner = None
-        drop = partner is not None and to.write and a["source"] != "co"
         transfer = to.login == a["other_reviewer"]
         new = {"reviewer": to.login, "state": "active"} | no_other(a)
         if not transfer:
             new["active_since"] = at
-        if drop:
-            new["partner_id"] = None
-        change(db, a, new, f"moved by {actor} from {old} to {to.login}", at, actor)
-        if drop:
-            why = f"partner of assignment {a['id']}, which moved to {to.login}, a write reviewer"
-            end(db, partner, "partner", why, at, actor)
-        elif partner and partner["state"] == "active" and not transfer:
-            why = f"partner of assignment {a['id']}, which moved to {to.login}"
-            change(db, partner, {"active_since": at} | no_other(partner), why, at, actor)
-        elif not partner and not to.write:
-            co, why = _add_co(db, cfg, a, pr, at, skip={old.lower()})
-            if co is not None:
-                audit(db, at, actor, "assignment", co, None, assignment(db, co), why)
-                change(db, a, {"partner_id": co}, f"co-reviewer {co} added", at, actor)
+        reason = f"moved by {actor} from {a['reviewer']} to {to.login}"
+        change(db, a, new, reason, at, actor)
         if transfer:
-            for x in filter(None, (a["id"], a["partner_id"])):
-                apply_rules(db, cfg, x, settings(db), now, at)
+            apply_rules(db, cfg, a["id"], settings(db), now, at)
 
 
 def assign(
@@ -152,9 +121,8 @@ def assign(
 ) -> int:
     """Give an open non-draft PR with no assignment that is not ended to the reviewer `login`.
 
-    The new assignment has `source = 'manual'`. A reviewer with no write access also gets a
-    co-reviewer, as in a dispatch, or waits for one. A block of `login` from the PR ends. Returns
-    the id of the new assignment.
+    The new assignment has `source = 'manual'`. A block of `login` from the PR ends. Returns the id
+    of the new assignment.
     """
     at = store.ts(now)
     with store.write(db):
@@ -171,17 +139,8 @@ def assign(
         to = _target(db, cfg, pr, login)
         _clear_block(db, pr, to.login, f"block cleared: assigned by {actor}", at, actor)
         new_id = insert_assignment(db, pr, to.login, "manual", at)
-        co = None
-        reason = f"assigned by {actor}"
-        if not to.write:
-            co, why = _add_co(db, cfg, assignment(db, new_id), pr, at)
-            db.execute("UPDATE assignment SET partner_id = ? WHERE id = ?", (co, new_id))
-            if co is None:
-                reason += f"; {why}"
         new = assignment(db, new_id)
-        audit(db, at, actor, "assignment", new_id, None, new, reason)
-        if co is not None:
-            audit(db, at, actor, "assignment", co, None, assignment(db, co), why)
+        audit(db, at, actor, "assignment", new_id, None, new, f"assigned by {actor}")
     return new_id
 
 
@@ -275,24 +234,3 @@ def _target(db, cfg, pr, login: str):
     if any(a["reviewer"].lower() == r.login.lower() for a in held):
         raise ValueError(f"{r.login} already has an assignment of the PR")
     return r
-
-
-def _add_co(db, cfg, a: dict, pr, at: str, skip: set[str] = frozenset()) -> tuple[int | None, str]:
-    """Insert a `co` assignment for `a`, whose reviewer has no write access, as a dispatch does.
-
-    A write reviewer in `skip` (lower case), that is blocked from the PR or that holds an assignment
-    of it is not a choice. Returns the id and the audit reason, or None and the reason if no write
-    reviewer has a free slot: then `a` waits for a co-reviewer. The caller sets `partner_id` of `a`.
-    """
-    free = {r["login"]: r["free"] for r in reviewers(db, cfg) if r["write"] and not r["paused"]}
-    holders = {x["reviewer"].lower() for x in open_assignments(db, pr["repo"], pr["number"])}
-    skip = skip | given_back(db, pr["repo"], pr["number"]) | holders
-    co = co_reviewer(free, pr["author"], skip)
-    if co is None:
-        return None, "no write reviewer has a free slot, so it waits for a co-reviewer"
-    co_id = insert_assignment(db, pr, co, "co", at, partner_id=a["id"])
-    reason = (
-        f"co-reviewer of assignment {a['id']}, as {a['reviewer']} has no write access; most free"
-        f" slots of the write reviewers, {free[co]}"
-    )
-    return co_id, reason

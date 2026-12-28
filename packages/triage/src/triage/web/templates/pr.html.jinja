@@ -23,7 +23,7 @@
 {% if current or private.other_reviews %}
 <ul class="reviewers">
 {% for a in current %}
-<li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{% if a.expires %}expires {{ soon(a.expires) }} · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}{% if a.drawn %}, 1 of {{ plural(a.drawn.count, a.drawn.category ~ " PR") }}{% endif %}{% if a.waits %} · no co-reviewer yet{% endif %}</span>
+<li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{% if a.expires %}expires {{ soon(a.expires) }} · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}{% if a.drawn %}, 1 of {{ plural(a.drawn.count, a.drawn.category ~ " PR") }}{% endif %}</span>
 <div class="acts">{{ assignment_actions(a, reviewers, pr.author) }}</div></li>
 {% endfor %}
 {% for r in private.other_reviews %}

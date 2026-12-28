@@ -10,20 +10,14 @@
 {% if dispatch.local_date %}<dt>Local date</dt><dd>{{ dispatch.local_date }}</dd>{% endif %}
 <dt>Seed</dt><dd><code>{{ dispatch.seed }}</code></dd>
 <dt>Wanted</dt><dd>{{ dispatch.wanted }}</dd>
-<dt>Free slots of the write reviewers at the start</dt><dd>{% for login, free in dispatch.write_free.items() %}<div>{{ user(login) }}: {{ free }}</div>{% endfor %}</dd>
 </dl>
 </div>
 
 <h2>Picks</h2>
 {% if dispatch.picks %}
-<div class="scroll">
-<table class="cards" role="table">
-<thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Co-reviewer</th></tr></thead>
-<tbody role="rowgroup">
-{% for p in dispatch.picks %}<tr role="row"><td role="cell" class="head">{{ pr_link(p.repo, p.number) }}</td><td role="cell" data-label="Co-reviewer">{% if p.co_of %}co-reviewer of assignment {{ p.co_of }} of {{ user(p.reviewer) }}, which waited{% elif p.co_reviewer %}{{ user(p.co_reviewer) }}{% elif dispatch.reviewer not in dispatch.write_free %}waits for one{% endif %}</td></tr>{% endfor %}
-</tbody>
-</table>
-</div>
+<ul>
+{% for p in dispatch.picks %}<li>{{ pr_link(p.repo, p.number) }}</li>{% endfor %}
+</ul>
 {% else %}
 {% call empty() %}No pick.{% endcall %}
 {% endif %}
@@ -38,7 +32,7 @@
 <tbody role="rowgroup">
 {% for e in dispatch.pool %}
 <tr role="row">
-<td role="cell" class="head">{{ pr_link(e.repo, e.number) }}</td>
+<td role="cell" class="head">{{ pr_link(e.repo, e.number) }}{% if e.approved_at %} <span class="badge ok">Approved</span>{% endif %}</td>
 <td role="cell" data-label="Author">{{ user(e.author, e.inputs.author_class) }}</td>
 <td role="cell" data-label="Category">{{ e.category }}</td>
 <td role="cell" data-label="Run">{{ run_link(e.run_id) }}</td>

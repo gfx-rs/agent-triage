@@ -176,16 +176,16 @@ def test_a_move_changes_the_people(cfg, db, hub, go, assign, clock):
 def test_a_switch_that_is_off_writes_nothing(cfg, db, hub, go, assign, clock):
     add_pr(db)
     a = assign("Dan")
-    # The co-reviewer has the switch on.
-    [co] = [r["login"] for r in assigner.reviewers(db, cfg) if r["write"] and r["active"]]
-    assert go() == both("POST", co)
-    assigner.set_reviewer(db, cfg, co, apply_to_github=False, actor="eve")
+    assert go() == [] and hub.reads == []
+    assigner.move(db, cfg, a, "bob", "eve", clock())
+    assert go() == both("POST", "bob")
+    assigner.set_reviewer(db, cfg, "bob", apply_to_github=False, actor="eve")
     done = len(hub.reads), hub.tokens
     assigner.give_back(db, a, "eve", clock())
     # Also no removal. The rows stay, and the switch takes the values away later.
     assert go() == [] and len(rows(db)) == 2 and (len(hub.reads), hub.tokens) == done
-    assigner.set_reviewer(db, cfg, co, apply_to_github=True, actor="eve")
-    assert go() == both("DELETE", co) and rows(db) == []
+    assigner.set_reviewer(db, cfg, "bob", apply_to_github=True, actor="eve")
+    assert go() == both("DELETE", "bob") and rows(db) == []
 
 
 def test_no_github_app_makes_no_push(cfg, db, hub, assign):
@@ -239,26 +239,19 @@ def test_a_human_assignment_gets_no_write(cfg, db, hub, go, clock):
 
 
 def test_a_review_ends_the_request_and_a_new_one_starts_it_again(cfg, db, hub, go, assign, clock):
-    """`Dan` has no write access: `eve` or `bob` is the co-reviewer."""
     add_pr(db)
-    assign("Dan")
-    assigner.set_reviewer(db, cfg, "Dan", apply_to_github=True, actor="eve")
-    [co] = [r["login"] for r in assigner.reviewers(db, cfg) if r["write"] and r["active"]]
+    assign("eve")
     go()
-    # The review of the co-reviewer clears both, and GitHub ends the request of the co-reviewer.
-    reviewed = clock()
-    hub.people[1]["review_request"].remove(co)
-    facts(db, reviews=[review(co, reviewed)])
+    # GitHub ends the request at the review.
+    hub.people[1]["review_request"].clear()
+    facts(db, reviews=[review("eve", clock())])
     assigner.sync(db, cfg, clock())
-    assert go() == [(1, "DELETE", "review_request", "Dan")]
-    assert hub.people[1] == {"assignee": {"Dan", co}, "review_request": set()}
-    # A person asks the co-reviewer again. The bot asks only the other one, and owns only that.
-    hub.people[1]["review_request"].add(co)
-    facts(db, requests=[request(co, clock())])
+    assert go() == [] and rows(db) == [("eve", "assignee", 1)]
+    # A person asks again: the bot does not own that request.
+    hub.people[1]["review_request"].add("eve")
+    facts(db, requests=[request("eve", clock())])
     assigner.sync(db, cfg, clock())
-    assert go() == [(1, "POST", "review_request", "Dan")]
-    added = {(login, n) for login, kind, n in rows(db) if kind == "review_request"}
-    assert added == {("Dan", 1), (co, 0)}
+    assert go() == [] and rows(db) == [("eve", "assignee", 1), ("eve", "review_request", 0)]
 
 
 def test_a_request_of_the_bot_brings_nothing_back(cfg, db, hub, go, assign, clock):

@@ -33,14 +33,6 @@ def assign(db, reviewer="alice", source="dispatch", state="active", number=1) ->
     ).lastrowid
 
 
-def pair(db, main_state="active") -> tuple[int, int]:
-    """An assignment of `dan`, with no write access, and its `co` of `alice`."""
-    main, co = assign(db, "dan", state=main_state), assign(db, "alice", "co")
-    db.execute("UPDATE assignment SET partner_id = ? WHERE id = ?", (co, main))
-    db.execute("UPDATE assignment SET partner_id = ? WHERE id = ?", (main, co))
-    return main, co
-
-
 def rows(db) -> list[tuple]:
     query = "SELECT reviewer, state, other_reviewer FROM assignment ORDER BY id"
     return [tuple(r) for r in db.execute(query)]
@@ -237,75 +229,3 @@ def test_a_later_request_for_the_reviewer_ends_the_choice(db, cfg, add_pr, now):
     add_pr(1, reviews=[review("Bob", "2026-12-15T00:00:00Z")], requests=[ask])
     assigner.sync(db, cfg, now)
     assert rows(db) == [("alice", "active", "Bob")]
-
-
-def test_a_pair(db, cfg, add_pr, now):
-    add_pr(1, reviews=[review("Bob")])
-    main, co = pair(db)
-    assigner.sync(db, cfg, now)
-    both = [("dan", "active", "Bob"), ("alice", "active", "Bob")]
-    assert rows(db) == both and (active(db, cfg), active(db, cfg, "dan")) == (0, 0)
-    # "Keep" of one keeps the two.
-    for a in (main, co):
-        db.execute("UPDATE assignment SET active_since = ?, other_reviewer = 'Bob'", (SINCE,))
-        assigner.keep(db, a, "x", now)
-        assert rows(db) == [("dan", "active", None), ("alice", "active", None)]
-        assert since(db) == [review("Bob")["at"]] * 2
-
-
-def test_a_request_for_one_of_a_pair_counts_for_both(db, cfg, add_pr, now):
-    asked = {"by": "x", "reviewer": "dan", "at": "2026-12-17T00:00:00Z", "human": True}
-    add_pr(1, reviews=[review("Bob")], requests=[asked])
-    pair(db)
-    assigner.sync(db, cfg, now)
-    assert rows(db) == [("dan", "active", None), ("alice", "active", None)]
-
-
-def test_a_transfer_of_the_co_review_clears_the_pair(db, cfg, add_pr, now):
-    add_pr(1, reviews=[review("Bob")])
-    _, co = pair(db)
-    assigner.sync(db, cfg, now)
-    assigner.move(db, cfg, co, "Bob", "alice", now)
-    assert rows(db) == [("dan", "reviewed", None), ("Bob", "reviewed", None)]
-
-
-def test_a_transfer_of_the_main_ends_the_co_reviewer(db, cfg, add_pr, now):
-    add_pr(1, reviews=[review("Bob")])
-    main, _ = pair(db)
-    assigner.sync(db, cfg, now)
-    assigner.move(db, cfg, main, "Bob", "dan", now)
-    assert rows(db) == [("Bob", "reviewed", None), ("alice", "ended", None)]
-
-
-def test_a_move_to_a_third_reviewer_resets_the_pair(db, cfg, add_pr, now):
-    add_pr(1, reviews=[review("Bob")])
-    _, co = pair(db)
-    assigner.sync(db, cfg, now)
-    assigner.move(db, cfg, co, "eve", "alice", now)
-    assert rows(db) == [("dan", "active", None), ("eve", "active", None)]
-    assert since(db) == ["2026-12-17T12:00:00Z"] * 2
-
-
-def test_a_pair_with_a_review_of_the_main(db, cfg, add_pr, now):
-    add_pr(1, reviews=[review("dan"), review("Bob", "2026-12-14T00:00:00Z")])
-    _, co = pair(db, main_state="reviewed")
-    assigner.sync(db, cfg, now)
-    assert rows(db) == [("dan", "reviewed", None), ("alice", "active", "Bob")]
-    assigner.keep(db, co, "alice", now)
-    assert rows(db) == [("dan", "reviewed", None), ("alice", "active", None)]
-    assert since(db) == [SINCE, "2026-12-14T00:00:00Z"]
-
-
-@pytest.mark.parametrize("reviewed", [True, False])
-def test_a_dispatch_does_not_take_its_co_review(db, cfg, add_pr, now, reviewed):
-    """The assignment of `dan` waits for a co-reviewer, but not after a review of someone else."""
-    add_pr(1, reviews=[review("Bob")] if reviewed else [])
-    main = assign(db, "dan")
-    assigner.sync(db, cfg, now)
-    assigner.dispatch(db, cfg, "alice", "fill", "alice", now)
-    if not reviewed:
-        assert rows(db) == [("dan", "active", None), ("alice", "active", None)]
-        return
-    assert rows(db) == [("dan", "active", "Bob")]
-    assigner.move(db, cfg, main, "Bob", "dan", now)
-    assert rows(db) == [("Bob", "reviewed", None)]

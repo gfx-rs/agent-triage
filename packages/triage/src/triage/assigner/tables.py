@@ -36,12 +36,10 @@ CREATE TABLE IF NOT EXISTS dispatch (
   seed INTEGER NOT NULL,           -- secrets.randbits(63)
   wanted INTEGER NOT NULL,
   settings TEXT NOT NULL,          -- {"key": value} of each setting
-  write_free TEXT NOT NULL,        -- {"login": free} of each write reviewer that is not paused,
-                                   -- and of the reviewer of the dispatch if it has write access
+  write_free TEXT NOT NULL,        -- {}, unused
   pool TEXT NOT NULL,              -- [pool entry], in pool order; see "Priority"
   excluded TEXT NOT NULL,          -- [{"repo", "number", "reason"}], open non-draft PRs not in pool
-  picks TEXT NOT NULL,             -- taken co-reviews [{"repo", "number", "co_of", "reviewer"}],
-                                   -- then [{"repo", "number", "co_reviewer"}]
+  picks TEXT NOT NULL,             -- [{"repo", "number"}]
   skips TEXT NOT NULL              -- [], unused
 );
 CREATE UNIQUE INDEX IF NOT EXISTS dispatch_daily ON dispatch (reviewer, local_date)
@@ -52,16 +50,14 @@ CREATE TABLE IF NOT EXISTS assignment (
   repo TEXT NOT NULL,
   number INTEGER NOT NULL,
   reviewer TEXT NOT NULL COLLATE NOCASE,
-  source TEXT NOT NULL CHECK (source IN ('dispatch', 'co', 'human', 'manual')),
+  source TEXT NOT NULL CHECK (source IN ('dispatch', 'human', 'manual')),
   dispatch_id INTEGER REFERENCES dispatch (id),
-  partner_id INTEGER REFERENCES assignment (id),  -- links the dispatch and co rows of one pick
   state TEXT NOT NULL CHECK (state IN ('active', 'reviewed', 'ended')),
   created_at TEXT NOT NULL,
   active_since TEXT NOT NULL,      -- creation or GitHub assign event, or the last re-request
   ended_at TEXT,
   end_reason TEXT CHECK (end_reason IN
-    ('closed', 'merged', 'draft', 'expired', 'returned', 'unassigned', 'removed', 'partner',
-     'given_back')),
+    ('closed', 'merged', 'draft', 'expired', 'returned', 'unassigned', 'removed', 'given_back')),
   weight REAL,                     -- the weight at the dispatch; NULL for human and manual
   other_reviewer TEXT              -- a write reviewer with no open assignment of the PR, whose
                                    -- review waits for "Transfer" or "Keep"; active only

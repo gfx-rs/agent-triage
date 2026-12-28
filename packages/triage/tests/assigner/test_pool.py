@@ -64,6 +64,26 @@ def test_pool_rules(db, cfg, add_pr, add_run, now):
     assert [e["number"] for e in assigner.pool(db, cfg, now)] == [7, 8]
 
 
+def test_a_review_after_an_approval_with_no_write_access(db, cfg, add_pr, add_run, now):
+    approved = {"by": "dan", "at": "2026-12-12T00:00:00Z", "state": "APPROVED"}
+    comment = {"by": "alice", "at": "2026-12-13T00:00:00Z", "state": "COMMENTED"}
+    add_run(add_pr(1)["number"])
+    db.execute(
+        "INSERT INTO assignment (repo, number, reviewer, source, state, created_at, active_since)"
+        " VALUES ('o/r', 1, 'dan', 'dispatch', 'reviewed', 'x', 'x')"
+    )
+    held = "reviewed assignment of dan"
+    for over, want in (
+        ({"reviews": [approved]}, None),
+        ({"reviews": [approved, comment | {"by": "dan"}]}, None),
+        ({"reviews": [approved | {"state": "COMMENTED"}]}, held),
+        ({"reviews": [approved, comment]}, held),
+        ({"reviews": [approved, comment], "author": "Alice"}, None),
+    ):
+        add_pr(1, **over)
+        assert reason(db, cfg, 1, now) == want, over
+
+
 def test_github_assignees(db, cfg, add_pr, add_run, now):
     assignee = {"login": "zed", "by": "zed", "at": "2026-12-12T00:00:00Z", "human": True}
     add_pr(1, assignees=[assignee])

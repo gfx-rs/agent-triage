@@ -670,11 +670,7 @@ function showDispatch(dialog, answer) {
       title.className = "pr-title";
       title.textContent = pick.title;
       a.append(ref, " ", title);
-      const with_ = document.createElement("span");
-      with_.className = "muted";
-      if (pick.co_reviewer) with_.append(" with ", user(pick.co_reviewer));
-      else if (pick.co_of) with_.append(" co-review for ", user(pick.reviewer));
-      line.append(a, with_);
+      line.append(a);
       list.append(line);
     }
     box.append(head, list);

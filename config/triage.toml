@@ -90,7 +90,7 @@ id = 130132884
 [[reviewer]]
 login = "inner-daemons"
 id = 85136135
-write = false # each pick needs a write co-reviewer
+write = false
 
 [[repo]]
 slug = "gfx-rs/wgpu"

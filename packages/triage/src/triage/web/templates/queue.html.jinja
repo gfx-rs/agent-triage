@@ -18,7 +18,7 @@
 <li class="card">
 <div class="pr">
 {{ pr_link(a.repo, a.number, a.title) }}
-<p class="facts">{% if a.state == "reviewed" %}{{ review_badges(a) }} {% endif %}{% for r in a.other_reviews %}{{ reviewer(r.login) }} {{ review_badges(r) }} {% endfor %}{% for f in a.flags %}<span class="badge {{ f.tone }}">{{ f.name }}</span> {% endfor %}{% if a.findings %}<a class="badge" href="/pr/{{ a.repo }}/{{ a.number }}#findings">{{ plural(a.findings, "finding") }}</a> {% if a.outdated %}<span class="badge">Outdated</span> {% endif %}{% endif %}<span class="muted">{{ user(a.author, a.author_class) }}{% if a.lines %} · {{ lines(a.lines) }}{% endif %}{% if a.state == "active" %} · requested {{ a.active_since | age }} ago{% endif %}{% if a.expires %} · expires {{ soon(a.expires) }}{% endif %}{% if a.partner %} · with {{ reviewer(a.partner) }}{% elif a.waits %} · no co-reviewer yet{% endif %}</span></p>
+<p class="facts">{% if a.state == "reviewed" %}{{ review_badges(a) }} {% endif %}{% for r in a.other_reviews %}{{ reviewer(r.login) }} {{ review_badges(r) }} {% endfor %}{% for f in a.flags %}<span class="badge {{ f.tone }}">{{ f.name }}</span> {% endfor %}{% if a.findings %}<a class="badge" href="/pr/{{ a.repo }}/{{ a.number }}#findings">{{ plural(a.findings, "finding") }}</a> {% if a.outdated %}<span class="badge">Outdated</span> {% endif %}{% endif %}<span class="muted">{{ user(a.author, a.author_class) }}{% if a.lines %} · {{ lines(a.lines) }}{% endif %}{% if a.state == "active" %} · requested {{ a.active_since | age }} ago{% endif %}{% if a.expires %} · expires {{ soon(a.expires) }}{% endif %}</span></p>
 {% if a.summary %}<p class="said">{{ a.summary }}</p>{% endif %}
 </div>
 <div class="acts">

@@ -6,13 +6,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from triage import assigner, store
-from triage.assigner.dispatch import choose, waiting
-
-
-def assignment_partner(db, assignment_id):
-    return db.execute(
-        "SELECT partner_id FROM assignment WHERE id = ?", (assignment_id,)
-    ).fetchone()[0]
+from triage.assigner.dispatch import choose
+from triage.assigner.tables import insert_assignment
+from triage.config import Reviewer
+from triage.web import views
 
 
 def row(db, dispatch_id):
@@ -57,7 +54,7 @@ def test_categories_follow_the_shares():
     runs = 3000
     first = Counter()
     for seed in range(runs):
-        [pick] = choose(entries, seed, 1, True, {}, SHARES)[1]
+        [pick] = choose(entries, seed, 1, SHARES)[1]
         first[categories[pick["number"]]] += 1
     for category, share in [
         ("maintainer", 6 / 12),
@@ -68,25 +65,23 @@ def test_categories_follow_the_shares():
     ]:
         assert first[category] / runs == pytest.approx(share, abs=0.04)
     # An empty category gives its picks to the others, and each PR is picked once.
-    picks = choose(entries, 1, 200, True, {}, SHARES)[1]
+    picks = choose(entries, 1, 200, SHARES)[1]
     assert sorted(p["number"] for p in picks) == list(range(104))
     # With the settings of an older dispatch, the maintainer goes first.
     old = {k: v for k, v in SHARES.items() if k != "share_maintainer"}
-    assert all(choose(entries, n, 1, True, {}, old)[1][0]["number"] == 103 for n in range(50))
+    assert all(choose(entries, n, 1, old)[1][0]["number"] == 103 for n in range(50))
 
 
 def test_picks_of_a_category_follow_the_weights():
     entries = [pool_entry(n, "webgpu_bug", w) for n, w in [(1, 1), (2, 2), (3, 5)]]
     runs = 4000
-    first = Counter(
-        choose(entries, seed, 1, True, {}, SHARES)[1][0]["number"] for seed in range(runs)
-    )
+    first = Counter(choose(entries, seed, 1, SHARES)[1][0]["number"] for seed in range(runs))
     for number, share in [(1, 1 / 8), (2, 2 / 8), (3, 5 / 8)]:
         assert first[number] / runs == pytest.approx(share, abs=0.03)
     # Without replacement: after 3, 1 and 2 share the second place as 1 to 2.
     second = Counter()
     for seed in range(runs):
-        picks = choose(entries, seed, 2, True, {}, SHARES)[1]
+        picks = choose(entries, seed, 2, SHARES)[1]
         if picks[0]["number"] == 3:
             second[picks[1]["number"]] += 1
     assert second[1] / second.total() == pytest.approx(1 / 3, abs=0.04)
@@ -140,87 +135,53 @@ def test_never_the_authors_own_pr(db, cfg, add_pr, add_run, now):
     assert assigner.queue(db, "alice") == []
 
 
-def test_co_reviewer(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1, 2, 3])
-    d = row(db, assigner.dispatch(db, cfg, "dan", "fill", "dan", now, seed=5))
-    assert json.loads(d["write_free"]) == {"alice": 3, "Bob": 3}
-    # Most free slots, ties by login with case ignored.
-    assert [p["co_reviewer"] for p in json.loads(d["picks"])] == ["alice", "Bob", "alice"]
-    rows = db.execute("SELECT * FROM assignment ORDER BY id").fetchall()
-    assert [(a["reviewer"], a["source"]) for a in rows] == [
-        ("dan", "dispatch"),
-        ("alice", "co"),
-        ("dan", "dispatch"),
-        ("Bob", "co"),
-        ("dan", "dispatch"),
-        ("alice", "co"),
-    ]
-    for main, co in zip(rows[::2], rows[1::2], strict=True):
-        assert (main["partner_id"], co["partner_id"]) == (co["id"], main["id"])
-        assert main["weight"] == co["weight"] is not None
-    reasons = [
-        a["reason"] for a in db.execute("SELECT reason FROM audit WHERE kind = 'assignment'")
-    ]
-    assert reasons[0].startswith(f"dispatch {d['id']} (fill): webgpu_bug, weight ")
-    assert reasons[1].startswith(f"dispatch {d['id']} (fill): co-reviewer of assignment 1, as dan")
-    assert [r["free"] for r in assigner.reviewers(db, cfg)] == [1, 2, 0]
+APPROVED = {"by": "Dan", "at": "2026-12-13T00:00:00Z", "state": "APPROVED", "head": "h"}
 
 
-def test_the_author_is_no_co_reviewer(db, cfg, add_pr, add_run, now):
-    """alice wrote the PR and is the only write reviewer with free slots."""
-    prs(add_pr, add_run, [1], author="alice", author_class="maintainer")
-    assigner.set_reviewer(db, cfg, "Bob", paused=True, actor="a")
-    d = row(db, assigner.dispatch(db, cfg, "dan", "fill", "dan", now, seed=3))
-    assert [p["co_reviewer"] for p in json.loads(d["picks"])] == [None]
-    assert assigner.replay(d) == json.loads(d["picks"])
+def test_an_approval_with_no_write_access_goes_first(db, cfg, add_pr, add_run, now):
+    prs(add_pr, add_run, range(1, 5), author_class="maintainer")
+    prs(add_pr, add_run, [5], reviews=[APPROVED])
+    prs(add_pr, add_run, [6], reviews=[APPROVED | {"at": "2026-12-12T00:00:00Z"}])
+    # dan has PR 5 from the tool, and approved PR 6 on GitHub only.
+    assigner.set_reviewer(db, cfg, "dan", queue_limit=4, actor="a")
+    dans = insert_assignment(db, {"repo": "o/r", "number": 5}, "dan", "dispatch", APPROVED["at"])
+    db.execute("UPDATE assignment SET state = 'reviewed' WHERE id = ?", (dans,))
+    # Another reviewer with no write access gets neither.
+    cfg.reviewers.append(Reviewer("eve", 4, write=False))
+    assigner.init(db, cfg)
+    for login in ("dan", "eve"):
+        d = row(db, assigner.dispatch(db, cfg, login, "one_more", login, now))
+        assert not {5, 6} & {e["number"] for e in json.loads(d["pool"])}
+        reasons = {x["number"]: x["reason"] for x in json.loads(d["excluded"])}
+        assert reasons[5] == reasons[6] == "approved with no write access"
+    d = row(db, assigner.dispatch(db, cfg, "alice", "fill", "alice", now))
+    picks = json.loads(d["picks"])
+    assert [p["number"] for p in picks[:2]] == [6, 5] and len(picks) == 3
+    assert assigner.replay(d) == picks
+    assert db.execute("SELECT state FROM assignment WHERE id = ?", (dans,)).fetchone()[0] == (
+        "reviewed"
+    )
+    reasons = [r[0] for r in db.execute("SELECT reason FROM audit WHERE kind = 'assignment'")]
+    assert reasons[-3].endswith("; approved with no write access at 2026-12-12T00:00:00Z")
 
 
-def test_a_pick_with_no_free_co_reviewer_waits(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1], author="alice", author_class="maintainer")
-    prs(add_pr, add_run, [2])
-    assigner.set_reviewer(db, cfg, "Bob", paused=True, actor="a")
-    assigner.set_reviewer(db, cfg, "alice", queue_limit=0, actor="a")
-    d = row(db, assigner.dispatch(db, cfg, "dan", "fill", "dan", now, seed=3))
-    assert json.loads(d["write_free"]) == {"alice": 0}
-    assert {p["co_reviewer"] for p in json.loads(d["picks"])} == {None}
-    assert {(a["number"], a["partner_id"]) for a in db.execute("SELECT * FROM assignment")} == {
-        (1, None),
-        (2, None),
-    }
-    reason = db.execute("SELECT reason FROM audit WHERE kind = 'assignment'").fetchone()[0]
-    assert reason.endswith("so it waits for a co-reviewer")
-    # alice gets the waiting co-review of 2 before the pool, but not 1, which she wrote.
-    prs(add_pr, add_run, [3])
-    assigner.set_reviewer(db, cfg, "alice", queue_limit=3, actor="a")
-    later = now + timedelta(days=1)
-    d = row(db, assigner.dispatch(db, cfg, "alice", "fill", "alice", later, seed=3))
-    two = db.execute("SELECT id FROM assignment WHERE number = 2").fetchone()[0]
-    assert json.loads(d["picks"]) == [
-        {"repo": "o/r", "number": 2, "co_of": two, "reviewer": "dan"},
-        {"repo": "o/r", "number": 3, "co_reviewer": None},
-    ]
-    assert assigner.replay(d) == json.loads(d["picks"])
-    co = db.execute("SELECT * FROM assignment WHERE reviewer = 'alice' AND number = 2").fetchone()
-    assert (co["source"], co["partner_id"], co["dispatch_id"]) == ("co", two, d["id"])
-    main = db.execute("SELECT active_since FROM assignment WHERE id = ?", (two,)).fetchone()[0]
-    assert main == co["active_since"] == d["at"]
-    assert assignment_partner(db, two) == co["id"]
-    # 1 still waits: no other write reviewer is free.
-    assert [a["number"] for a in waiting(db, cfg, "alice")] == []
-    assert [a["number"] for a in waiting(db, cfg, "Bob")] == [1]
+def test_replay_of_a_dispatch_with_a_co_reviewer_key(db, cfg, add_pr, add_run, now):
+    prs(add_pr, add_run, range(1, 9))
+    d = dict(row(db, assigner.dispatch(db, cfg, "alice", "fill", "alice", now)))
+    picks = [p | {"co_reviewer": None} for p in json.loads(d["picks"])]
+    db.execute("UPDATE dispatch SET picks = ?, write_free = '{\"alice\": 3}'", (json.dumps(picks),))
+    page = views.dispatch_page(db, d["id"])
+    assert page["replays"] and page["picks"] == picks
+    db.execute("UPDATE dispatch SET picks = ?", (json.dumps(picks[:2]),))
+    assert not views.dispatch_page(db, d["id"])["replays"]
 
 
 def test_replay_gives_the_same_picks(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, range(1, 9))
-    prs(add_pr, add_run, [9, 10], author="Bob", author_class="maintainer")
-    assigner.set_reviewer(db, cfg, "alice", queue_limit=1, timezone="UTC", paused=False, actor="a")
-    assigner.set_reviewer(db, cfg, "dan", queue_limit=6, timezone="UTC", paused=False, actor="a")
-    co = row(db, assigner.dispatch(db, cfg, "dan", "fill", "dan", now, seed=1))
-    assert None in {p["co_reviewer"] for p in json.loads(co["picks"])}
-    assigner.set_reviewer(db, cfg, "Bob", queue_limit=10, actor="a")
+    no_write = row(db, assigner.dispatch(db, cfg, "dan", "fill", "dan", now, seed=1))
     write = row(db, assigner.dispatch(db, cfg, "Bob", "fill", "Bob", now))
-    assert "co_of" in json.loads(write["picks"])[0]
-    for d in (co, write):
+    for d in (no_write, write):
+        assert len(json.loads(d["picks"])) == 3
         assert d["seed"] >= 0
         assert assigner.replay(d) == json.loads(d["picks"])
         for e in json.loads(d["pool"]):
@@ -400,10 +361,10 @@ def test_scheduled_dispatches_once_per_local_date(db, cfg):
     at = datetime(2026, 12, 17, 2, tzinfo=UTC)
     # alice (UTC) is at 02:00, Bob (Tokyo) at 11:00, dan (New York) at 21:00 of 2026-12-16.
     ids = assigner.scheduled_dispatches(db, cfg, at)
-    assert [(row(db, i)["reviewer"], row(db, i)["local_date"]) for i in ids] == [
+    assert {(row(db, i)["reviewer"], row(db, i)["local_date"]) for i in ids} == {
         ("dan", "2026-12-16"),
         ("Bob", "2026-12-17"),
-    ]
+    }
     assert assigner.scheduled_dispatches(db, cfg, at) == []
     later = datetime(2026, 12, 17, 3, tzinfo=UTC)
     ids = assigner.scheduled_dispatches(db, cfg, later)
@@ -413,31 +374,6 @@ def test_scheduled_dispatches_once_per_local_date(db, cfg):
     )
     ids = assigner.scheduled_dispatches(db, cfg, datetime(2026, 12, 18, 12, tzinfo=UTC))
     assert sorted(row(db, i)["reviewer"] for i in ids) == ["Bob", "alice"]
-
-
-def test_scheduled_dispatches_share_the_co_reviews(db, cfg, add_pr, add_run, now):
-    """The reviewer with no write access goes first, so each of its picks has a co-reviewer."""
-    prs(add_pr, add_run, range(1, 21))
-    orders = {tuple(r["login"] for r in assigner.dispatch_order(db, cfg)) for _ in range(99)}
-    assert orders == {("dan", "alice", "Bob"), ("dan", "Bob", "alice")}
-    ids = assigner.scheduled_dispatches(db, cfg, now)
-    picks = [p for i in ids for p in json.loads(row(db, i)["picks"])]
-    assert len(picks) == 6 and not any("co_of" in p for p in picks)
-    co = db.execute("SELECT reviewer FROM assignment WHERE source = 'co' ORDER BY reviewer")
-    assert [a[0] for a in co] == ["alice", "alice", "Bob"]
-
-
-def test_no_co_review_of_a_pr_that_waits_on_its_author(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1])
-    for login in ("alice", "Bob"):
-        assigner.set_reviewer(db, cfg, login, paused=True, actor="a")
-    assigner.assign(db, cfg, "o/r", 1, "dan", "a", now)
-    assert [a["number"] for a in waiting(db, cfg, "alice")] == [1]
-    review = {"by": "dan", "at": "2026-12-17T13:00:00Z", "state": "CHANGES_REQUESTED", "head": "h"}
-    add_pr(1, reviews=[review])
-    assert waiting(db, cfg, "alice") == []
-    add_pr(1, reviews=[review], requests=[{"reviewer": "dan", "at": "2026-12-17T14:00:00Z"}])
-    assert [a["number"] for a in waiting(db, cfg, "alice")] == [1]
 
 
 def test_scheduled_dispatches_on_a_dst_day(db, cfg):

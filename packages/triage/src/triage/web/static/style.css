@@ -1276,14 +1276,7 @@ form.settings legend {
     0 0 0 3px var(--bad);
 }
 
-/* A slot of a reviewer with no write access that waits for a co-reviewer. */
-.slot.waits {
-  box-shadow:
-    0 0 0 1px var(--surface),
-    0 0 0 3px var(--warn);
-}
-
-/* Forced colors drop shadows and backgrounds: an outline keeps the two marks. */
+/* Forced colors drop shadows and backgrounds: an outline keeps the mark. */
 @media (forced-colors: active) {
   .slot.over,
   .field.invalid input,

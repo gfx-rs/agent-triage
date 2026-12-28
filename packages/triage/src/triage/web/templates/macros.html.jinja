@@ -275,11 +275,11 @@ keeps its size at each width. A point shows on hover. #}
 {% endmacro %}
 
 {# The name of each source of an assignment. #}
-{% set KIND = {"dispatch": "dispatch", "co": "co-review", "manual": "manual", "human": "GitHub"} %}
+{% set KIND = {"dispatch": "dispatch", "manual": "manual", "human": "GitHub"} %}
 
 {% macro slot(a, tone="") -%}
-{% set name %}{{ a.repo }}#{{ a.number }} {{ a.title }}{{ ", over the limit" if a.over }}{{ ", no co-reviewer yet" if a.waits }}{% endset -%}
-<a class="slot{{ tone }}{{ " over" if a.over }}{{ " waits" if a.waits }}" href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ name }}" aria-label="{{ name }}">{{ a.repo.split("/")[1] }}#{{ a.number }}</a>
+{% set name %}{{ a.repo }}#{{ a.number }} {{ a.title }}{{ ", over the limit" if a.over }}{% endset -%}
+<a class="slot{{ tone }}{{ " over" if a.over }}" href="/pr/{{ a.repo }}/{{ a.number }}" title="{{ name }}" aria-label="{{ name }}">{{ a.repo.split("/")[1] }}#{{ a.number }}</a>
 {%- endmacro %}
 
 {# The options of a reviewer select, less the logins of `without`. #}

@@ -20,12 +20,6 @@ from .tables import (
 
 ACTOR = "daemon"
 
-# End reasons that also end the partner of the assignment.
-PARTNER_ENDS = ("expired", "returned", "unassigned", "removed", "given_back")
-
-# End reasons of a `co` assignment after which its partner waits for a new co-reviewer.
-CO_LEAVES = ("returned", "removed", "given_back")
-
 
 def sync(db: sqlite3.Connection, cfg, now: datetime) -> None:
     """Apply the `removed` rule and the sync rules to the assignments, in one transaction."""
@@ -44,8 +38,7 @@ def sync(db: sqlite3.Connection, cfg, now: datetime) -> None:
 def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) -> None:
     """The `removed` rule and rules 1 to 5 for one assignment.
 
-    Each rule sees the changes of the rules before it. A review of the co-reviewer also counts for
-    its partner. After it, a request for one of the two counts for both.
+    Each rule sees the changes of the rules before it.
     """
     a = assignment(db, assignment_id)
     if a["state"] == "ended":
@@ -62,32 +55,26 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
     if pr["state"] in ("closed", "merged"):
         end(db, a, pr["state"], f"rule 1: PR is {pr['state']}", at)
         return
-    # The newest review of each login, and the newest request of a person for it: the time and the
-    # login.
-    reviewed = {x["by"].lower(): (x["at"], x["by"]) for x in json.loads(pr["reviews"])}
-    asked = {q["reviewer"].lower(): (q["at"], q["reviewer"]) for q in human_requests(pr)}
+    # The time of the newest review of each login, and of the newest request of a person for it.
+    reviewed = {x["by"].lower(): x["at"] for x in json.loads(pr["reviews"])}
+    asked = {q["reviewer"].lower(): q["at"] for q in human_requests(pr)}
     me = a["reviewer"].lower()
-    partner = a["partner_id"] and assignment(db, a["partner_id"])["reviewer"].lower()
-    co = me if a["source"] == "co" else partner
-    review_at, by = max((reviewed[x] for x in {me, co} if x in reviewed), default=("", ""))
+    review_at, ask_at = reviewed.get(me, ""), asked.get(me, "")
     state, since = a["state"], a["active_since"]
     if state == "active" and review_at > since:
         state = "reviewed"
         new = {"state": state} | no_other(a)
-        change(db, a, new, f"rule 2: review of {by} at {review_at}", at)
+        change(db, a, new, f"rule 2: review of {a['reviewer']} at {review_at}", at)
     if state == "reviewed":
-        # Before the review of the co-reviewer, a request for one is not a request for both.
-        askable = {me, partner} if reviewed.get(co, ("",))[0] > since else {me}
-        ask_at, who = max((asked[x] for x in askable if x in asked), default=("", ""))
         after = review_at or since
         if ask_at > after:
             state, since = "active", ask_at
-            reason = f"rule 3: review request for {who} at {since} after review at {after}"
+            reason = (
+                f"rule 3: review request for {a['reviewer']} at {since} after review at {after}"
+            )
             change(db, a, {"state": state, "active_since": since}, reason, at)
     if state == "active" and a["source"] != "human":
-        # A request for one of a pair is a request for both.
-        after = max(since, *(asked.get(x, ("",))[0] for x in (me, partner)))
-        other_at, other = _other_review(db, cfg, pr, reviewed, after)
+        other_at, other = _other_review(db, cfg, pr, reviewed, max(since, ask_at))
         if other != a["other_reviewer"]:
             if other:
                 reason = f"rule 4: review of {other} at {other_at}, who has no assignment of the PR"
@@ -109,7 +96,7 @@ def _other_review(db, cfg, pr, reviewed: dict, since: str) -> tuple[str, str | N
     held = {a["reviewer"].lower() for a in open_assignments(db, pr["repo"], pr["number"])}
     writers = {r.login.lower(): r.login for r in cfg.reviewers if r.write}
     able = writers.keys() - held - {pr["author"].lower()}
-    found = [(reviewed[x][0], writers[x]) for x in able if x in reviewed]
+    found = [(reviewed[x], writers[x]) for x in able if x in reviewed]
     return max((x for x in found if x[0] > since), default=("", None))
 
 
@@ -128,22 +115,9 @@ def change(db, a: dict, new: dict, reason: str, at: str, actor: str = ACTOR) -> 
 
 
 def end(db, a: dict, end_reason: str, reason: str, at: str, actor: str = ACTOR) -> None:
-    """End an assignment. If it is a `co` and the end reason is in `CO_LEAVES`, its partner waits
-    for a new co-reviewer; else if the end reason is in `PARTNER_ENDS`, its partner ends.
-    """
+    """End an assignment."""
     new = {"state": "ended", "ended_at": at, "end_reason": end_reason} | no_other(a)
     change(db, a, new, reason, at, actor)
-    if a["partner_id"] is None:
-        return
-    partner = assignment(db, a["partner_id"])
-    if partner["state"] == "ended":
-        return
-    if a["source"] == "co" and end_reason in CO_LEAVES:
-        why = f"co-reviewer {a['id']} ended as {end_reason}, so it waits for a co-reviewer"
-        change(db, partner, {"partner_id": None}, why, at, actor)
-    elif end_reason in PARTNER_ENDS:
-        why = f"partner of assignment {a['id']}, which ended as {end_reason}"
-        end(db, partner, "partner", why, at, actor)
 
 
 def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
@@ -173,24 +147,23 @@ def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
 
 
 def _return_over_limit(db, cfg, login: str, human_id: int, s: dict, now, at: str) -> None:
-    """Rule 6: end active `dispatch` and `co` assignments of an over-limit reviewer as `returned`.
+    """Rule 6: end active `dispatch` assignments of an over-limit reviewer as `returned`.
 
-    `dispatch` assignments go first, then `co`. In each, the category with the lowest share goes
-    first, then the lowest current weight; ties by the newest assignment.
+    The category with the lowest share goes first, then the lowest current weight; ties by the
+    newest assignment.
     """
     limit = find_reviewer_row(db, login)["queue_limit"]
     active = db.execute(f"{IN_A_SLOT} AND reviewer = ?", (login,)).fetchall()
     over = len(active) - limit
     if over <= 0:
         return
-    bot = [a for a in active if a["source"] in ("dispatch", "co")]
-    weighed = [(a["source"] == "co", *_share_and_weight(db, cfg, a, s, now), -a["id"]) for a in bot]
-    for _, _, weight, minus_id in sorted(weighed)[:over]:
+    bot = [a for a in active if a["source"] == "dispatch"]
+    weighed = [(*_share_and_weight(db, cfg, a, s, now), -a["id"]) for a in bot]
+    for _, weight, minus_id in sorted(weighed)[:over]:
         a = assignment(db, -minus_id)
         reason = (
             f"rule 6: {login} is over the limit {limit} after human assignment {human_id};"
-            f" dispatch before co, then lowest category share, then lowest current weight;"
-            f" {a['source']}, weight {weight:.2f}"
+            f" lowest category share, then lowest current weight; weight {weight:.2f}"
         )
         end(db, a, "returned", reason, at)
 

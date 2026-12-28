@@ -230,13 +230,13 @@ a chance in proportion to its weight:
 The shares are settings. A wgpu-native PR is native from the config.
 
 Each reviewer has one queue for both repositories, with a limit. On the refill days of the reviewer,
-and when the reviewer presses "One more" or "Fill", a dispatch picks PRs from the pool. A reviewer
-with no write access gets a co-reviewer with write access on each pick. Each dispatch stores its
+and when the reviewer presses "One more" or "Fill", a dispatch picks PRs from the pool. A PR that a
+reviewer with no write access approved goes first to one with write access. Each dispatch stores its
 seed and pool, so it can be replayed. On `/queue` and on a PR page, a maintainer can return a PR to
 the pool, which blocks its reviewer from it until a maintainer clears the block on the PR page,
-reassign it, or assign a PR. If another maintainer reviews the PR first, its reviewer
-transfers it to them or keeps it. For a reviewer with "Apply assignments to GitHub" on, the assignee
-and the review request on GitHub follow the assignments. `/queue/<login>` is the queue of another
+reassign it, or assign a PR. If another maintainer reviews the PR first, its reviewer transfers it
+to them or keeps it. For a reviewer with "Apply assignments to GitHub" on, the assignee and the
+review request on GitHub follow the assignments. `/queue/<login>` is the queue of another
 maintainer. See `DESIGN.md`, "Priority", "Pool" and "Assignment".
 
 ## Checks

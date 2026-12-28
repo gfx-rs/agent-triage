@@ -247,10 +247,7 @@ def review(db, cfg: Config, pr) -> dict:
         "SELECT * FROM assignment WHERE repo = ? AND number = ? AND state != 'ended' ORDER BY id",
         (pr["repo"], pr["number"]),
     ).fetchall()
-    by_id = {a["id"]: a for a in rows}
-    found = [
-        {"login": a["reviewer"]} | review_status(pr, a, by_id.get(a["partner_id"])) for a in rows
-    ]
+    found = [{"login": a["reviewer"]} | review_status(pr, a) for a in rows]
     others = other_reviews(cfg, pr, rows)
 
     def write(logins) -> bool:
@@ -308,26 +305,17 @@ def newest_review(pr, login: str) -> dict:
     }
 
 
-def review_status(pr, a, partner=None) -> dict:
-    """The `newest_review` of the reviewer of an open assignment. `partner` is its partner.
+def review_status(pr, a) -> dict:
+    """The `newest_review` of the reviewer of an open assignment.
 
-    An `active` assignment with no `other_reviewer` is "Review requested". The review of an
-    `other_reviewer`, else of the co-reviewer, decides the `phase`. If only that review counts,
-    `status` is None and `new_commits` is of that review.
+    An `active` assignment is "Review requested". With an `other_reviewer`, `status` is None, and
+    the rest is of the review of that person.
     """
-    if a["state"] == "active":
-        by = a["other_reviewer"]
-        if not by:
-            return {"status": PHASES[0], "new_commits": False, "phase": PHASES[0]}
-    else:
-        by = a["reviewer"]
-        if a["source"] != "co" and partner:
-            co = partner["reviewer"] if partner["state"] == "reviewed" else None
-            by = partner["other_reviewer"] or co or by
-    own, decides = newest_review(pr, a["reviewer"]), newest_review(pr, by)
-    if a["state"] == "active" or not own["status"]:
-        own = decides | {"status": None}
-    return own | {"phase": decides["phase"]}
+    if a["state"] != "active":
+        return newest_review(pr, a["reviewer"])
+    if a["other_reviewer"]:
+        return newest_review(pr, a["other_reviewer"]) | {"status": None}
+    return {"status": PHASES[0], "new_commits": False, "phase": PHASES[0]}
 
 
 def other_reviews(cfg: Config, pr, assignments) -> list[dict]:
@@ -669,8 +657,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
     assignments = db.execute(
         "SELECT * FROM assignment WHERE repo = ? AND number = ? ORDER BY id", (repo, number)
     ).fetchall()
-    by_id = {a["id"]: a for a in assignments}
-    ids = [str(x) for x in by_id]
+    ids = [str(a["id"]) for a in assignments]
     audit_rows = db.execute(
         "SELECT * FROM audit WHERE kind = 'assignment' AND subject IN"
         f" ({', '.join('?' * len(ids))}) ORDER BY id",
@@ -691,15 +678,8 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
         "entry": entry and priority_view(entry),
         "assignments": [
             dict(a)
-            | {
-                "waits": waits(a, getattr(cfg.reviewer(a["reviewer"]), "write", True)),
-                "expires": expires(a, pr, days, now),
-            }
-            | (
-                review_status(pr, a, by_id.get(a["partner_id"])) | {"drawn": drawn_from(db, a)}
-                if a["state"] != "ended"
-                else {}
-            )
+            | {"expires": expires(a, pr, days, now)}
+            | (review_status(pr, a) | {"drawn": drawn_from(db, a)} if a["state"] != "ended" else {})
             for a in assignments
         ],
         "other_reviews": other_reviews(cfg, pr, held),
@@ -713,15 +693,16 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
 
 def drawn_from(db, a) -> dict | None:
     """The `category` of the PR of an assignment in the pool of its dispatch, and the `count` of PRs
-    in that category. None if the dispatch was for another reviewer, or if its pool does not have
-    the PR or its category.
+    in that category. None if the dispatch was for another reviewer, if its pool does not have the
+    PR or its category, or if an approval put the PR before the draw.
     """
     query = "SELECT pool FROM dispatch WHERE id = ? AND lower(reviewer) = lower(?)"
     row = db.execute(query, (a["dispatch_id"], a["reviewer"])).fetchone()
     pool = json.loads(row["pool"]) if row else []
     key = (a["repo"], a["number"])
-    category = next((e.get("category") for e in pool if (e["repo"], e["number"]) == key), None)
-    if category not in CATEGORIES:
+    entry = next((e for e in pool if (e["repo"], e["number"]) == key), {})
+    category = entry.get("category")
+    if category not in CATEGORIES or "approved_at" in entry:
         return None
     count = sum(e.get("category") == category for e in pool)
     return {"category": CATEGORIES[category], "count": count}
@@ -741,19 +722,6 @@ def expires(a, pr, days: float, now: datetime) -> str | None:
         return None
     end = store.parse(max(a["active_since"], pr["ready_at"])) + timedelta(days=days)
     return store.ts(end) if end - now <= EXPIRES_SOON else None
-
-
-def waits(a, write: bool) -> bool:
-    """True if `a`, an assignment of a reviewer with write access `write`, waits for a
-    co-reviewer.
-    """
-    return (
-        not write
-        and a["state"] != "ended"
-        and a["source"] in ("dispatch", "manual")
-        and not a["partner_id"]
-        and not a["other_reviewer"]
-    )
 
 
 def blocked(assignments) -> list[dict]:
@@ -1153,20 +1121,16 @@ def _result(entry: dict | None) -> dict | None:
 
 def queue(db, cfg: Config, login: str, now: datetime) -> list[dict]:
     """The assignments of a reviewer that are not ended, with the title, the author and its class,
-    the size and the draft flag of each PR, its `review_status`, the `other_reviews`, the reviewer
-    of its partner, `again`: the reviewer or its partner has a review of an earlier round,
-    `expires`, the summary, the flags and the number of findings of its newest `ok` run, and
-    `outdated`: the PR has another head than that run.
+    the size and the draft flag of each PR, its `review_status`, the `other_reviews`, `again`: the
+    reviewer has a review of an earlier round, `expires`, the summary, the flags and the number of
+    findings of its newest `ok` run, and `outdated`: the PR has another head than that run.
     """
-    partners = {r["id"]: r for r in db.execute("SELECT * FROM assignment WHERE state != 'ended'")}
     days = assigner.settings(db)["expire_days"]
     items = []
     for a in assigner.queue(db, login):
         pr = find_pr(db, a["repo"], a["number"])
         run = store.classification(db, a["repo"], a["number"])
         output = json.loads(run["output"]) if run else {}
-        partner = partners.get(a["partner_id"])
-        pair = [x for x in (a, partner) if x]
         items.append(
             dict(a)
             | {
@@ -1175,27 +1139,23 @@ def queue(db, cfg: Config, login: str, now: datetime) -> list[dict]:
                 "author_class": pr["author_class"] if pr else "",
                 "lines": changed_lines(pr) if pr else None,
                 "draft": bool(pr["draft"]) if pr else False,
-                "partner": partner and partner["reviewer"],
-                "other_reviews": other_reviews(cfg, pr, pair) if pr else [],
-                "again": bool(pr) and reviewed_before(pr, a, partner),
+                "other_reviews": other_reviews(cfg, pr, [a]) if pr else [],
+                "again": bool(pr) and reviewed_before(pr, a),
                 "expires": expires(a, pr, days, now) if pr else None,
                 "summary": output.get("summary", ""),
                 "flags": flags(output),
                 "findings": len(output.get("findings", [])),
                 "outdated": bool(run and pr and run["head_sha"] != pr["head_sha"]),
             }
-            | (review_status(pr, a, partner) if pr else {"phase": PHASES[a["state"] == "reviewed"]})
+            | (review_status(pr, a) if pr else {"phase": PHASES[a["state"] == "reviewed"]})
         )
     return items
 
 
-def reviewed_before(pr, a, partner) -> bool:
-    """Whether the reviewer of an assignment, or its partner, has a review that is not after the
-    `active_since` of the assignment.
-    """
-    logins = {x["reviewer"].lower() for x in (a, partner) if x}
+def reviewed_before(pr, a) -> bool:
+    """Whether the reviewer of an assignment has a review that is not after its `active_since`."""
     return any(
-        x["by"].lower() in logins and x["at"] <= a["active_since"]
+        x["by"].lower() == a["reviewer"].lower() and x["at"] <= a["active_since"]
         for x in json.loads(pr["reviews"])
     )
 
@@ -1252,11 +1212,10 @@ def next_dispatch(db, reviewer: dict, hour: int, now: datetime) -> dict | None:
 def fill_slots(reviewer: dict, items: list[dict]) -> dict:
     """The `queue_groups` of the `queue` of a reviewer: `groups` has all, and `slots` the ones that
     use a slot. `active` is the count of the PRs in slots, and `empty` of the free slots. `over`
-    marks the newest assignments in slots, over the limit, and `waits` an assignment that waits for
-    a co-reviewer.
+    marks the newest assignments in slots, over the limit.
     """
     for a in items:
-        a |= {"over": False, "waits": waits(a, reviewer["write"])}
+        a["over"] = False
     groups = queue_groups(items)
     slots = {name: groups[name] for name in IN_SLOTS}
     active = sorted((a for group in slots.values() for a in group), key=lambda a: a["id"])
@@ -1517,9 +1476,11 @@ def dispatch_page(db, dispatch_id: int) -> dict | None:
     if row is None:
         return None
     out = dict(row)
-    for key in ("settings", "write_free", "pool", "excluded", "picks"):
+    for key in ("settings", "pool", "excluded", "picks"):
         out[key] = json.loads(row[key])
-    out["replays"] = assigner.replay(row) == out["picks"]
+    # A pick of an older dispatch has more keys.
+    picks = [{k: p[k] for k in ("repo", "number")} for p in out["picks"]]
+    out["replays"] = assigner.replay(row) == picks
     # The pool of an older dispatch has no category.
     for e in out["pool"]:
         e["category"] = CATEGORIES.get(e.get("category"), "")

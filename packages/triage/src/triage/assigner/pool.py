@@ -28,22 +28,36 @@ def human_requests(pr) -> list[dict]:
     return [q for q in json.loads(pr["requests"]) if q.get("human", True)]
 
 
+def decisions(pr, cfg) -> list[tuple]:
+    """Each reviewer of the config, less the author, that has a review of the PR other than a
+    `COMMENTED` one, with the newest such review."""
+    newest = {x["by"].lower(): x for x in json.loads(pr["reviews"]) if x["state"] != "COMMENTED"}
+    newest.pop(pr["author"].lower(), None)
+    return [(r, newest[r.login.lower()]) for r in cfg.reviewers if r.login.lower() in newest]
+
+
+def approvals(pr, cfg) -> dict[str, str]:
+    """The time of the approval of each reviewer with no write access, by login in lower case, less
+    the ones before a review of a reviewer with write access."""
+    writers = {r.login.lower() for r in cfg.reviewers if r.write} - {pr["author"].lower()}
+    times = [x["at"] for x in json.loads(pr["reviews"]) if x["by"].lower() in writers]
+    return {
+        r.login.lower(): x["at"]
+        for r, x in decisions(pr, cfg)
+        if not r.write and x["state"] == "APPROVED" and x["at"] > max(times, default="")
+    }
+
+
 def waits_on_author(pr, cfg) -> str | None:
     """Why the PR waits on its author, or None.
 
     It waits if the newest review of a reviewer, less the `COMMENTED` ones, requests changes and no
     later request of a person asks that reviewer again.
     """
-    reviews = json.loads(pr["reviews"])
-    requests = human_requests(pr)
-    for r in cfg.reviewers:
-        login = r.login.lower()
-        own = [x for x in reviews if x["by"].lower() == login and x["state"] != "COMMENTED"]
-        if not own or own[-1]["state"] != "CHANGES_REQUESTED":
-            continue
-        at = own[-1]["at"]
-        if not any(q["reviewer"].lower() == login and q["at"] > at for q in requests):
-            return f"waits on its author: changes requested by {own[-1]['by']} at {at}"
+    asked = {q["reviewer"].lower(): q["at"] for q in human_requests(pr)}
+    for r, x in decisions(pr, cfg):
+        if x["state"] == "CHANGES_REQUESTED" and asked.get(r.login.lower(), "") <= x["at"]:
+            return f"waits on its author: changes requested by {x['by']} at {x['at']}"
     return None
 
 
@@ -58,7 +72,12 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
         return "no ok run", None
     if json.loads(run["output"])["injection"]["verdict"]:
         return f"run {run['id']} has an injection verdict", None
-    held = open_assignments(db, pr["repo"], pr["number"])
+    approved = approvals(pr, cfg)
+    held = [
+        a
+        for a in open_assignments(db, pr["repo"], pr["number"])
+        if a["state"] != "reviewed" or a["reviewer"].lower() not in approved
+    ]
     if held:
         return f"{held[0]['state']} assignment of {held[0]['reviewer']}", None
     if not cfg.simulate_no_assignments:
@@ -71,39 +90,39 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
     entry = priority(pr, run, s, now, rank(db, pr), cfg)
     if s[f"share_{entry['category']}"] <= 0:
         return "the share of its category is 0", None
+    if approved:
+        entry["approved_at"] = min(approved.values())
     return None, entry
 
 
-def given_back(db: sqlite3.Connection, repo: str, number: int) -> set[str]:
-    """The logins, in lower case, that are blocked from the PR: an assignment of theirs ended as
-    `given_back`."""
-    rows = db.execute(
-        "SELECT DISTINCT lower(reviewer) FROM assignment WHERE repo = ? AND number = ?"
+def is_blocked(db: sqlite3.Connection, pr, login: str) -> bool:
+    """Whether an assignment of `login` on the PR ended as `given_back`."""
+    row = db.execute(
+        "SELECT 1 FROM assignment WHERE repo = ? AND number = ? AND reviewer = ?"
         " AND end_reason = 'given_back'",
-        (repo, number),
-    )
-    return {r[0] for r in rows}
+        (pr["repo"], pr["number"], login),
+    ).fetchone()
+    return row is not None
 
 
 def scan(db: sqlite3.Connection, cfg, now: datetime, reviewer: str | None = None) -> tuple:
     """`(entries, excluded)` for the open non-draft PRs, each sorted by `(repo, number)`.
 
-    `entries` is the pool, less the PRs of `reviewer` and the PRs that `reviewer` is blocked from.
-    An entry of a PR with blocked reviewers has `given_back`, the sorted logins in lower case.
-    `excluded` holds `{"repo", "number", "reason"}` for each other PR: the first pool rule that it
-    fails, `own PR` or `blocked`.
+    `entries` is the pool, less the PRs that `reviewer` wrote, is blocked from or, with no write
+    access, that have `approvals`. The entry of a PR with `approvals` has `approved_at`, the time of
+    the oldest one. `excluded` holds `{"repo", "number", "reason"}` for each other PR.
     """
     s = settings(db)
+    write = reviewer is None or cfg.reviewer(reviewer).write
     entries, excluded = [], []
     for pr in (p for p in store.open_prs(db, cfg) if not p["draft"]):
         reason, entry = check(db, cfg, pr, s, now)
-        back = given_back(db, pr["repo"], pr["number"])
         if reason is None and reviewer is not None and pr["author"].lower() == reviewer.lower():
             reason = "own PR"
-        if reason is None and reviewer is not None and reviewer.lower() in back:
+        if reason is None and reviewer is not None and is_blocked(db, pr, reviewer):
             reason = "blocked"
-        if reason is None and back:
-            entry["given_back"] = sorted(back)
+        if reason is None and not write and "approved_at" in entry:
+            reason = "approved with no write access"
         if reason is None:
             entries.append(entry)
         else:
