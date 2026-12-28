@@ -65,7 +65,7 @@
 </ul>
 {% endif %}
 
-{% set items = said.findings if private and said else review.findings if review else [] %}
+{% set items = review.findings if review else said.findings if private and said else [] %}
 {% if review or items %}
 <details class="block" id="findings" open>
 <summary>Automated review <span class="muted">{{ plural(items | length, "finding") }}</span></summary>

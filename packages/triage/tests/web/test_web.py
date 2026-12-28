@@ -533,7 +533,8 @@ def test_public_pr_is_an_allowlist(db, cfg):
     assert set(text) == {"summary", "authorship", "verdicts", "related"}
     assert [v["name"] for v in text["verdicts"]] == ["authorship", "type", "impact", "trivial"]
     extra = finding(note=MARK)
-    assert views.public_review(pr, run, [extra])["findings"] == [finding()]
+    href = f"https://github.com/{REPO}/blob/h/src/a.rs?plain=1#L1"
+    assert views.public_review(cfg, pr, run, [extra])["findings"] == [finding(href=href)]
     # An injection verdict and a draft leave no review.
     out = output(injection={"verdict": True, "quote": "q"})
     injected = dict(run) | {"output": json.dumps(out)}
@@ -564,7 +565,7 @@ def test_public_review(client, db):
     assert "</svg></span> <code>h</code>" in review
     assert ">2 findings<" in review and review.count(">Blocking<") == 1
     assert "Small &lt;b&gt;" in review
-    assert "<code>src/a.rs:1</code> Finding text." in review
+    assert "<code>src/a.rs:1</code></a> Finding text." in review
     review = shown(2, [minor])
     assert '<span class="badge warn">Minor problems</span>' in review and "Blocking" not in review
     review = shown(3, [], head="old")
@@ -577,6 +578,38 @@ def test_public_review(client, db):
     add_pr(db, 7, draft=1)
     add_run(db, 7)
     assert "Automated review" not in client.get(f"/pr/{REPO}/7").text
+
+
+def test_a_finding_links_to_its_code(client, github, cfg, db):
+    path = 'src/a b"#.rs'
+    add_pr(db, 1, files=[path], head_sha="new")
+    findings = [
+        finding(path=path, line=7),
+        finding(path=path, line=None),
+        # A file that is not in the diff.
+        finding(path="naga/src/.x/a-b_c+d.rs", line=2),
+        finding(path=None, line=None),
+    ]
+    add_run(db, 1, out=output(findings=findings), head="old")
+    root = f"https://github.com/{REPO}/blob/old"
+    code = f"{root}/src/a%20b%22%23.rs"
+    links = [f"{code}?plain=1#L7", code, f"{root}/naga/src/.x/a-b_c%2Bd.rs?plain=1#L2"]
+    for login in (None, "alice"):
+        if login:
+            log_in(client, github, login)
+        page = client.get(f"/pr/{REPO}/1").text
+        assert re.findall(r'<a href="([^"]*)"><code>', page) == links
+    # The run page links to the file in the input, never to GitHub.
+    assert "/blob/" not in client.get("/run/1").text
+    pr, run = views.find_pr(db, REPO, 1), store.classification(db, REPO, 1)
+    for bad in (
+        *("https://evil.example", "//evil.example", "/a.rs", "a//b.rs", "a.rs/", "a\\b.rs", ""),
+        *("..", "../a.rs", "a/../b.rs", "a/..", "./a.rs", "a/...", f"{path}/../x", "a%2f..%2fb"),
+        *("a?b=1", "a#b", "a b.rs", "a&b", "a@b", "a:b", 'a"b', "<b>", "a\n", "\u0430.rs"),
+    ):
+        assert views.code_href(cfg, pr, run, finding(path=bad)) is None, bad
+    cfg.repos[0].slug = "o/other"
+    assert views.code_href(cfg, pr, run, findings[0]) is None
 
 
 def test_each_confidence_shows(client, github, db):
@@ -2589,7 +2622,8 @@ def test_only_the_logo_links_to_a_pr_on_github(client, github, db):
     log_in(client, github)
     for path in ("/", f"/pr/{REPO}/1", "/queue", "/runs", "/security", "/run/1"):
         links = re.findall(
-            r'<a [^>]*href="https://github.com/[^>]*>(.*?)</a>', client.get(path).text
+            r'<a [^>]*href="https://github.com/[^>]*/(?:pull|issues)/[^>]*>(.*?)</a>',
+            client.get(path).text,
         )
         assert links and not any(links), path
 

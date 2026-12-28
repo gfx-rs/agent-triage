@@ -398,12 +398,12 @@ app.js shows it. #}
 <span class="chips">{% for x in labels %}{{ chip(x, colors) }}{% endfor %}</span>
 {%- endmacro %}
 
-{# The findings of a run. A finding links to its file in the input of the page, if `anchor` is
-set. #}
+{# The findings of a run. The place of a finding links to `anchor`, its file in the input of the
+page, or to `href`, if it has one. #}
 {% macro finding_list(items) %}
 <ul class="findings">
 {% for f in items %}
-<li>{% if f.title is defined %}<b>{{ f.title }}</b>{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}{{ sure(f.confidence) }}<br>{% endif %}{% if f.path %}{% set place %}{{ f.path }}{% if f.line is not none %}:{{ f.line }}{% endif %}{% endset %}{% if f.anchor %}<a href="#{{ f.anchor }}"><code>{{ place }}</code></a>{% else %}<code>{{ place }}</code>{% endif %} {% endif %}{{ f.text }}</li>
+<li>{% if f.title is defined %}<b>{{ f.title }}</b>{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}{{ sure(f.confidence) }}<br>{% endif %}{% if f.path %}{% set place %}{{ f.path }}{% if f.line is not none %}:{{ f.line }}{% endif %}{% endset %}{% set to = "#" ~ f.anchor if f.anchor else f.href %}{% if to %}<a href="{{ to }}"><code>{{ place }}</code></a>{% else %}<code>{{ place }}</code>{% endif %} {% endif %}{{ f.text }}</li>
 {% endfor %}
 </ul>
 {% endmacro %}

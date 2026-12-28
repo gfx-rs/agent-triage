@@ -125,7 +125,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Public pages show only the public view ("Public view")                                                                           | `triage.web.views.public_pr`, `public_boards`         | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`                                                                                                                                                                                               |
 | Two PRs that differ only in the security verdict or the no-classification reason give the same public pages ("Public view")      | `triage.web.views.public_pr`                          | `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages`                                                                                                                                                                                                                 |
 | Maintainer routes give 404 to others; the account ID checked at each request ("Access")                                          | `triage.web.app.guard`                                | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id`                                                                                                                                                                                |
-| Escaping, CSP and script rules; links hold only a config slug and an integer ("Access")                                          | `triage.web.app`, `static/app.js`                     | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file`                                                                                                               |
+| Escaping, CSP and script rules; links hold no model text ("Access")                                                              | `triage.web.app`, `static/app.js`                     | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_a_finding_links_to_its_code`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file`                                                                 |
 | CSRF token header and JSON body on each POST ("Access")                                                                          | `triage.web.app`                                      | `test_web::test_post_without_csrf_fails`                                                                                                                                                                                                                                                                                          |
 | The `usage` row holds no account data ("Processes")                                                                              | `triage.usage.parse`                                  | (triage) `test_usage::test_update_stores_the_read_without_the_account`                                                                                                                                                                                                                                                            |
 | Only `--dev-login` turns dev login on, with a login of `[[reviewer]]` ("Access")                                                 | `triage.cli.main`, `triage.web.app.create_app`        | `test_cli::test_no_variable_turns_dev_login_on`, `test_web::test_dev_login_startup_refusals`                                                                                                                                                                                                                                      |
@@ -1234,11 +1234,17 @@ summary tells what it holds and how much.
   `{"errors": {"<field>": "<message>"}}` from the validation. A 404 or 429 of the route check is
   the HTML error page.
 - All model text is hostile: the model read attacker-controlled PR text. It is escaped and shown as
-  plain text, never as markdown, and never as a link, with one exception: an issue or PR that the
-  output or a tool result names gets a link if the repository is one of the config and the number
-  is a positive integer. The link goes to its PR page if the `pr` table has the row, else to
-  `https://github.com/<owner>/<name>/issues/<number>`. The link holds only the config's slug and
-  the integer.
+  plain text, never as markdown, and never as a link, with two exceptions:
+  - An issue or PR that the output or a tool result names gets a link if the repository is one of the
+    config and the number is a positive integer. The link goes to its PR page if the `pr` table has
+    the row, else to `https://github.com/<owner>/<name>/issues/<number>`. The link holds only the
+    config's slug and the integer.
+  - The place of a finding on the PR page links to
+    `https://github.com/<owner>/<name>/blob/<head of the run>/<path>`. The link holds only the
+    config's slug, the head from GitHub, the path and the integer of the line. The path is one of
+    `pr.files`, or it has only ASCII letters, digits and `_.+-` between its slashes, with no part
+    that is empty or has only dots. Else there is no link. A path that does not exist gives a 404
+    on GitHub.
 - Scripts come only from `static/app.js`. No template has an inline script or an `on*` attribute.
   The script puts server text into the page only with `textContent`, with no `innerHTML`,
   `outerHTML`, `insertAdjacentHTML`, `document.write` or `eval`. The one HTML that it adds is a

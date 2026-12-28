@@ -16,6 +16,7 @@ import sqlite3
 import zoneinfo
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .. import assigner, store
@@ -331,7 +332,26 @@ def reviewers(db, pr) -> list[dict]:
     ] + other_reviews(pr, rows)
 
 
-def public_review(pr: sqlite3.Row, run: sqlite3.Row, findings: list[dict]) -> dict | None:
+# A path from the model that can go into a link: names of plain characters, none of only dots.
+PLAIN_PATH = re.compile(r"(?!\.+(/|$))[\w.+-]+(/(?!\.+(/|$))[\w.+-]+)*", re.ASCII)
+
+
+def code_href(cfg: Config, pr, run, finding: dict) -> str | None:
+    """The place of a finding on GitHub, at the commit that the run read, or None.
+
+    The URL holds only the slug of the config, the head of the run, a path and the integer of the
+    line. The path is one of `pr.files` or a `PLAIN_PATH`, so it cannot leave that commit.
+    """
+    slug = next((r.slug for r in cfg.repos if r.slug == pr["repo"]), None)
+    path = finding["path"] or ""
+    if slug is None or not (path in json.loads(pr["files"]) or PLAIN_PATH.fullmatch(path)):
+        return None
+    # Without `plain`, GitHub shows a Markdown file with no lines.
+    line = f"?plain=1#L{int(finding['line'])}" if finding["line"] else ""
+    return f"https://github.com/{slug}/blob/{run['head_sha']}/{quote(path)}{line}"
+
+
+def public_review(cfg: Config, pr, run, findings: list[dict]) -> dict | None:
     """The findings of a run as a public review, or None if the run is not `reviewed`.
 
     `verdict` comes from the findings only, so it tells nothing of the rest of the output. Its
@@ -354,6 +374,7 @@ def public_review(pr: sqlite3.Row, run: sqlite3.Row, findings: list[dict]) -> di
             {
                 "path": f["path"] and str(f["path"]),
                 "line": f["line"] and int(f["line"]),
+                "href": code_href(cfg, pr, run, f),
                 "title": str(f["title"]),
                 "text": str(f["text"]),
                 "blocking": bool(f["blocking"]),
@@ -437,7 +458,7 @@ def public_pr(
         {
             "classified": True,
             "phase": review and str(review["phase"]),
-            "review": public_review(pr, run, output["findings"]),
+            "review": public_review(cfg, pr, run, output["findings"]),
             "text": public_text(output) if run["described"] else None,
             "labels": sorted({x for x in by_path if x in paths} | {x for x in tags if x in free}),
             "label_table": public_labels(pr, run, cfg),
@@ -656,7 +677,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
     held = any(a["state"] != "ended" for a in assignments)
     return {
         "said": said,
-        "review": said and public_review(pr, run, said["findings"]),
+        "review": said and public_review(cfg, pr, run, said["findings"]),
         "labels": run_labels(run, json.loads(pr["labels"])),
         "trigger": trigger,
         "run_reason": reason,
