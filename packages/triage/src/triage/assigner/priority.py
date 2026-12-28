@@ -77,7 +77,6 @@ def priority(pr, run, settings: dict, now: datetime, rank: int, cfg) -> dict:
             model["impact"] = "webgpu" if output["webgpu"]["verdict"] else "native"
     human = human_values(pr, cfg)
     value = model | fixed | human
-    disagrees = any(k in model and human[k] != model[k] for k in human)
 
     author_class = pr["author_class"]
     contributor = author_class not in ("maintainer", "bot")
@@ -114,6 +113,5 @@ def priority(pr, run, settings: dict, now: datetime, rank: int, cfg) -> dict:
             "type_source": "human" if "type" in human else "model",
             "impact": value.get("impact"),
             "impact_source": "human" if "impact" in human else "config" if fixed else "model",
-            "disagrees": disagrees,
         },
     }

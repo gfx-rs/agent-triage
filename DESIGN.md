@@ -965,8 +965,8 @@ takes the category out of the pool. The category of a PR is `maintainer` if `aut
 `triage.assigner.priority(pr, run, settings, now, rank, cfg)` returns the category, the weight, each
 factor and its inputs. `run` is the newest `ok` run, and `rank` comes from `triage.assigner.rank`.
 Pages compute it when they show it; only a dispatch stores it, as a pool entry: `repo`, `number`,
-`author`, `run_id`, `category`, `weight`, `factors`, `inputs` (the inputs of each factor, the type
-and impact with their sources, and `disagrees`) and `key`.
+`author`, `run_id`, `category`, `weight`, `factors`, `inputs` (the inputs of each factor, and the
+type and impact with their sources) and `key`.
 
 The type and the impact of a PR:
 
@@ -975,7 +975,6 @@ The type and the impact of a PR:
 - Else, for the impact of a repository with `impact`, the config sets the value
   (`source = 'config'`). Its tags have no `webgpu` field, so no label and no model sets it.
 - Else the classification sets the value (`source = 'model'`).
-- If a human label and the classification do not agree, `disagrees` is true.
 - If nothing sets the impact (a run with no `webgpu` field, of a repository with no `impact`), the
   impact is null and a PR that is not of a maintainer gets a `webgpu` category.
 
@@ -1384,7 +1383,6 @@ fetches would use up the rate limit of a visitor.
 | `GET /dispatches`, `GET /dispatches/{id}`          | maintainer | The newest 500 dispatches; one dispatch with all its stored data and its replay result.                                                                              |
 | `GET /security`                                    | maintainer | Open PRs whose newest `ok` run has `security.verdict` true.                                                                                                          |
 | `GET /needs-look`                                  | maintainer | The "needs a human look" list.                                                                                                                                           |
-| `GET /disagreements`                               | maintainer | Open PRs where a human label and the classification do not agree.                                                                                                    |
 | `GET /login`, `GET /auth/callback`                 | all        | The OAuth flow.                                                                                                                                                      |
 | `POST /logout`                                     | all        | Clears the session.                                                                                                                                                  |
 | `POST /public-view/start`                          | maintainer | Turns on the public view of the session.                                                                                                                             |

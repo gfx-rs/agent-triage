@@ -758,21 +758,16 @@ def test_native_repository_pages(client, github, cfg, db):
     assert (view["impact"], view["category"]) == ("native", "native enhancement")
     assert "native enhancement</p>" in client.get("/pr/o/n/1").text
     assert "o/n#1" in client.get("/").text
-    log_in(client, github)
-    page = client.get("/disagreements").text
-    assert 'native <span class="muted">(config)</span>' in page
-    assert 'data-label="Model impact"></td>' in page and "None" not in page
 
 
 def test_a_repository_not_in_the_config_is_not_listed(client, github, cfg, db):
-    human = [{"name": "type: enhancement", "by": "x", "human": True}]
-    add_pr(db, 1, repo="o/gone", labels=human)
+    add_pr(db, 1, repo="o/gone")
     add_run(db, 1, repo="o/gone")
     add_pr(db, 2, repo="o/gone")
     add_run(db, 2, repo="o/gone", out=output(injection={"verdict": True, "quote": "q"}))
     assert assigner.pool(db, cfg, store.now()) == []
     log_in(client, github)
-    for path in ["/", "/security", "/disagreements", "/needs-look"]:
+    for path in ["/", "/security", "/needs-look"]:
         assert "o/gone" not in client.get(path).text, path
     assert client.get("/pr/o/gone/1").status_code == 404
 
@@ -1498,8 +1493,6 @@ def test_drafts_are_not_classified_on_public_pages(client, db):
 
 def test_maintainer_pages(client, github, db):
     seed_private(db)
-    add_pr(db, 4, labels=[{"name": "type: enhancement", "by": "x", "human": True}])
-    add_run(db, 4)
     log_in(client, github)
     page = client.get(f"/pr/{REPO}/1").text
     for text in ["Triage now", user("Bob"), f"{MARK}audit"]:
@@ -1520,7 +1513,6 @@ def test_maintainer_pages(client, github, db):
     assert f"{MARK}injection" in client.get("/needs-look").text
     assert "PR 3" in client.get("/needs-look").text
     assert f"{MARK}security" in client.get("/security").text
-    assert f"{REPO}#4" in client.get("/disagreements").text
     assert "Bob" in client.get("/queues").text
     assert client.get("/dispatches").status_code == 200
     assert f"{MARK}excluded" in client.get("/dispatches/1").text
@@ -1530,7 +1522,7 @@ def test_maintainer_pages(client, github, db):
     nav = re.search(r"<nav[^>]*>(.*?)</nav>", client.get("/").text, re.S).group(1)
     assert re.findall(r'<a href="([^"]+)"', nav) == [
         *["/", "/queue", "/queues", "/security", "/needs-look", "/status"],
-        *["/log", "/runs", "/disagreements", "/dispatches", "/audit", "/settings"],
+        *["/log", "/runs", "/dispatches", "/audit", "/settings"],
     ]
     assert "<details" not in nav
 
@@ -1988,8 +1980,6 @@ def test_times(client, github, db, cfg):
 
 def test_filter_boxes(client, github, db):
     seed_private(db)
-    add_pr(db, 4, labels=[{"name": "type: enhancement", "by": "x", "human": True}])
-    add_run(db, 4)
     log_in(client, github)
     pages = {
         "/": 1,
@@ -2000,7 +1990,7 @@ def test_filter_boxes(client, github, db):
         "/needs-look": 1,
         "/security": 1,
     }
-    pages |= {"/disagreements": 1, "/me": 0, "/status": 0, "/queues": 0, "/settings": 0}
+    pages |= {"/me": 0, "/status": 0, "/queues": 0, "/settings": 0}
     for path, count in pages.items():
         assert client.get(path).text.count(" data-filter=") == count, path
     # The weight sorts by its number; `/me` has the time zone button of the script.

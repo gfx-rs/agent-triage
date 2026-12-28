@@ -1487,24 +1487,5 @@ def security(db, cfg: Config) -> list[dict]:
     return sorted(out, key=lambda i: i["reach"] != "web")
 
 
-def disagreements(db, cfg: Config, now: datetime) -> list[dict]:
-    """Open PRs where a human field tag label and the classification do not agree."""
-    settings = assigner.settings(db)
-    out = []
-    for pr in store.open_prs(db, cfg):
-        run = store.classification(db, pr["repo"], pr["number"])
-        entry = weigh(db, cfg, pr, run, settings, now)
-        if entry is None or not entry["inputs"]["disagrees"]:
-            continue
-        output = json.loads(run["output"])
-        webgpu = output.get("webgpu")
-        model = {
-            "model_type": output["type"]["value"],
-            "model_impact": ("webgpu" if webgpu["verdict"] else "native") if webgpu else "",
-        }
-        out.append(_item(pr) | {"run_id": run["id"], "inputs": entry["inputs"]} | model)
-    return out
-
-
 def _item(pr) -> dict:
     return {"repo": pr["repo"], "number": pr["number"], "title": pr["title"]}

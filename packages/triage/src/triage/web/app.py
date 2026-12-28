@@ -784,11 +784,6 @@ def needs_look(page: Page) -> Response:
     return page.render("needs_look.html.jinja", items=items)
 
 
-def disagreements(page: Page) -> Response:
-    items = views.disagreements(page.db, page.cfg, store.now())
-    return page.render("disagreements.html.jinja", items=items)
-
-
 def login(page: Page) -> Response:
     state = page.request.app.state
     url = auth.start(page.request.session, state.client_id, redirect_uri(state.base_url))
@@ -872,7 +867,6 @@ ROUTES = [
     ("GET", "/dispatches/{id:int}", dispatch, MAINTAINER),
     ("GET", "/security", security, MAINTAINER),
     ("GET", "/needs-look", needs_look, MAINTAINER),
-    ("GET", "/disagreements", disagreements, MAINTAINER),
     ("GET", "/login", login, ALL),
     ("GET", "/auth/callback", callback, ALL),
     ("POST", "/logout", logout, ALL),

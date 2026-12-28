@@ -23,7 +23,6 @@ def test_factors_with_the_default_settings(db, cfg, add_pr, add_run, now):
         "type_source": "model",
         "impact": "webgpu",
         "impact_source": "model",
-        "disagrees": False,
     }
     assert (e["repo"], e["number"], e["author"], e["run_id"]) == ("o/r", 1, "carol", 1)
 
@@ -71,7 +70,7 @@ def test_author_concurrency_and_wait(db, cfg, add_pr, add_run, now):
     assert e["factors"]["size"] == 0.25
 
 
-def test_human_label_wins_and_disagrees(db, cfg, add_pr, add_run, now):
+def test_human_label_wins(db, cfg, add_pr, add_run, now):
     # Labels compare by `label_key`.
     labels = [
         {"name": "Type:  Enhancement", "by": "alice", "human": True},
@@ -86,19 +85,14 @@ def test_human_label_wins_and_disagrees(db, cfg, add_pr, add_run, now):
         "native",
         "model",
     )
-    assert i["disagrees"] is True
     assert e["category"] == "native_enhancement"
-    agree = add_pr(2, labels=labels[:1])
-    assert (
-        entry(db, cfg, agree, add_run(2, type="enhancement"), now)["inputs"]["disagrees"] is False
-    )
 
 
 def test_both_labels_of_a_field(db, cfg, add_pr, add_run, now):
     names = ["type: bug", "type: enhancement", "impact: native", "impact: webgpu impls"]
     pr = add_pr(1, labels=[{"name": n, "by": "alice", "human": True} for n in names])
     i = entry(db, cfg, pr, add_run(1, type="enhancement", webgpu=False), now)["inputs"]
-    assert (i["type"], i["impact"], i["disagrees"]) == ("bug", "webgpu", True)
+    assert (i["type"], i["impact"]) == ("bug", "webgpu")
 
 
 def test_a_repository_with_impact_sets_the_impact(db, cfg, add_pr, add_run, now):
@@ -106,12 +100,11 @@ def test_a_repository_with_impact_sets_the_impact(db, cfg, add_pr, add_run, now)
     cfg.repos[0].tags = cfg.repos[0].tags[:3]
     pr = add_pr(1, labels=[{"name": "type: enhancement", "by": "alice", "human": True}])
     i = entry(db, cfg, pr, add_run(1, type="bug", webgpu=None), now)["inputs"]
-    assert (i["type"], i["type_source"], i["impact"], i["impact_source"], i["disagrees"]) == (
+    assert (i["type"], i["type_source"], i["impact"], i["impact_source"]) == (
         "enhancement",
         "human",
         "native",
         "config",
-        True,
     )
 
 
@@ -119,15 +112,10 @@ def test_no_impact_gives_a_webgpu_category(db, cfg, add_pr, add_run, now):
     # A run with no `webgpu` field, of a repository with no `impact`.
     e = entry(db, cfg, add_pr(1), add_run(1, webgpu=None), now)
     assert (e["category"], e["inputs"]["impact"]) == ("webgpu_bug", None)
-    assert e["inputs"]["disagrees"] is False
     assert assigner.pool_reason(db, cfg, "o/r", 1, now) is None
     labels = [{"name": "impact: native", "by": "alice", "human": True}]
     e = entry(db, cfg, add_pr(2, labels=labels), add_run(2, webgpu=None), now)
-    assert (e["category"], e["inputs"]["impact_source"], e["inputs"]["disagrees"]) == (
-        "native_bug",
-        "human",
-        False,
-    )
+    assert (e["category"], e["inputs"]["impact_source"]) == ("native_bug", "human")
     maintainer = add_pr(3, author="alice", author_class="maintainer")
     assert entry(db, cfg, maintainer, add_run(3, webgpu=None), now)["category"] == "maintainer"
 
