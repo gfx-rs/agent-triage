@@ -183,7 +183,8 @@ def run(
         slow = isinstance(e, httpx.ReadTimeout)
         if github.stops(e) and not slow and state["run_id"] is None:
             raise
-        cli = isinstance(e, claude.ClaudeError) and not isinstance(e, claude.TaskError)
+        cli = isinstance(e, claude.ClaudeError | FileNotFoundError)
+        cli = cli and not isinstance(e, claude.TaskError)
         text = str(e) if isinstance(e, Failed) else f"{type(e).__name__}: {e}"
         if cli:
             text = store.CLI_ERROR + text

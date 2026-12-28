@@ -524,6 +524,9 @@ def test_failures(cfg, db, setup, monkeypatch):
     answers.append(([], httpx.ConnectError("down")))
     with pytest.raises(httpx.ConnectError):
         run(db, cfg)
+    answers.append(([], FileNotFoundError("claude")))
+    with pytest.raises(FileNotFoundError):
+        run(db, cfg)
     monkeypatch.setattr(github, "pull_request", lambda *a: pr_node(state="CLOSED"))
     with pytest.raises(classify.Failed, match="not open"):
         run(db, cfg)
@@ -537,13 +540,15 @@ def test_failures(cfg, db, setup, monkeypatch):
         "cli: ClaudeError: Not logged in",
         # A network error after the start of the run ends it.
         "ConnectError: down",
+        # The program is missing.
+        "cli: FileNotFoundError: claude",
         "the PR is not open",
         "the PR is a draft",
     ]
     assert {r["status"] for r in rows} == {"failed"}
     # A run that failed before the model process has no prompt and no input.
-    assert rows[3]["system_prompt"] is None and rows[3]["input"] is None
-    assert rows[3]["head_sha"] == rows[0]["head_sha"]
+    assert rows[4]["system_prompt"] is None and rows[4]["input"] is None
+    assert rows[4]["head_sha"] == rows[0]["head_sha"]
     # A manual run classifies a draft.
     answers.append(([], result(output_value())))
     assert runs(db)[-1]["id"] < run(db, cfg, trigger="manual")
