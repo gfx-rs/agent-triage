@@ -382,49 +382,26 @@ def prepare(
     return {"pr": pr, "base": base, "context": context, "diff": diff, "doc": doc, "docs": versions}
 
 
-def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
-    slug, number = pr_row["repo"], pr_row["number"]
-    repo = cfg.repo(slug)
-    p = prepare(db, cfg, client, slug, number, draft=trigger == "manual")
-    pr, diff, doc = p["pr"], p["diff"], p["doc"]
-    state["head_sha"] = pr["headRefOid"]
-    # Before the run starts, so that an error of the token, less a read timeout, stores no run.
-    token = read_token()
-    system = system_prompt(cfg, repo)
-    schema = output.schema(repo, cfg.readable, doc["pr"]["path_labels"])
-    text = document.message(doc)
-    state["run_id"] = run_id = _insert(
-        db,
-        cfg,
-        slug,
-        number,
-        trigger,
-        state,
-        {
-            "base_sha": p["base"],
-            "prompt_sha": hashlib.sha256(system.encode()).hexdigest()[:12],
-            "system_prompt": system,
-            "input": text,
-            "schema": json.dumps(schema),
-            "trees": store.json_text(
-                {name: tree.commit for name, tree in p["context"].trees.items()}
-            ),
-            "docs": store.json_text(p["docs"]),
-        },
-    )
-    head = pr["headRefOid"][:12]
-    log.info(
-        "%s start: %s, %s %s, head %s",
-        tag(slug, number, run_id),
-        trigger,
-        cfg.model,
-        cfg.effort,
-        head,
-    )
+def ask(
+    db: sqlite3.Connection,
+    cfg: Config,
+    run_id: int,
+    context: Context,
+    doc: dict,
+    system: str,
+    text: str,
+    schema: dict,
+    token: str,
+) -> tuple[str, dict, list[str]]:
+    """Run the model on the user message `text`, and store each process as an attempt of the run.
+
+    `doc` has the facts of `text`, for `output.validate`. Return the model that the CLI reports, the
+    validated output and its cuts. Raise `Failed` if the output of both processes is not valid.
+    """
     with tempfile.TemporaryDirectory(prefix="triage-overseer-trace-") as directory:
         trace_file = Path(directory) / "trace.jsonl"
         context_file = Path(directory) / "context.json"
-        context_file.write_text(p["context"].dump())
+        context_file.write_text(context.dump())
         server_args = ["--context", str(context_file), "--trace", str(trace_file)]
         server_args += ["--limit", str(TOOL_CALL_LIMIT)]
         # Invalid output gets one more process with the same input.
@@ -466,15 +443,56 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
                 duration_ms=result.duration_ms,
             )
             if value is not None:
-                break
+                return result.model, value, cuts
             if n == 1:
                 log.info(
                     "%s output not valid, attempt 2 starts: %r",
-                    tag(slug, number, run_id, 1),
+                    tag(context.slug, context.number, run_id, 1),
                     "; ".join(errors[:1]),
                 )
-        else:
-            raise Failed("invalid output: " + "; ".join(errors[:3]))
+    raise Failed("invalid output: " + "; ".join(errors[:3]))
+
+
+def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
+    slug, number = pr_row["repo"], pr_row["number"]
+    repo = cfg.repo(slug)
+    p = prepare(db, cfg, client, slug, number, draft=trigger == "manual")
+    pr, diff, doc = p["pr"], p["diff"], p["doc"]
+    state["head_sha"] = pr["headRefOid"]
+    # Before the run starts, so that an error of the token, less a read timeout, stores no run.
+    token = read_token()
+    system = system_prompt(cfg, repo)
+    schema = output.schema(repo, cfg.readable, doc["pr"]["path_labels"])
+    text = document.message(doc)
+    state["run_id"] = run_id = _insert(
+        db,
+        cfg,
+        slug,
+        number,
+        trigger,
+        state,
+        {
+            "base_sha": p["base"],
+            "prompt_sha": hashlib.sha256(system.encode()).hexdigest()[:12],
+            "system_prompt": system,
+            "input": text,
+            "schema": json.dumps(schema),
+            "trees": store.json_text(
+                {name: tree.commit for name, tree in p["context"].trees.items()}
+            ),
+            "docs": store.json_text(p["docs"]),
+        },
+    )
+    head = pr["headRefOid"][:12]
+    log.info(
+        "%s start: %s, %s %s, head %s",
+        tag(slug, number, run_id),
+        trigger,
+        cfg.model,
+        cfg.effort,
+        head,
+    )
+    model, value, cuts = ask(db, cfg, run_id, p["context"], doc, system, text, schema, token)
     found = labels(repo, value, diff["changed"], doc["pr"]["labels"])
     found |= {"applied": False, "missing": []}
     if writer.on(db, "write_labels"):
@@ -490,7 +508,7 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
         run_id,
         {
             "status": "ok",
-            "model": result.model,
+            "model": model,
             "output": store.json_text(value),
             "cuts": store.json_text(cuts),
             "labels": store.json_text(found),
