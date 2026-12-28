@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS reviewer (
   paused INTEGER NOT NULL DEFAULT 0,
   theme TEXT NOT NULL DEFAULT 'system',   -- of `THEMES`
   schedule TEXT NOT NULL DEFAULT 'daily',  -- of `SCHEDULES`
-  resumed_at TEXT NOT NULL DEFAULT '',    -- the end of the last pause or `never` schedule, or ''
+  resumed_at TEXT NOT NULL DEFAULT '',    -- end of the last pause or `never` schedule ('' if none)
   apply_to_github INTEGER NOT NULL DEFAULT 0  -- 1: the bot writes their assignments to GitHub
 );
 
