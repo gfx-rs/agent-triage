@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import board, freshness, reviewer, zone_options with context %}
+{% from "macros.html.jinja" import board, freshness, reviewer with context %}
 {% block title %}Queues{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}<span id="updated"></span>{% else %}{% for f in fresh %}{{ freshness(f) }}{% endfor %}{% endif %}</p>{% endblock %}
 {% block main %}
@@ -20,13 +20,12 @@
 <form action="/queues/reviewers" class="settings">
 <div class="scroll">
 <table class="reviewer-fields">
-<thead><tr><th>Reviewer</th><th>Queue limit</th><th>Time zone</th><th>Refill</th><th>Paused</th><th>Apply to GitHub{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</th></tr></thead>
+<thead><tr><th>Reviewer</th><th>Queue limit</th><th>Refill</th><th>Paused</th><th>Apply to GitHub{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</th></tr></thead>
 <tbody>
 {% for r in reviewers %}
 <tr>
 <th scope="row">{{ reviewer(r.login) }}</th>
 <td class="field"><span class="control"><input name="{{ r.login }}.queue_limit" type="number" value="{{ r.queue_limit }}" min="{{ limit.low }}" max="{{ limit.high }}" step="1" required aria-label="Queue limit of {{ r.login }}"></span></td>
-<td class="field"><span class="control"><select name="{{ r.login }}.timezone" aria-label="Time zone of {{ r.login }}">{{ zone_options(timezones, r.timezone) }}</select></span></td>
 <td class="field"><span class="control"><select name="{{ r.login }}.schedule" aria-label="Refill of {{ r.login }}">
 {% for value, name in schedules.items() %}<option value="{{ value }}"{% if value == r.schedule %} selected{% endif %}>{{ name }}</option>{% endfor %}
 </select></span></td>

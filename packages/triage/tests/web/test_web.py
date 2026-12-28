@@ -1272,27 +1272,26 @@ def test_reviewer_fields_of_someone_else(client, github, db, cfg):
     assert 'name="Bob.queue_limit"' in page and 'name="Bob.paused"' in page
     row = "SELECT * FROM reviewer WHERE login = 'Bob'"
     before = dict(db.execute(row).fetchone())
-    changes = {"queue_limit": "7", "timezone": "UTC", "schedule": "weekly", "paused": "1"}
+    changes = {"queue_limit": "7", "schedule": "weekly", "paused": "1"}
     changes["apply_to_github"] = "1"
     for field, value in changes.items():
         assert post(client, "/queues/reviewers", {f"Bob.{field}": value}, token).status_code == 200
-    page = client.get("/queues").text.split('name="Bob.timezone"')[1].split("</tr>")[0]
-    assert '<optgroup label="Europe">' in page
-    assert re.findall(r'value="([^"]+)" selected', page) == ["UTC", "weekly"]
+    page = client.get("/queues").text.split('name="Bob.schedule"')[1].split("</tr>")[0]
+    assert re.findall(r'value="([^"]+)" selected', page) == ["weekly"]
     assert 'name="Bob.paused" type="checkbox" value="1" checked' in page
     bob = dict(db.execute(row).fetchone())
-    new = {"queue_limit": 7, "timezone": "UTC", "schedule": "weekly", "paused": 1}
+    new = {"queue_limit": 7, "schedule": "weekly", "paused": 1}
     new["apply_to_github"] = 1
     assert bob == before | new
     audit = db.execute(
         "SELECT actor, subject FROM audit WHERE kind = 'reviewer' AND actor != 'config'"
     ).fetchall()
-    assert [tuple(r) for r in audit] == [("alice", "Bob")] * 5
+    assert [tuple(r) for r in audit] == [("alice", "Bob")] * 4
     for key, value, message in [
         ("bob.queue_limit", "2.5", "Queue limit must be an integer"),
         ("bob.queue_limit", "51", "integer 0 to 50"),
         ("bob.queue_limit", "x", "must be a number"),
-        ("bob.timezone", "Mars/Base", "Mars/Base is not an IANA time zone"),
+        ("bob.timezone", "UTC", "timezone is not a field"),
         ("bob.schedule", "hourly", "Refill must be one of daily"),
         ("bob.paused", "yes", "Paused must be 0 or 1"),
         ("bob.apply_to_github", "yes", "Apply assignments to GitHub must be 0 or 1"),

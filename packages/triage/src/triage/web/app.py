@@ -616,7 +616,7 @@ def reviewers_post(page: Page) -> Response:
 
 
 # The fields of a reviewer that each maintainer can change.
-REVIEWER_FIELDS = ("queue_limit", "timezone", "schedule", "paused", "apply_to_github")
+REVIEWER_FIELDS = ("queue_limit", "schedule", "paused", "apply_to_github")
 
 
 def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str]:
@@ -684,7 +684,6 @@ def queues(page: Page) -> Response:
         "queues.html.jinja",
         reviewers=views.boards(page.db, page.cfg, store.now()),
         limit=assigner.limit("queue_limit"),
-        timezones=views.timezones(),
         schedules=views.SCHEDULE_NAMES,
         can_write=page.request.app.state.can_write,
     )
@@ -728,7 +727,7 @@ def me(page: Page) -> Response:
 
 def me_post(page: Page) -> Response:
     """Save the fields of the body. A field that is not in the body keeps its value."""
-    body = {k: v for k, v in page.body.items() if k in (*REVIEWER_FIELDS, "theme")}
+    body = {k: v for k, v in page.body.items() if k in (*REVIEWER_FIELDS, "timezone", "theme")}
     return answer(save_reviewer(page, page.maintainer, body))
 
 
