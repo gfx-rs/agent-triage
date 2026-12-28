@@ -187,11 +187,11 @@ def run(
         text = str(e) if isinstance(e, Failed) else f"{type(e).__name__}: {e}"
         if cli:
             text = store.CLI_ERROR + text
-        finish = {"status": "failed", "error": store.clean(text[:ERROR_LIMIT])}
+        values = {"status": "failed", "error": store.clean(text[:ERROR_LIMIT])}
         if state["run_id"] is None:
             # A failure before the model process: the run has no prompt and no input.
-            state["run_id"] = _insert(db, cfg, slug, number, trigger, state, finish)
-        _finish(db, state["run_id"], finish)
+            state["run_id"] = _insert(db, cfg, slug, number, trigger, state, values)
+        finish(db, state["run_id"], values)
         _log_end(db, state["run_id"])
         if cli or github.stops(e):
             raise
@@ -235,7 +235,7 @@ def _log_end(db, run_id: int) -> None:
     log.log(level, "%s %s", tag(run["repo"], run["number"], run_id), text)
 
 
-def _finish(db, run_id: int, values: dict) -> None:
+def finish(db, run_id: int, values: dict) -> None:
     """End the run: set `values`, `finished_at` and the cost of its attempts."""
     values = values | {"finished_at": store.ts(store.now())}
     sets = ", ".join(f"{k} = ?" for k in values)
@@ -506,7 +506,7 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
         except Exception as e:
             # `daemon.apply_stored` tries again at the next poll.
             log.warning("%s label write failed: %r", tag(slug, number, run_id), e)
-    _finish(
+    finish(
         db,
         run_id,
         {

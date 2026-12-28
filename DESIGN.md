@@ -35,6 +35,7 @@ The repository is a uv workspace.
 | `triage/web/`             | `triage.web`: the web UI. Reads the PR facts through the overseer. Starts no model run, holds no `Writer`.    |
 | The rest of `triage/`     | The overseer: all GitHub and model access, the CLI, the daemon loop and the service. Holds the GitHub writes. |
 | `packages/*/tests`        | Tests with fakes. No network, GitHub or model.                                                                |
+| `scripts/`                | Scripts that a person runs by hand. The service does not use them.                                            |
 | `var/`                    | Not in git: `triage.sqlite`, `docs/`, `git/` (mirrors), `lock`.                                               |
 
 `triage/` is `packages/triage/src/triage/`. `triage` depends on `triage_mcp` and `agent_docs`, the
@@ -315,6 +316,13 @@ of the daemon for the row of a run whose end could not be written.
 | `run <owner/name> <n> [--dry-run]`                             | Refreshes one PR's facts and makes one `manual` run on it, with no check of the due rule or the runs a day.                                                             |
 | `labels`                                                       | Prints each label whose description on GitHub is not the one of the config. It takes no lock.                                                                           |
 | `docs`                                                         | Brings the doc store up to date. It takes no lock and no GitHub token.                                                                                                  |
+
+`scripts/compare_prompts.py` replays stored runs with the prompt, the model and the effort of the
+working directory (`classify.ask`), and prints the count of findings, of blocking findings and the
+cost of each, old and new. It opens the old database read-only and stores the new runs in a new
+file. It takes no lock, fetches nothing with git and writes nothing to GitHub. No run budget and no
+usage limit stops it. An input with no earlier findings is replayed as it is, or with `--earlier`
+gets the findings of its own run.
 
 One poll:
 
@@ -1511,7 +1519,7 @@ positive integer, an unknown time zone, a `[defaults]` that does not have exactl
 - A private list of labels that a reviewer does not want.
 - A higher priority for hand-written PRs.
 - An answer to a comment that names the bot.
-- A comparison of models and efforts on the same PRs, with a blind check of the labels that differ.
+- A blind check of the results that differ in `scripts/compare_prompts.py`.
 - Deployment. The web UI will run behind TLS on the operator's host.
 - A message to a reviewer when a dispatch gives them a PR.
 - A view of reviewed PRs with no activity.

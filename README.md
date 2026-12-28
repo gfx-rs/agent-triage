@@ -37,6 +37,16 @@ uv run triage run gfx-rs/wgpu 1234 --dry-run
 After a run, the run page of the web UI (`/run/{id}`) shows the exact system prompt, the input, the
 raw output, and the transcript of the model: its text, each tool call and each tool result.
 
+To test a change of the prompt, replay stored runs by their ids into a new database. This starts the
+model for each run, and neither the run budget nor the usage limits stop it:
+
+```sh
+uv run python scripts/compare_prompts.py var/triage.sqlite var/compare.sqlite 257 301 --at-once 4
+```
+
+The table shows the findings, the blocking findings and the cost, old and new. With `--earlier`, a
+run whose input has no earlier findings gets its own findings as the earlier ones.
+
 ## What you can change
 
 For what config and settings are, see `DESIGN.md`, "Config".
