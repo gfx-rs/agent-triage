@@ -8,13 +8,13 @@
 {% endif %}
 {% if prs or others %}
 <div data-filter="PRs">
-{% for s in [{"name": "maintainer"}] + shares %}
+{% for s in shares %}
 {% set items = prs | selectattr("category", "equalto", s.name) | list %}
 {% if items %}
 <section class="category">
 <div class="name">
 <h2>{{ s.name[0] | upper }}{{ s.name[1:] }}</h2>
-<div><b>{% if s.percent is defined %}{{ share(s) }}{% else %}First{% endif %}</b> <span class="muted">{{ plural(items | length, "PR") }}</span></div>
+<div><b>{{ share(s) }}</b> <span class="muted">{{ plural(items | length, "PR") }}</span></div>
 </div>
 <div class="scroll">
 <table class="cards" role="table">

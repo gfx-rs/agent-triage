@@ -25,6 +25,7 @@ simulate_no_assignments = true
 queue_limit = 3 # the limit of a reviewer when the database gets the reviewer
 dispatch_hour = 3
 expire_days = 21 # 0: off
+share_maintainer = 6
 share_webgpu_bug = 2
 share_native_bug = 2
 share_webgpu_enhancement = 1

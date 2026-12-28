@@ -82,7 +82,8 @@ def choose(
     picks = []
     while left and len(picks) < wanted:
         category = "maintainer"
-        if category not in left:
+        # With the settings of an older dispatch, the PRs of maintainers go first.
+        if category not in left or "share_maintainer" in s:
             [category] = rng.choices(list(left), [s[f"share_{c}"] for c in left])
         e = entries[left[category].pop(0)]
         if not left[category]:

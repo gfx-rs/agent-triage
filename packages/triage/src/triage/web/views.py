@@ -42,6 +42,7 @@ LIMIT = 500
 # The groups of the settings form: the title and the keys.
 SETTING_GROUPS = {
     "Shares": (
+        "share_maintainer",
         "share_webgpu_bug",
         "share_native_bug",
         "share_webgpu_enhancement",
@@ -59,6 +60,7 @@ SETTING_GROUPS = {
 
 # The label of each field of the settings form and of the `/me` form.
 LABELS = {
+    "share_maintainer": "Maintainer",
     "share_webgpu_bug": "WebGPU bug",
     "share_native_bug": "Native bug",
     "share_webgpu_enhancement": "WebGPU enhancement",
@@ -1450,7 +1452,7 @@ def dispatch_page(db, dispatch_id: int) -> dict | None:
     # The pool of an older dispatch has no category.
     for e in out["pool"]:
         e["category"] = CATEGORIES.get(e.get("category"), "")
-    out["pool"].sort(key=lambda e: (e["category"] != "maintainer", e["category"], -e["key"]))
+    out["pool"].sort(key=lambda e: (e["category"], -e["key"]))
     return out
 
 

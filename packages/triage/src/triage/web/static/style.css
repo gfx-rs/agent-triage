@@ -1487,7 +1487,7 @@ ol.shares b {
   color: var(--text);
 }
 
-.maintainer {
+.share_maintainer {
   fill: var(--c-1);
 }
 

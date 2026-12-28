@@ -15,6 +15,7 @@ DEFAULTS = {
     "queue_limit": 3,
     "dispatch_hour": 3,
     "expire_days": 0,
+    "share_maintainer": 6,
     "share_webgpu_bug": 2,
     "share_native_bug": 2,
     "share_webgpu_enhancement": 1,

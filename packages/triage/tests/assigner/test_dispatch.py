@@ -25,6 +25,7 @@ def prs(add_pr, add_run, numbers, **over):
 
 
 SHARES = {
+    "share_maintainer": 6,
     "share_webgpu_bug": 2,
     "share_native_bug": 2,
     "share_webgpu_enhancement": 1,
@@ -42,7 +43,7 @@ def pool_entry(number, category, weight=1):
     }
 
 
-def test_maintainers_go_first_then_categories_by_share():
+def test_categories_follow_the_shares():
     # 100 WebGPU bugs and 1 PR of each other category: the count does not change the share.
     entries = [pool_entry(n, "webgpu_bug") for n in range(100)]
     entries += [
@@ -50,25 +51,27 @@ def test_maintainers_go_first_then_categories_by_share():
         pool_entry(101, "webgpu_enhancement"),
         pool_entry(102, "native_enhancement"),
         pool_entry(103, "maintainer", 0.01),
-        pool_entry(104, "maintainer", 0.01),
     ]
     categories = {e["number"]: e["category"] for e in entries}
     runs = 3000
-    third = Counter()
+    first = Counter()
     for seed in range(runs):
-        picks = choose(entries, seed, 3, True, {}, SHARES)[1]
-        assert {p["number"] for p in picks[:2]} == {103, 104}
-        third[categories[picks[2]["number"]]] += 1
+        [pick] = choose(entries, seed, 1, True, {}, SHARES)[1]
+        first[categories[pick["number"]]] += 1
     for category, share in [
-        ("webgpu_bug", 2 / 6),
-        ("native_bug", 2 / 6),
-        ("webgpu_enhancement", 1 / 6),
-        ("native_enhancement", 1 / 6),
+        ("maintainer", 6 / 12),
+        ("webgpu_bug", 2 / 12),
+        ("native_bug", 2 / 12),
+        ("webgpu_enhancement", 1 / 12),
+        ("native_enhancement", 1 / 12),
     ]:
-        assert third[category] / runs == pytest.approx(share, abs=0.04)
+        assert first[category] / runs == pytest.approx(share, abs=0.04)
     # An empty category gives its picks to the others, and each PR is picked once.
     picks = choose(entries, 1, 200, True, {}, SHARES)[1]
-    assert sorted(p["number"] for p in picks) == list(range(105))
+    assert sorted(p["number"] for p in picks) == list(range(104))
+    # With the settings of an older dispatch, the maintainer goes first.
+    old = {k: v for k, v in SHARES.items() if k != "share_maintainer"}
+    assert all(choose(entries, n, 1, True, {}, old)[1][0]["number"] == 103 for n in range(50))
 
 
 def test_picks_of_a_category_follow_the_weights():
@@ -202,7 +205,7 @@ def test_replay_gives_the_same_picks(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [9, 10], author="Bob", author_class="maintainer")
     assigner.set_reviewer(db, cfg, "alice", queue_limit=1, timezone="UTC", paused=False, actor="a")
     assigner.set_reviewer(db, cfg, "dan", queue_limit=6, timezone="UTC", paused=False, actor="a")
-    co = row(db, assigner.dispatch(db, cfg, "dan", "fill", "dan", now))
+    co = row(db, assigner.dispatch(db, cfg, "dan", "fill", "dan", now, seed=1))
     assert None in {p["co_reviewer"] for p in json.loads(co["picks"])}
     assigner.set_reviewer(db, cfg, "Bob", queue_limit=10, actor="a")
     write = row(db, assigner.dispatch(db, cfg, "Bob", "fill", "Bob", now))

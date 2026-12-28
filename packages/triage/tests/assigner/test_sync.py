@@ -313,9 +313,7 @@ def test_rule_6_returns_dispatch_then_co_lowest_weight_first(db, cfg, add_pr, ad
     assert assigner.reviewers(db, cfg)[0]["free"] == 0
 
 
-def test_rule_6_returns_the_lowest_share_first_and_maintainer_prs_last(
-    db, cfg, add_pr, add_run, now
-):
+def test_rule_6_returns_the_lowest_share_first(db, cfg, add_pr, add_run, now):
     cfg.simulate_no_assignments = False
     assigner.set_reviewer(db, cfg, "alice", queue_limit=3, timezone="UTC", paused=False, actor="a")
     add_pr(1, assignees=[human("alice")])

@@ -69,7 +69,7 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
     if reason:
         return reason, None
     entry = priority(pr, run, s, now, rank(db, pr), cfg)
-    if entry["category"] != "maintainer" and s[f"share_{entry['category']}"] <= 0:
+    if s[f"share_{entry['category']}"] <= 0:
         return "the share of its category is 0", None
     return None, entry
 

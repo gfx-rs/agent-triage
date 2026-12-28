@@ -1,7 +1,6 @@
 """The sync of the assignments with the PR facts."""
 
 import json
-import math
 import sqlite3
 from datetime import datetime, timedelta
 
@@ -177,8 +176,7 @@ def _return_over_limit(db, cfg, login: str, human_id: int, s: dict, now, at: str
     """Rule 6: end active `dispatch` and `co` assignments of an over-limit reviewer as `returned`.
 
     `dispatch` assignments go first, then `co`. In each, the category with the lowest share goes
-    first and PRs of maintainers go last, then the lowest current weight; ties by the newest
-    assignment.
+    first, then the lowest current weight; ties by the newest assignment.
     """
     limit = find_reviewer_row(db, login)["queue_limit"]
     active = db.execute(f"{IN_A_SLOT} AND reviewer = ?", (login,)).fetchall()
@@ -198,16 +196,14 @@ def _return_over_limit(db, cfg, login: str, human_id: int, s: dict, now, at: str
 
 
 def _share_and_weight(db, cfg, a, s: dict, now: datetime) -> tuple[float, float]:
-    """The category share and the current weight of the PR of an assignment. The share is infinite
-    for a PR of a maintainer. Both are 0 for a PR with no `ok` run."""
+    """The category share and the current weight of the PR of an assignment. Both are 0 for
+    a PR with no `ok` run."""
     pr = find_pr_row(db, a["repo"], a["number"])
     run = store.classification(db, a["repo"], a["number"])
     if pr is None or run is None:
         return 0, 0
     entry = priority(pr, run, s, now, rank(db, pr), cfg)
-    category = entry["category"]
-    share = math.inf if category == "maintainer" else s[f"share_{category}"]
-    return share, entry["weight"]
+    return s[f"share_{entry['category']}"], entry["weight"]
 
 
 def _unassigned(db, at: str) -> None:

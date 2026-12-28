@@ -27,6 +27,7 @@ DEFAULTS = {
     "queue_limit": 3,
     "dispatch_hour": 3,
     "expire_days": 0,
+    "share_maintainer": 6,
     "share_webgpu_bug": 2,
     "share_native_bug": 2,
     "share_webgpu_enhancement": 1,
@@ -1328,7 +1329,7 @@ def test_index_groups(client, github, db, cfg):
     groups = re.findall(
         r'<h2>([^<]+)</h2>\n<div><b>([^<]+)</b> <span class="muted">([^<]+)</span>', top
     )
-    assert groups == [("WebGPU bug", "33%", "2 PRs"), ("WebGPU enhancement", "17%", "1 PR")]
+    assert groups == [("WebGPU bug", "17%", "2 PRs"), ("WebGPU enhancement", "8%", "1 PR")]
     assert top.count("<tbody") == 2
     titles = re.findall(r"[A-Z]+PR\b", bottom)
     assert titles == ["DRAFTPR", "OTHERPR", "NEWPR", "FAILEDPR", "INJECTEDPR"]
@@ -1492,20 +1493,21 @@ def test_curves(db):
 def test_shares(client, github, db):
     s = assigner.settings(db)
     keys = views.SETTING_GROUPS["Shares"]
-    got = views.shares(s | dict(zip(keys, (2, 1, 0, 1), strict=True)))
+    got = views.shares(s | dict(zip(keys, (4, 2, 1, 0, 1), strict=True)))
     assert [(x["name"], x["x"], x["percent"]) for x in got] == [
-        ("WebGPU bug", 0, 50),
-        ("native bug", 50, 25),
-        ("WebGPU enhancement", 75, 0),
-        ("native enhancement", 75, 25),
+        ("maintainer", 0, 50),
+        ("WebGPU bug", 50, 25),
+        ("native bug", 75, 12.5),
+        ("WebGPU enhancement", 87.5, 0),
+        ("native enhancement", 87.5, 12.5),
     ]
-    assert [x["percent"] for x in views.shares(s | dict.fromkeys(keys, 0))] == [0] * 4
-    small = views.shares(s | dict(zip(keys, (300, 1, 1, 0), strict=True)))
+    assert [x["percent"] for x in views.shares(s | dict.fromkeys(keys, 0))] == [0] * 5
+    small = views.shares(s | dict(zip(keys, (300, 300, 1, 1, 0), strict=True)))
     macros = web.templates().get_template("macros.html.jinja").module
     bars = macros.share_bars(small)
     assert "native bug <b>&lt;1%</b>" in bars and "native enhancement <b>0%</b>" in bars
     log_in(client, github)
-    values = dict(zip(keys, ("3", "1", "0", "0"), strict=True))
+    values = dict(zip(keys, ("4", "3", "1", "0", "0"), strict=True))
     values |= {"size_floor": "0.5", "size_half": "400", "author_floor": "0.5", "author_half": "3"}
     values |= {"concurrency_half": "2", "wait_cap": "1.5", "wait_days": "180"}
     assert post(client, "/settings", values).json()["ok"]
@@ -1523,8 +1525,8 @@ def test_shares(client, github, db):
     # A visitor sees no curve; test_index_groups has the shares on `/`.
     post(client, "/logout")
     visitor = client.get("/").text
-    bar = '<rect class="share_native_bug" x="75.0%" width="25.0%" height="100%" rx="4">'
-    assert bar in page and "native bug <b>25%</b>" in page
+    bar = '<rect class="share_native_bug" x="87.5%" width="12.5%" height="100%" rx="4">'
+    assert bar in page and "native bug <b>12%</b>" in page
     assert "Log in with GitHub" in visitor and 'class="curve"' not in visitor
 
 

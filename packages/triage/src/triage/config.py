@@ -15,6 +15,7 @@ SETTINGS = (
     "queue_limit",
     "dispatch_hour",
     "expire_days",
+    "share_maintainer",
     "share_webgpu_bug",
     "share_native_bug",
     "share_webgpu_enhancement",

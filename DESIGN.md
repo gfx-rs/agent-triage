@@ -928,11 +928,12 @@ overseer no longer reads its PRs.
 
 ## Priority
 
-A dispatch picks the PRs of maintainers first. When none is left, each pick draws a category by its
-share, then a PR of the category by its weight:
+Each pick of a dispatch draws a category by its share, from the categories that have a PR left, then
+a PR of the category by its weight:
 
 | Category             | Setting                    | Default share |
 | -------------------- | -------------------------- | ------------- |
+| `maintainer`         | `share_maintainer`         | 6             |
 | `webgpu_bug`         | `share_webgpu_bug`         | 2             |
 | `native_bug`         | `share_native_bug`         | 2             |
 | `webgpu_enhancement` | `share_webgpu_enhancement` | 1             |
@@ -986,7 +987,7 @@ A PR is in the pool if each of these is true, checked in this order:
 - It does not wait on its author: no reviewer of `[[reviewer]]` has a newest review, less the
   `COMMENTED` ones, with state `CHANGES_REQUESTED` and no review request of a person for that
   reviewer after it.
-- It is of a maintainer, or the share of its category is above 0.
+- The share of its category is above 0.
 
 Failing CI and merge conflicts do not take a PR out of the pool. A PR whose newest run failed uses
 its newest `ok` run.
@@ -1042,10 +1043,11 @@ for the reviewer `login` of the config:
 3. `seed = secrets.randbits(63)`, `rng = random.Random(seed)`.
 4. For each entry in pool order: `u = rng.random()`; `key = math.log(u) / weight`, or `-inf` if `u`
    is 0.
-5. The candidates, one at a time: the entry with the highest `key` of the `maintainer` category,
-   else of a category that `rng.choices` draws by share from the categories that have an entry left.
-   Equal keys keep pool order. The entries of an older dispatch have no category, because their
-   weight includes it. All of them are one category.
+5. The candidates, one at a time: the entry with the highest `key` of a category that
+   `rng.choices` draws by share from the categories that have an entry left. Equal keys keep pool
+   order. With the settings of an older dispatch, which have no `share_maintainer`, the `maintainer`
+   category goes first. The entries of a still older dispatch have no category, because their weight
+   includes it. All of them are one category.
 6. For each candidate, until there are `wanted` picks:
    - If the reviewer has `write = true`: pick it.
    - Else pick it. The co-reviewer is the write reviewer that is not paused, is not the author, is
@@ -1163,8 +1165,8 @@ If `simulate_no_assignments` is false, also:
    the assign event, else the time of the sync. The rules above apply to the new row first, and
    again to the other open assignments of the PR. If it is still `active` and that reviewer's `free`
    is below 0, end their active `dispatch`, then `co`, assignments as `returned`, until `free` is 0
-   or none are left. The category with the lowest share goes first and PRs of maintainers go last,
-   then the lowest current weight, ties by newest assignment.
+   or none are left. The category with the lowest share goes first, then the lowest current
+   weight, ties by newest assignment.
 7. A `human` assignment whose reviewer is no longer an assignee of the PR ends (`unassigned`).
 
 The bot does not change a `human` assignment in any other way, and does not add a co-reviewer to
