@@ -398,12 +398,17 @@ page, or to `href`, if it has one. #}
 </ul>
 {% endmacro %}
 
-{# The findings and the related items of `views.model_said`, if any. #}
+{# Who made the findings of a `views.public_review` or a `views.model_said`, and when. Import it `with
+context`. #}
+{% macro review_note(s) -%}
+<p class="muted">By {{ s.model }} on {{ (s.at | when(zone))[:10] }}. No maintainer checked this review{{ ", and it is not an approval" if not s.findings }}.</p>
+{%- endmacro %}
+
+{# The findings and the related items of `views.model_said`. #}
 {% macro findings(s) %}
-{% if s.findings %}
 <h3 id="findings">Findings</h3>
-{{ finding_list(s.findings) }}
-{% endif %}
+{{ review_note(s) }}
+{% if s.findings %}{{ finding_list(s.findings) }}{% endif %}
 {% if s.related %}
 <h3>Related</h3>
 {{ related_list(s.related) }}

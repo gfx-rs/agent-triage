@@ -531,7 +531,9 @@ def test_public_pr_is_an_allowlist(db, cfg):
         "review",
         "text",
     }
-    assert set(view["review"]) == {"verdict", "confidence", "head", "outdated", "findings"}
+    assert set(view["review"]) == {
+        *("verdict", "confidence", "model", "at", "head", "outdated", "findings")
+    }
     # The other texts are public only if the prompt of the run told the model so.
     assert view["text"] is None
     assert [x["label"] for x in view["label_table"]["labels"]] == [
@@ -596,6 +598,24 @@ def test_public_review(client, db):
     add_pr(db, 7, draft=1)
     add_run(db, 7)
     assert "Automated review" not in client.get(f"/pr/{REPO}/7").text
+
+
+def test_each_review_tells_who_made_it(client, github, cfg, db):
+    note = "By model on 2026-12-16. No maintainer checked this review"
+    old = {"path": None, "line": None, "text": "Old."}
+    for n, (findings, reviewed) in enumerate([([finding()], 1), ([], 1), ([old], 0)], 1):
+        add_pr(db, n)
+        add_run(db, n, out=output(findings=findings), reviewed=reviewed)
+    ends = {1: ".", 2: ", and it is not an approval."}
+    for n, end in ends.items():
+        assert f"{note}{end}</p>" in client.get(f"/pr/{REPO}/{n}").text, n
+    log_in(client, github)
+    for n, end in (ends | {3: "."}).items():
+        for path in (f"/pr/{REPO}/{n}", f"/run/{n}"):
+            assert client.get(path).text.count(f"{note}{end}</p>") == 1, path
+    # The date is in the time zone of the maintainer.
+    assigner.set_reviewer(db, cfg, "alice", timezone="America/Toronto", actor="alice")
+    assert "By model on 2026-12-15." in client.get(f"/pr/{REPO}/1").text
 
 
 def test_a_finding_links_to_its_code(client, github, cfg, db):

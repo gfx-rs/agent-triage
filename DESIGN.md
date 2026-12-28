@@ -1247,16 +1247,17 @@ title of a PR link to its page here. Only the logo of GitHub after them links to
 
 Public pages get PR data only through `triage.web.views.public_pr`, and queues only through
 `triage.web.views.public_boards`. The public view of a PR holds GitHub facts (title, author with its
-class and count of merged PRs, assignees, state, draft flag, size and times), the review, the public
-texts and fixed values: the type, the impact, the category, the labels, and the weight with its
-factors and inputs. It also names each reviewer with its status, so that the author knows whom to
-ask for a new review, and has the phase of a classified PR (see "Review status"). The labels on `/`
-are the run's free tags and the path labels (`by_path`) that are in the config, less `dropped`. The
-label table of the PR page has each label of the run that is in the config, also a dropped one, and
-each label on GitHub. A draft gets the facts and the reviewers only. A PR with no `ok` run or with
-an injection verdict gets the facts only: a dispatched PR had an `ok` run, so its reviewer would
-show which of the two it is. The view has no `injection`, `security` or `serious_fix`, no
-transcript, no run, no dispatch and no usage data: they can reveal a security problem.
+class and count of merged PRs, assignees, state, draft flag, size and times), the review with the
+model, the time and the commit of its run, the public texts and fixed values: the type, the impact,
+the category, the labels, and the weight with its factors and inputs. It also names each reviewer
+with its status, so that the author knows whom to ask for a new review, and has the phase of a
+classified PR (see "Review status"). The labels on `/` are the run's free tags and the path labels
+(`by_path`) that are in the config, less `dropped`. The label table of the PR page has each label of
+the run that is in the config, also a dropped one, and each label on GitHub. A draft gets the facts
+and the reviewers only. A PR with no `ok` run or with an injection verdict gets the facts only: a
+dispatched PR had an `ok` run, so its reviewer would show which of the two it is. The view has no
+`injection`, `security` or `serious_fix`, no transcript, no other data of a run, no dispatch and no
+usage data: they can reveal a security problem.
 
 The public `/queues` holds only the PRs whose public view names a reviewer, and its counts are of
 these PRs. Thus a slot of a PR with an injection verdict or with no `ok` run shows as free. Of a PR
@@ -1281,6 +1282,10 @@ The review ("Automated review") holds the findings of the newest `ok` run. Its v
 the findings only: "Changes needed" with a blocking finding, else "Minor problems", or "No
 findings". There is no review if the schema of the run has no `blocking`, as in older runs. Below
 the summary is the commit that the run read, with "Outdated" if the PR has another head.
+
+The findings on a PR page and on a run page have one line above them (`review_note`): the model, the
+date of the run in the time zone of the page, that no maintainer checked the review, and, with no
+finding, that it is not an approval.
 
 A label chip has the color of the label on GitHub, from the `label` table. The script sets it with
 `style.setProperty`, which the CSP allows.

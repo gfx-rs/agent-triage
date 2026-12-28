@@ -368,6 +368,8 @@ def public_review(cfg: Config, pr, run, findings: list[dict]) -> dict | None:
     return {
         "verdict": verdict,
         "confidence": next((x for x in ("high", "medium") if x in levels), None),
+        "model": str(run["model"]),
+        "at": str(run["started_at"]),
         "head": str(run["head_sha"]),
         "outdated": run["head_sha"] != pr["head_sha"],
         "findings": [
@@ -1001,6 +1003,8 @@ def model_said(db, cfg: Config, run, files: dict[str, str] | None = None) -> dic
     ]
     return {
         "run_id": run["id"],
+        "model": run["model"],
+        "at": run["started_at"],
         "summary": output.get("summary"),
         "verdicts": verdicts(output),
         "flags": flags(output),

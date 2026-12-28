@@ -54,4 +54,5 @@ Run these at the root of the repository.
 
 The UI does not explain itself. Its readers know GitHub and the wgpu review process. Use the terms of
 GitHub, and show state through structure. No intro text, legends or "how this works" sections. If
-something needs a sentence to be understood, change the design.
+something needs a sentence to be understood, change the design. The one exception is the line above
+the findings of a review (`review_note`).

@@ -270,7 +270,8 @@ def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Ro
     `PUBLIC`.
     """
     query = (
-        f"SELECT id, repo, number, head_sha, status, output, labels, {PUBLIC} FROM run"
+        "SELECT id, repo, number, head_sha, status, started_at, model, output, labels,"
+        f" {PUBLIC} FROM run"
         " WHERE repo = ? AND number = ? AND status = 'ok'"
         " ORDER BY head_sha = (SELECT head_sha FROM pr"
         " WHERE pr.repo = run.repo AND pr.number = run.number) DESC, id DESC"

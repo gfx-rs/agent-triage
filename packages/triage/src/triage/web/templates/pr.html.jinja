@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import KIND, github_link, lines, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, soon, user with context %}
+{% from "macros.html.jinja" import KIND, github_link, lines, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, review_note, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, soon, user with context %}
 {% block title %}{{ pr.repo }}#{{ pr.number }}{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh([fresh]) }}{% else %}{{ freshness(fresh) }}{% endif %}</p>{% endblock %}
 {% block main %}
@@ -70,6 +70,7 @@
 <details class="block" id="findings" open>
 <summary>Automated review <span class="muted">{{ plural(items | length, "finding") }}</span></summary>
 <p>{% if review %}{{ verdict_line(review) }}{% endif %}{% if private %} {{ run_link(said.run_id) }}{% endif %}</p>
+{{ review_note(review or said) }}
 {% if items %}{{ finding_list(items) }}{% endif %}
 </details>
 {% endif %}
