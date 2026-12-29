@@ -10,6 +10,19 @@ writes for each reviewer.
 
 `DESIGN.md` is the full contract. This file is the short tour.
 
+## How it works
+
+A review:
+
+![Claude reviews a PR. The findings go to a public page, the labels to GitHub, and the category to the pool.](docs/review.svg)
+
+The states of a PR, and the actions that move it:
+
+![The states of a PR: pool, review requested, waiting for author, approved. The arrows are the actions that move it between them.](docs/allocation.svg)
+
+New commits bring a PR back only after "Request changes". After a comment or an approval, only a new
+review request does.
+
 ## What the model sees and what it can do
 
 The model gets three inputs, and nothing else:

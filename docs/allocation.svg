@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" role="img" aria-label="The states of a PR: pool, review requested, waiting for author, approved. The arrows are the actions that move it between them.">
+  <style>
+    text { font: 600 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; text-anchor: middle; fill: #fff }
+    .s { font-size: 13px; font-weight: 400; fill: #768390 }
+    .l { fill: none; stroke: #768390; stroke-width: 2 }
+    .r, .a { fill: none; stroke: #1f6feb; stroke-width: 1.5 }
+    .rt, .at { font-size: 13px; fill: #1f6feb }
+    .a { stroke: #a47200 }
+    .at { fill: #a47200 }
+  </style>
+  <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 8 4 0 8z" fill="#768390"/></marker>
+
+  <rect x="4" y="134" width="90" height="52" rx="8" fill="#57606a"/>
+  <text x="49" y="166">Pool</text>
+  <rect x="316" y="112" width="128" height="20" rx="6" fill="#1f6feb" opacity=".4"/>
+  <rect x="308" y="118" width="144" height="20" rx="6" fill="#1f6feb" opacity=".6"/>
+  <rect x="300" y="124" width="160" height="72" rx="8" fill="#1f6feb"/>
+  <text x="380" y="166">Review requested</text>
+  <rect x="730" y="46" width="166" height="52" rx="8" fill="#9a6700"/>
+  <text x="813" y="78">Waiting for author</text>
+  <rect x="730" y="222" width="166" height="52" rx="8" fill="#1a7f37"/>
+  <text x="813" y="254">Approved</text>
+
+  <path class="l" d="M94 148H298" marker-end="url(#a)"/>
+  <text class="s" x="197" y="106">refill day</text>
+  <rect class="r" x="101" y="115" width="38" height="22" rx="6"/><text class="rt" x="120" y="130.5">Fill</text>
+  <rect class="r" x="147" y="115" width="78" height="22" rx="6"/><text class="rt" x="186" y="130.5">One more</text>
+  <rect class="r" x="233" y="115" width="60" height="22" rx="6"/><text class="rt" x="263" y="130.5">Assign</text>
+  <path class="l" d="M300 174H96" marker-end="url(#a)"/>
+  <rect class="r" x="166" y="184" width="62" height="22" rx="6"/><text class="rt" x="197" y="199.5">Return</text>
+  <text class="s" x="197" y="224">no review in 21 days</text>
+
+  <path class="l" d="M352 112V92q0-8 8-8H400q8 0 8 8V110" marker-end="url(#a)"/>
+  <rect class="r" x="300" y="52" width="74" height="22" rx="6"/><text class="rt" x="337" y="67.5">Transfer</text>
+  <rect class="r" x="382" y="52" width="78" height="22" rx="6"/><text class="rt" x="421" y="67.5">Reassign</text>
+  <text class="s" x="380" y="42">to another reviewer</text>
+
+  <path class="l" d="M460 138H474q8 0 8-8V66q0-8 8-8H728" marker-end="url(#a)"/>
+  <rect class="r" x="504" y="26" width="82" height="22" rx="6"/><text class="rt" x="545" y="41.5">Comment</text>
+  <rect class="r" x="594" y="26" width="130" height="22" rx="6"/><text class="rt" x="659" y="41.5">Request changes</text>
+  <path class="l" d="M730 86H506q-8 0-8 8V142q0 8-8 8H462" marker-end="url(#a)"/>
+  <rect class="a" x="512" y="96" width="92" height="22" rx="6"/><text class="at" x="558" y="111.5">Re-request</text>
+  <rect class="a" x="612" y="96" width="104" height="22" rx="6"/><text class="at" x="664" y="111.5">New commits</text>
+  <text class="s" x="664" y="134">after 3 days</text>
+
+  <path class="l" d="M460 170H490q8 0 8 8V226q0 8 8 8H728" marker-end="url(#a)"/>
+  <rect class="r" x="577" y="204" width="74" height="22" rx="6"/><text class="rt" x="614" y="219.5">Approve</text>
+  <path class="l" d="M730 262H490q-8 0-8-8V190q0-8-8-8H462" marker-end="url(#a)"/>
+  <rect class="a" x="568" y="272" width="92" height="22" rx="6"/><text class="at" x="614" y="287.5">Re-request</text>
+</svg>
