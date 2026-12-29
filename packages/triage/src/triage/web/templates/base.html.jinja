@@ -26,6 +26,8 @@
 {% endif %}
 {% if maintainer %}
 <a href="/me"{% if path == "/me" %} aria-current="page"{% endif %}>{{ user(login) }}</a>
+{% elif login and own_page %}
+<a href="{{ own_page }}"{% if path == own_page %} aria-current="page"{% endif %}>{{ user(login) }}</a>
 {% elif login %}
 <span>{{ user(login) }} <span class="muted">(not a maintainer)</span></span>
 {% endif %}

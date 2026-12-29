@@ -367,6 +367,7 @@ def test_the_routes_for_all():
         ("GET", "/pr/{owner}/{name}/{number:int}"),
         ("GET", "/api/pr/{owner}/{name}/{number:int}"),
         ("GET", "/run/{id:int}"),
+        ("GET", "/contributor/{login}"),
         ("GET", "/queues"),
         ("GET", "/healthz"),
         ("GET", "/login"),
@@ -376,12 +377,20 @@ def test_the_routes_for_all():
     }
 
 
+def test_the_routes_for_each_account():
+    assert {(m, p) for m, p, _, who in web.ROUTES if who == web.USER} == {
+        ("POST", "/contributor/{login}/{owner}/{name}/order"),
+        ("POST", "/contributor/{login}/{owner}/{name}/reset"),
+    }
+
+
 def paths():
     """A path for each route, with the ids of the seed."""
     out = []
     for method, path, _, who in web.ROUTES:
         path = (
             path.replace("{owner}/{name}/{number:int}", f"{REPO}/1")
+            .replace("{owner}/{name}", REPO)
             .replace("{id:int}", "1")
             .replace("{login}", "bob")
             .replace("{key}", "write_labels")
@@ -458,7 +467,7 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
     cfg.repos[0].path_labels.append(PathLabel("area: ci", ["ci/**"]))
     seed_private(db)
     public = ["/", "/queues", f"/pr/{REPO}/1", f"/pr/{REPO}/2", f"/pr/{REPO}/3"]
-    public += [f"/api/pr/{REPO}/2", f"/api/pr/{REPO}/3", "/static/style.css"]
+    public += ["/contributor/carol", f"/api/pr/{REPO}/2", f"/api/pr/{REPO}/3", "/static/style.css"]
     every = public + ["/login", "/auth/callback?code=x&state=y", "/nope"]
     every += [p for m, p, _ in paths() if m == "GET"]
 
@@ -472,7 +481,7 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
             body = client.get(path, follow_redirects=False).text
             assert MARK not in body, path
             assert "assignment of" not in body, path
-            shows = ("/", "/queues", f"/pr/{REPO}/1", f"/api/pr/{REPO}/1")
+            shows = ("/", "/queues", "/contributor/carol", f"/pr/{REPO}/1", f"/api/pr/{REPO}/1")
             assert ("Bob" in body) == (path in shows), path
 
     check()
@@ -1140,8 +1149,16 @@ def test_oauth_flow(client, github):
     assert "alice" in client.get("/").text
 
 
-@pytest.mark.parametrize(("login", "page"), [("alice", "/queue"), ("mallory", "/")])
-def test_the_first_page_after_the_login(client, github, login, page):
+@pytest.mark.parametrize(
+    ("login", "page"),
+    [("alice", "/queue"), ("mallory", "/"), ("carol", "/contributor/carol"), ("dora", "/")],
+)
+def test_the_first_page_after_the_login(client, github, db, login, page):
+    github.ids |= {"mallory": 7, "dora": 8}
+    owned(db, [1])
+    # Another account has the login of the author now.
+    add_pr(db, 2, author="mallory", author_id=6)
+    add_pr(db, 3, author="dora", author_id=8, state="closed")
     r = client.get("/login", follow_redirects=False)
     state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
     github.login = login
@@ -1864,7 +1881,8 @@ def test_reason_is_invisible_on_public_pages(client, github, db):
         rows = re.findall(r"<tr role=\"row\"[^>]*>\n<td.*?</tr>", body, re.S)
         assert len(rows) == 5 and len({normal(r) for r in rows}) == 1
         assert MARK not in body
-        body = client.get("/queues").text
+        # The version of a static file can contain the digits.
+        body = re.sub(r"\?v=\w+", "", client.get("/queues").text)
         assert "303" not in body and "<b>0</b>/3" in body and "<b>1</b>" not in body
 
     check()
@@ -1949,7 +1967,7 @@ def test_the_queries_of_a_page_do_not_grow_with_the_prs(client, github, db, monk
         return len(queries)
 
     def counts() -> list[int]:
-        public = [count(p) for p in ("/", "/queues")]
+        public = [count(p) for p in ("/", "/queues", "/contributor/carol")]
         log_in(client, github)
         pages = ("/", "/status", "/security", "/needs-look", "/activity")
         private = [count(p) for p in pages]
@@ -2495,6 +2513,219 @@ def test_board_with_limit_0(db, cfg, now):
     alice = assigner.reviewer(db, cfg, "alice") | {"queue_limit": 0}
     b = views.board(db, cfg, alice, now, 3)
     assert (b["empty"], [a["over"] for a in b["slots"]["First review"]]) == (0, [True])
+
+
+def owned(db, numbers=(1, 2, 3), **over):
+    """Open PRs of `carol`, whose account is 99 as that of each unknown login of `FakeGitHub`."""
+    for n in numbers:
+        add_pr(db, n, **{"author_id": 99, "ready_at": f"2026-12-0{n}T00:00:00Z"} | over)
+
+
+ORDER = f"/contributor/carol/{REPO}/order"
+RESET = f"/contributor/carol/{REPO}/reset"
+
+
+def shown_order(client, login="carol") -> list[int]:
+    return [int(n) for n in re.findall(r'data-number="(\d+)"', page_of(client, login))]
+
+
+def page_of(client, login="carol") -> str:
+    r = client.get(f"/contributor/{login}")
+    assert r.status_code == 200
+    return r.text
+
+
+def orders_in_audit(db) -> list[tuple]:
+    query = "SELECT actor, new, reason FROM audit WHERE kind = 'order' ORDER BY id"
+    return [tuple(r) for r in db.execute(query)]
+
+
+def test_the_page_of_a_contributor(client, db, cfg):
+    cfg.repos.append(Repo("o/other"))
+    owned(db)
+    add_run(db, 1)
+    owned(db, [4], draft=1)
+    owned(db, [5], state="merged", author_merged=0)
+    add_pr(db, 6, author="dora", title="Of dora")
+    page = page_of(client, "CAROL")
+    assert "<h1>" + user("carol") in page and "contributor · " in page
+    assert 'href="https://github.com/carol"' in page
+    assert '<h2>r <span class="count">4 open · 3 merged</span></h2>' in page
+    assert "Of dora" not in page and "other" not in page and "PR 5" not in page
+    assert shown_order(client) == [1, 2, 3]
+    assert 'WebGPU bug · concurrency <span title="1">1.00</span>' in page
+    assert page.count("Not classified") == 2
+    assert page.index("PR 3") < page.index("Drafts") < page.index("PR 4")
+    for word in ("data-act", "data-move", "Order set"):
+        assert word not in page, word
+    assert client.get("/contributor/nobody").status_code == 404
+    # A PR that merged after the last read of the count of its author counts.
+    db.execute("UPDATE pr SET author_merged = 0")
+    assert "1 merged" in page_of(client) and "first-time" not in page_of(client)
+    db.execute("DELETE FROM pr WHERE number = 5")
+    assert "first-time contributor" in page_of(client)
+
+
+def test_the_page_of_a_maintainer_or_a_bot_has_no_order(client, github, db):
+    log_in(client, github)
+    for name, author_class, merged in (("alice", "maintainer", 3), ("renovate", "bot", None)):
+        db.execute("DELETE FROM run")
+        db.execute("DELETE FROM attempt")
+        db.execute("DELETE FROM pr")
+        over = {"author": name, "author_class": author_class, "author_merged": merged}
+        owned(db, **over)
+        page = page_of(client, name)
+        assert "PR 3" in page and shown_order(client, name) == []
+        for word in ("data-move", "concurrency", "ranked"):
+            assert word not in page, (name, word)
+        assert ("merged" in page) == (merged is not None)
+        assert ("https://github.com/renovate" in page) is False
+        url = f"/contributor/{name}/{REPO}/order"
+        assert post(client, url, {"order": "3 2 1"}).status_code == 422
+
+
+def test_an_injection_verdict_is_invisible_on_the_page_of_its_author(client, db):
+    owned(db)
+    page = page_of(client)
+    add_run(db, 2, out=output(MARK, injection={"verdict": True, "quote": MARK}), text=MARK)
+    assert page_of(client) == page
+
+
+def test_the_names_of_authors_link_to_their_pages(client, github, db):
+    owned(db, [1])
+    add_run(db, 1)
+    add_assignment(db, 1, "alice")
+    link = f'<a class="reviewer" href="/contributor/carol">{user("carol")}</a>'
+    assert link in client.get("/").text and link in client.get(f"/pr/{REPO}/1").text
+    log_in(client, github)
+    assert link in client.get("/queue").text
+
+
+def test_a_contributor_orders_their_prs(client, github, db, cfg):
+    owned(db)
+    for n in (1, 2, 3):
+        add_run(db, n)
+    log_in(client, github, "carol")
+    page = page_of(client)
+    assert page.count("data-move") == 9 and f'data-act="{ORDER}"' in page and RESET not in page
+    assert post(client, ORDER, {"order": "3 1 2"}).json() == {"ok": True}
+    assert shown_order(client) == [3, 1, 2]
+    page = page_of(client)
+    assert f"Order set by {user('carol')}" in page and RESET in page
+    # The PR page and the pool have the new ranks.
+    assert "rank 1 of the author" in client.get(f"/pr/{REPO}/3").text
+    pool = {e["number"]: e["inputs"]["rank"] for e in assigner.pool(db, cfg, store.now())}
+    assert pool == {3: 1, 1: 2, 2: 3}
+    # The same order again writes nothing.
+    assert post(client, ORDER, {"order": "3 1 2"}).json() == {"ok": True}
+    # A new PR goes to the bottom, and the old list is refused.
+    owned(db, [4], ready_at="2026-12-17T13:00:00Z")
+    assert shown_order(client) == [3, 1, 2, 4]
+    r = post(client, ORDER, {"order": "1 2 3"})
+    assert r.status_code == 422 and "changed" in r.json()["errors"]["order"]
+    assert post(client, RESET).json() == {"ok": True}
+    assert shown_order(client) == [1, 2, 3, 4] and "Order set by" not in page_of(client)
+    assert post(client, RESET).json() == {"ok": True}
+    assert orders_in_audit(db) == [
+        ("carol", "[3, 1, 2]", "account 99"),
+        ("carol", "[1, 2, 3, 4]", "reset, account 99"),
+    ]
+    assert client.get("/audit").status_code == 404
+    post(client, "/logout")
+    log_in(client, github)
+    page = client.get("/audit").text
+    assert 'r · <a class="reviewer" href="/contributor/carol">' in page
+    assert "<summary>#1, #2, #3, …</summary>#1, #2, #3, #4</details>" in page
+
+
+def test_a_maintainer_orders_the_prs_of_others(client, github, db):
+    owned(db)
+    # The account of a PR is not known until a read of its facts.
+    db.execute("UPDATE pr SET author_id = NULL")
+    log_in(client, github)
+    assert "data-move" in page_of(client)
+    assert post(client, ORDER, {"order": "2 1 3"}).json() == {"ok": True}
+    assert f"Order set by {user('alice')}" in page_of(client)
+    post(client, "/public-view/start")
+    page = page_of(client)
+    assert 'data-act="/contributor' not in page and "data-move" not in page
+    for url in (ORDER, RESET):
+        assert post(client, url, {"order": "1 2 3"}).status_code == 404
+    assert orders_in_audit(db) == [("alice", "[2, 1, 3]", None)]
+
+
+def test_nobody_else_orders_the_prs_of_a_contributor(client, github, db):
+    owned(db)
+    add_pr(db, 8, author="dora", author_id=8)
+    add_pr(db, 9, author="dora", author_id=8)
+    github.ids |= {"dora": 8}
+    client.app.app.state.user_limits = []
+
+    def refused(status, order="3 2 1", urls=(ORDER, RESET)):
+        for url in urls:
+            assert post(client, url, {"order": order}).status_code == status, url
+
+    # A visitor has no CSRF token.
+    assert client.post(ORDER, json={"order": "3 2 1"}).status_code == 404
+    log_in(client, github, "dora")
+    assert "data-move" not in page_of(client) and "data-move" in page_of(client, "dora")
+    refused(404)
+    other = "/contributor/dora/{}/order"
+    refused(404, "9 8", [other.format("o/none")])
+    # The list must have each PR of the author once, and no other PR.
+    for order in ("9", "9 9", "9 8 1", "1 2", "3 2 1", "", "x", "9  8", "9 -8", "٩ ٨"):
+        refused(422, order, [other.format(REPO)])
+    assert client.post(other.format(REPO), json={"order": "9 8"}).status_code == 403
+    # Another account took the login of `carol` after a rename.
+    github.ids["carol"] = 7
+    log_in(client, github, "carol")
+    assert "data-move" not in page_of(client)
+    refused(404)
+    assert orders_in_audit(db) == [] and not assigner.orders(db)
+    # The account of `carol` has another login, and its PRs are still its own.
+    github.ids["carol-new"] = 99
+    log_in(client, github, "carol-new")
+    refused(200)
+
+
+def test_the_limits_of_a_contributor(client, github, db, monkeypatch):
+    owned(db)
+    clock = SimpleNamespace(monotonic=lambda: clock.now, now=0.0)
+    monkeypatch.setattr("triage.web.limits.time", clock)
+    for limit in client.app.app.state.user_limits:
+        limit.start = 0.0
+    log_in(client, github, "carol")
+    token = csrf(client)
+
+    def save(i) -> int:
+        order = ("3 2 1", "1 2 3")[i % 2]
+        return post(client, ORDER, {"order": order}, token=token).status_code
+
+    minute, day = (n for n, _ in web.USER_LIMITS)
+    assert [save(i) for i in range(minute + 1)] == [200] * minute + [429]
+    assert client.get("/contributor/carol").status_code == 200
+    saved = minute
+    while saved < day:
+        clock.now += 60
+        assert [save(i) for i in range(minute)] == [200] * minute
+        saved += minute
+    clock.now += 60
+    assert save(0) == 429 and len(orders_in_audit(db)) == day
+    # Each account has its own limit, and a maintainer has none.
+    log_in(client, github)
+    token = csrf(client)
+    assert {save(i) for i in range(minute + 1)} == {200}
+
+
+def test_the_link_to_the_own_page(client, github, db):
+    owned(db)
+    log_in(client, github, "carol")
+    link = f'<a href="/contributor/carol">{user("carol")}</a>'
+    page = client.get("/").text
+    assert link in page and "not a maintainer" not in page
+    log_in(client, github, "mallory-9")
+    db.execute("UPDATE pr SET state = 'closed'")
+    assert link not in client.get("/").text and "not a maintainer" in client.get("/").text
 
 
 def test_priority_tiles(client, db, cfg):

@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import jinja2
 from markupsafe import Markup
@@ -88,6 +89,10 @@ HIDDEN = {"Cc", "Cf", "Co", "Cs", "Zl", "Zp"}
 # A setting value of the form: at most 9 digits before and after the point.
 NUMBER = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9})?")
 NOT_NUMBER = "The value must be a number such as 3 or 0.5"
+# The numbers of an order.
+NUMBERS = re.compile(r"[0-9]{1,9}( [0-9]{1,9})*")
+# The POSTs of an account that is not a maintainer: the most, and the seconds for them.
+USER_LIMITS = ((10, 60), (50, 24 * 3600))
 
 # The pages of the tabs of "Service".
 TABS = {
@@ -100,10 +105,21 @@ TABS = {
     "/settings": "Settings",
 }
 # The macros of `links.html.jinja`. A page has hundreds of each.
-LINKS = ("github_link", "pr_link", "user", "chip", "qualifiers", "pr_cells", "run_row")
+LINKS = (
+    "github_link",
+    "pr_link",
+    "user",
+    "author_link",
+    "chip",
+    "qualifiers",
+    "pr_cells",
+    "run_row",
+)
 
 # The access of a route. Names, not strings, in `ROUTES`: a typo fails at import, not open.
 ALL = "all"
+# Each account that is logged in. The handler checks that it is the author.
+USER = "user"
 MAINTAINER = "maintainer"
 
 
@@ -122,6 +138,11 @@ class Page:
     changes: str = ""
     """`store.changes` before the handler read anything, for a page of a maintainer."""
 
+    @property
+    def user_id(self) -> int | None:
+        """The account ID of the session, or None for a visitor and in the public view."""
+        return self.request.session.get("id") if self.login else None
+
     def render(self, template: str, status: int = 200, **data) -> HTMLResponse:
         if self.maintainer:
             row = assigner.reviewer(self.db, self.cfg, self.maintainer)
@@ -137,12 +158,17 @@ class Page:
             data["changes"] = self.changes
         else:
             zone = "UTC"
+            data["own_page"] = contributor_url(views.own_author(self.db, self.user_id))
         return render(
             self.request, template, status, self.login, self.maintainer, zone=zone, **data
         )
 
     def error(self, status: int, message: str) -> HTMLResponse:
         return self.render("error.html.jinja", status, code=status, message=message)
+
+
+def contributor_url(author: str | None) -> str | None:
+    return author and f"/contributor/{quote(author, safe='')}"
 
 
 def tab(path: str) -> str | None:
@@ -443,7 +469,8 @@ def identify_token(state, header: str) -> str | None:
 def guard(handler, who: str):
     """The endpoint of a route: rate limits, the access `who`, the CSRF check, the database.
 
-    A user that is not a maintainer gets 404 for a maintainer route. An `API` route with an
+    A user that is not a maintainer gets 404 for a maintainer route, and a visitor for a `USER`
+    route. `USER_LIMITS` holds the other users on such a route. An `API` route with an
     `Authorization` header takes the user from it only: a token that is not valid gets 401.
     """
 
@@ -466,8 +493,12 @@ def guard(handler, who: str):
             return error(request, 429, "Too many requests.", login, maintainer)
         if by_token and maintainer is None:
             return error(request, 401, "The token is not valid.")
-        if who == MAINTAINER and maintainer is None:
+        if (who == MAINTAINER and maintainer is None) or (who == USER and login is None):
             return error(request, 404, "Not found.", login, maintainer)
+        if who == USER and maintainer is None:
+            account = str(request.session["id"])
+            if not all(limit.hit(account) for limit in state.user_limits):
+                return error(request, 429, "Too many requests.", login, maintainer)
         if any(isinstance(v, int) and v > MAX_ID for v in request.path_params.values()):
             return error(request, 404, "Not found.", login, maintainer)
         body = {}
@@ -595,6 +626,53 @@ def queue(page: Page) -> Response:
     fresh = views.freshness(page.db, page.cfg, store.now())
     everyone = assigner.reviewers(page.db, page.cfg)
     return page.render("queue.html.jinja", me=board, reviewers=everyone, fresh=fresh)
+
+
+def contributor(page: Page) -> Response:
+    data = views.contributor(
+        page.db,
+        page.cfg,
+        page.request.path_params["login"],
+        assigner.settings(page.db),
+        store.now(),
+        page.user_id,
+        maintainer=page.maintainer is not None,
+    )
+    if data is None:
+        return page.error(404, "Not found.")
+    repos = {r["repo"] for r in data["repos"]}
+    fresh = [f for f in views.freshness(page.db, page.cfg, store.now()) if f["repo"] in repos]
+    return page.render("contributor.html.jinja", author=data, fresh=fresh)
+
+
+def order(reset: bool):
+    """Handle a save of the order of the body, or a reset, for the PRs of the author of the path."""
+
+    def handler(page: Page) -> Response:
+        p, text = page.request.path_params, page.body.get("order", "")
+        repo = f"{p['owner']}/{p['name']}"
+        if repo not in {r.slug for r in page.cfg.repos}:
+            return page.error(404, "Not found.")
+        if not reset and not NUMBERS.fullmatch(text):
+            return answer({"order": "The order must be the numbers of the PRs"})
+        try:
+            assigner.set_order(
+                page.db,
+                repo,
+                p["login"],
+                None if reset else [int(x) for x in text.split()],
+                page.maintainer or page.login,
+                store.now(),
+                user_id=page.user_id,
+                maintainer=page.maintainer is not None,
+            )
+        except PermissionError:
+            return page.error(404, "Not found.")
+        except ValueError as e:
+            return answer({"order": str(e)})
+        return answer({})
+
+    return handler
 
 
 def return_pr(page: Page) -> Response:
@@ -1114,8 +1192,9 @@ def callback(page: Page) -> Response:
         )
     except auth.LoginError as e:
         return page.error(400, str(e))
-    _, maintainer = identify(page.request)
-    return RedirectResponse("/queue" if maintainer else "/", status_code=303)
+    page.login, maintainer = identify(page.request)
+    own = contributor_url(views.own_author(page.db, page.user_id))
+    return RedirectResponse("/queue" if maintainer else own or "/", status_code=303)
 
 
 def logout(page: Page) -> Response:
@@ -1149,6 +1228,9 @@ ROUTES = [
     ("GET", "/", index, ALL),
     ("GET", "/pr/{owner}/{name}/{number:int}", pr, ALL),
     ("GET", API + "pr/{owner}/{name}/{number:int}", api_pr, ALL),
+    ("GET", "/contributor/{login}", contributor, ALL),
+    ("POST", "/contributor/{login}/{owner}/{name}/order", order(reset=False), USER),
+    ("POST", "/contributor/{login}/{owner}/{name}/reset", order(reset=True), USER),
     ("GET", "/runs", runs, MAINTAINER),
     ("GET", "/run/{id:int}", run, ALL),
     ("GET", "/queue", queue, MAINTAINER),
@@ -1296,4 +1378,5 @@ def create_app(
     app.state.templates = templates(cfg)
     app.state.login_limit = Window(web.login_per_ip_per_minute, 60)
     app.state.public_limit = Window(web.public_per_ip_per_minute, 60)
+    app.state.user_limits = [Window(*limit) for limit in USER_LIMITS]
     return Headers(app)

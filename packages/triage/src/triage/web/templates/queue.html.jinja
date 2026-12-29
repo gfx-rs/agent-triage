@@ -19,7 +19,7 @@
 <li>
 <div class="sides"><a class="pr-link" href="/pr/{{ a.repo }}/{{ a.number }}"><span class="pr-title">{{ a.title }}</span></a><span class="muted">{% if a.lines %}source {{ diff(a.lines.Source) }}{% endif %}</span></div>
 <div class="sides">
-<div class="facts">{{ user(a.author, a.author_class) }} <span class="muted pr-ref">{{ a.repo | short_repos }}#{{ a.number }}</span> {{ on_github(a.repo, a.number) }}{% if a.state == "reviewed" %} {{ review_badges(a, name) }}{% endif %}{% if name == "Reviewed by someone else" %}{% for r in a.other_reviews %} {{ review_avatar(r) }}{% endfor %}{% endif %}{% if a.expires %} <span class="muted">expires {{ soon(a.expires) }}</span>{% endif %}</div>
+<div class="facts">{{ author_link(a.author, a.author_class) }} <span class="muted pr-ref">{{ a.repo | short_repos }}#{{ a.number }}</span> {{ on_github(a.repo, a.number) }}{% if a.state == "reviewed" %} {{ review_badges(a, name) }}{% endif %}{% if name == "Reviewed by someone else" %}{% for r in a.other_reviews %} {{ review_avatar(r) }}{% endfor %}{% endif %}{% if a.expires %} <span class="muted">expires {{ soon(a.expires) }}</span>{% endif %}</div>
 <div class="acts">{{ assignment_actions(a, reviewers, a.author) }}</div>
 </div>
 </li>

@@ -55,6 +55,8 @@ Run these at the root of the repository.
   `public_run`, and queues only through `public_boards`. The injection, security and serious-fix
   fields, the raw output, and the texts of the transcript go on maintainer pages only. Of the
   transcript, only the tool calls are public: the tool, the times, the size and an error mark.
+- The only write of an account that is not a maintainer is the order of its own PRs, a `USER` route
+  that compares account IDs, not logins. Do not add another one without a request from the user.
 - Each new safety moat gets a row in DESIGN.md, "Safety moats", and a test.
 
 ## Web UI

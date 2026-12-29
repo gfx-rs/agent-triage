@@ -5,10 +5,11 @@ This tool helps the maintainers of [wgpu](https://github.com/gfx-rs/wgpu) and
 Claude, an AI model, reviews the code and sorts the PR: bug or enhancement, WebGPU or native, and
 which labels fit. Later, the tool gives the PR to a maintainer, who does the real review on GitHub.
 When you have answered a review, re-request it on GitHub: that puts your PR back in the queue of the
-reviewer. Each PR has a public page with Claude's findings, the labels, the priority and the
-reviewers, and a link to the prompt and the input of the review. Claude can be wrong, and it cannot
-comment on, approve, close or merge a PR. A few results, such as a possible security problem, are
-only for maintainers.
+reviewer. If you have many open PRs, log in with GitHub and put them in the order in which you want
+their reviews: the first one gets the best chance, and a new PR goes to the bottom. Each PR has a
+public page with Claude's findings, the labels, the priority and the reviewers, and a link to the
+prompt and the input of the review. Claude can be wrong, and it cannot comment on, approve, close or
+merge a PR. A few results, such as a possible security problem, are only for maintainers.
 
 The rest of this page is for the maintainers. The tool calls you a reviewer. To start, log in with
 GitHub, press your name in the header and uncheck **Paused**. To run or change the tool, see
@@ -99,7 +100,7 @@ of that category at random. The chance of a PR is its **weight**, which is highe
 
 - the PR changes few source lines;
 - the author has many merged PRs;
-- the author has no older PR open;
+- the PR is high in the order of its author, by default the oldest first;
 - the PR has been ready for review for a long time.
 
 A PR that a reviewer without write access approved is picked before all others, for a reviewer with
@@ -142,6 +143,9 @@ Your PRs still expire and come back in that time, and others can still assign on
 To give up a PR, press **Return**. If you only remove yourself on GitHub, the PR stays in your
 queue. A PR from **Inherit assignments** is the exception: you can change it only on GitHub.
 
+The name of an author goes to the page of their PRs, where you can change their order too. The order
+has no effect on the PRs of maintainers and bots.
+
 You can also act on the queues of others, and change their settings (**Queues**, then **Reviewers**)
 and those of the tool (**Service**, then **Settings**). **Clear all queues** empties the queue of
 everyone, except for PRs from **Inherit assignments**. The audit log shows who changed what.
@@ -168,6 +172,7 @@ this is off until a maintainer turns it on.
 | What the PR says about AI: hand-written, AI-assisted or AI-written | Reviews that failed or that saw an attempt to steer Claude              |
 | Prompt, input, tool names, tokens and cost of a review             | What Claude thought, asked its tools and got from them in a review      |
 | The reviewers, their queues and limits, and who is paused          | **History**, the dispatches, the audit log and the settings pages       |
+| The order of the open PRs of each contributor, and who set it      |                                                                         |
 
 The public page of a draft has no review by Claude. To see the pages as a visitor does, press your
 name in the header, then **Enter public view**. **Exit public view**, in the header, ends it.

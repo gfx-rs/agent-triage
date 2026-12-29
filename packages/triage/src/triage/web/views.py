@@ -734,6 +734,72 @@ def categories(prs: list[dict], shares: list[dict]) -> list[dict]:
     return out
 
 
+def own_author(db, user_id: int | None) -> str | None:
+    """The author of the open PRs of a GitHub account, or None if it has none."""
+    if user_id is None:
+        return None
+    query = "SELECT author FROM pr WHERE author_id = ? AND state = 'open' ORDER BY updated_at DESC"
+    row = db.execute(query, (user_id,)).fetchone()
+    return row and row["author"]
+
+
+def contributor(
+    db,
+    cfg: Config,
+    login: str,
+    settings: dict,
+    now: datetime,
+    user_id: int | None,
+    maintainer: bool,
+) -> dict | None:
+    """The public page of the author `login`, or None if the `pr` table has no PR of it.
+
+    `repos` has each repository with a PR of the author: its count of `merged` PRs, None for a bot,
+    the public view of each open PR that is not a draft, in the order of the ranks, and of each
+    draft. `order` is the stored order, or None. `can_order` is whether the account `user_id` can
+    change it.
+    """
+    query = (
+        "SELECT repo, number, author, author_class, author_merged, state FROM pr"
+        " WHERE lower(author) = lower(?) ORDER BY updated_at"
+    )
+    rows = db.execute(query, (login,)).fetchall()
+    by_repo = {r.slug: [p for p in rows if p["repo"] == r.slug] for r in cfg.repos}
+    rows = [p for found in by_repo.values() for p in found]
+    if not rows:
+        return None
+    author, author_class = rows[-1]["author"], rows[-1]["author_class"]
+    keys = {(p["repo"], p["number"]) for p in rows if p["state"] == "open"}
+    classified, others, _ = index(db, cfg, settings, now, only=keys)
+    shown = {(v["repo"], v["number"]): v for v in classified + others}
+    orders = assigner.orders(db)
+    repos = []
+    for repo, found in by_repo.items():
+        if not found:
+            continue
+        ranked = assigner.author_prs(db, repo, author)
+        may = maintainer or assigner.is_author(ranked, user_id)
+        # The count of a PR is of its last read, so a PR that merged after it is not in it.
+        merged = sum(p["state"] == "merged" for p in found)
+        merged = max(merged, *(p["author_merged"] or 0 for p in found))
+        repos.append(
+            {
+                "repo": repo,
+                "merged": None if author_class == "bot" else merged,
+                "prs": [shown[repo, p["number"]] for p in ranked],
+                "drafts": [v for k, v in shown.items() if k[0] == repo and v["draft"]],
+                "order": orders.get((repo, author.lower())),
+                "can_order": may and len(ranked) > 1 and author_class == "contributor",
+            }
+        )
+    return {
+        "login": author,
+        "author_class": author_class,
+        "merged": sum(r["merged"] or 0 for r in repos),
+        "repos": repos,
+    }
+
+
 def freshness(db, cfg: Config, now: datetime) -> list[dict]:
     """The time of the last PR facts refresh of each repository of the config, or None.
 

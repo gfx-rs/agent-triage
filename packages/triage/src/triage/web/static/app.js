@@ -1,5 +1,4 @@
-// The script of each page. Public pages show their content without it; the writes of maintainer
-// pages need it.
+// The script of each page. Public pages show their content without it; each write needs it.
 //
 // Text goes into the page only as text (`textContent`), never as HTML. The one exception is a
 // region of `live` or `activity`, which comes from a fetch of the same site, parsed by `DOMParser`.
@@ -34,6 +33,7 @@ document.querySelector("select[name=theme]")?.addEventListener("change", showThe
 dispatchButtons();
 changeButtons();
 writeForm();
+moveButtons();
 closeBoxes();
 document.querySelector("[data-logout]")?.addEventListener("click", logout);
 document.querySelectorAll("[data-filter]").forEach(filter);
@@ -764,7 +764,8 @@ function dispatchButtons() {
 
 /**
  * Makes each `[data-act]` button POST to its URL, with the reviewer of its `data-reviewer` or of the
- * `select` of its `.act` box, if it has one. A button with `data-confirm` first shows that text, and
+ * `select` of its `.act` box, if it has one, or with the order of the rows of the list whose id is
+ * its `data-order`. A button with `data-confirm` first shows that text, and
  * sends on a second click within 3 s, but not on the second click of a double-click. A button with
  * `data-ask` asks that text in a dialog. The page then loads again, or the one of `data-to` loads, or
  * the box shows the error. The listener is on the document, so it also works for the buttons of a new
@@ -790,17 +791,20 @@ function changeButtons() {
     const box = button.closest(".act");
     const error = box.querySelector(".act-error");
     const reviewer = button.dataset.reviewer ?? box.querySelector("select")?.value;
+    const list = document.getElementById(button.dataset.order);
+    const order = list && [...list.children].map((row) => row.dataset.number).join(" ");
     button.disabled = true;
     error.textContent = "";
     try {
-      const answer = await post(button.dataset.act, reviewer ? { reviewer } : {});
+      const answer = await post(button.dataset.act, order ? { order } : reviewer ? { reviewer } : {});
       if (answer.ok) {
         const { token } = await answer.json();
         if (token) return showToken(token);
         return button.dataset.to ? location.assign(button.dataset.to) : location.reload();
       }
-      error.textContent =
-        answer.status === 422 ? await errorText(answer) : "Not changed. Load the page again.";
+      if (answer.status === 422) error.textContent = await errorText(answer);
+      else if (answer.status === 429) error.textContent = "Too many changes. Try again later.";
+      else error.textContent = "Not changed. Load the page again.";
     } catch {
       error.textContent = "Not changed. The server did not answer.";
     }
@@ -810,8 +814,8 @@ function changeButtons() {
 
 /**
  * Makes the form that turns on a GitHub write send the typed text, which must be `data-text`, with the
- * version of the changes that the page shows. If the server refuses, because the changes are now
- * other ones, the page shows the new changes and `error`.
+ * version of the changes that the page shows. If the server refuses, because the list is
+ * different now, the page shows the new changes and `error`.
  */
 function writeForm(error = "") {
   const section = document.querySelector("section.write");
@@ -840,6 +844,27 @@ function writeForm(error = "") {
       message.textContent = failure.message;
       message.scrollIntoView();
     }
+  });
+}
+
+/**
+ * Makes each `[data-move]` button move its row of a list up, down or to the top, and enables the
+ * button that saves the order of the list.
+ */
+function moveButtons() {
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-move]");
+    if (!button) return;
+    const row = button.closest("li");
+    const list = row.parentElement;
+    const to = button.dataset.move;
+    if (to === "top") list.prepend(row);
+    else if (to === "up") row.previousElementSibling?.before(row);
+    else row.nextElementSibling?.after(row);
+    document.querySelector(`[data-order="${CSS.escape(list.id)}"]`).disabled = false;
+    // A row that moves loses the focus.
+    button.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
   });
 }
 

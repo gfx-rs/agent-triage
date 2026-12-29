@@ -93,6 +93,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Public pages show only the public view, and are the same for two PRs that differ only in the security verdict or the no-classification reason | `triage.web.views.public_pr`, `public_boards` | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`, `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages` |
 | A public run page holds no private field and no text of the transcript, is the same with and without a flag, and is the page of an unknown run if the run is not public | `triage.web.views.public_run` | `test_web::test_a_public_run_page_has_no_private_text`, `test_web::test_public_run_is_an_allowlist`, `test_web::test_a_flag_is_invisible_on_a_public_run_page`, `test_web::test_a_run_that_is_not_public_looks_like_an_unknown_one` |
 | Maintainer routes give 404 to others; the account ID checked at each request | `triage.web.app.guard` | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id` |
+| An account that is not a maintainer writes only the order of its own open PRs: by account ID, not by login, as a full permutation, with a limit a minute and a day, and an audit row for each change | `triage.web.app.guard`, `USER_LIMITS`, `triage.assigner.set_order` | `test_web::test_nobody_else_orders_the_prs_of_a_contributor`, `test_web::test_the_limits_of_a_contributor`, `test_web::test_a_maintainer_orders_the_prs_of_others`, `test_order::test_only_the_account_of_the_author_sets_an_order`, `test_order::test_an_order_is_a_permutation_of_the_open_prs`, `test_order::test_each_change_of_an_order_has_an_audit_row` |
 | An API token opens only the `/api/` routes, and one that is not valid gets 401, not the public view | `triage.web.app.guard` | `test_web::test_the_api_gives_the_private_part_to_a_maintainer_only` |
 | Escaping, CSP and script rules; links hold no model text but a checked path | `triage.web.app`, `static/app.js` | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_a_finding_links_to_its_code`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file` |
 | CSRF token header and JSON body on each POST but `/webhook` | `triage.web.app` | `test_web::test_post_without_csrf_fails` |
@@ -575,6 +576,11 @@ dispatches and the audit log show the newest `views.LIMIT` rows and the row of t
   token is dropped after one read. A user whose account ID is in `[[reviewer]]` is a maintainer: a
   login can change hands after a rename. Each request checks it. All others get the public view, and
   404 on a maintainer route.
+- `/contributor/{login}` shows the PRs of an author. Its two POSTs, the save and the reset of the
+  order of the PRs in one repository, are open to each user who is logged in. They need a maintainer,
+  or the account that opened each of these PRs (`pr.author_id`): one PR with no known ID, or of
+  another account with the same login, refuses the write. The author only selects which of their own
+  PRs has the highest `concurrency`.
 - The session is a signed cookie that ends `session_hours` after the login. An open `/changes` stream
   can go on for 10 minutes after that. It holds only counts.
 - `/webhook` has no limit for each address, as GitHub sends from many. It reads 4 bodies at a time,
@@ -592,7 +598,8 @@ dispatches and the audit log show the newest `views.LIMIT` rows and the row of t
 - An API token, which a reviewer makes at `/me`, opens the `/api/` routes only. It does not expire,
   and only its SHA-256 is stored. `GET /api/pr/{owner}/{name}/{number}` gives the public view and,
   for a maintainer, `private`. Its texts are hostile: the reader must escape them.
-- Rate limits are by client IP, for the login and for visitors, not for maintainers.
+- Rate limits are by client IP, for the login and for visitors, not for maintainers. The POSTs of an
+  order also have limits by account ID (`app.USER_LIMITS`).
 - The server has one slow CPU, so a page must stay cheap. It reads the open PRs, their runs and their
   assignments with one query each, never one query a PR; only a queue makes queries for each of its
   assignments. It does no work that grows with `var/`: the daemon stores the sizes of the folders.
@@ -605,8 +612,9 @@ dispatches and the audit log show the newest `views.LIMIT` rows and the row of t
 Public pages get PR data only through `views.public_pr`, runs only through `views.public_run`, and
 queues only through `views.public_boards`. All are allowlists. A PR page has GitHub facts, the review
 with its model, date and commit, the reasons of the public fields, the weight with its factors, and
-the reviewers with their status. No public page has `injection`, `security`, `serious_fix`, a text of
-a transcript, a dispatch or the usage of the subscription.
+the reviewers with their status. The page of an author adds the order of the PRs, who set it, and the
+count of merged PRs. No public page has `injection`, `security`, `serious_fix`, a text of a
+transcript, a dispatch or the usage of the subscription.
 
 A draft shows the facts and its reviewers. A PR with no `ok` run and one with an injection verdict
 look the same: the facts only, with no reviewer, as only a PR with an `ok` run is dispatched. A run

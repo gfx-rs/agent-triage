@@ -195,9 +195,14 @@ come first. #}
 {% for c in columns %}<th role="columnheader">{{ c | capitalize }}</th>{% endfor %}
 {%- endmacro %}
 
+{# The numbers of an order, from the JSON list. Those after the first 3 start closed. #}
+{% macro order_text(numbers) -%}
+{% set numbers = numbers[1:-1].split(", ") %}{% set text = "#" ~ numbers | join(", #") %}{% if numbers | length > 3 %}<details class="more"><summary>#{{ numbers[:3] | join(", #") }}, …</summary>{{ text }}</details>{% else %}{{ text }}{% endif %}
+{%- endmacro %}
+
 {# The cells of the audit `columns` of a row. A value of more than 7 fields starts closed. #}
 {% macro audit_cells(a, columns) -%}
-{% for c in columns %}<td role="cell" data-label="{{ c | capitalize }}"{% if c != "reason" %} class="change"{% endif %}>{% if a[c] %}{% set text = a[c] if c == "reason" else a[c] | fields %}{% set lines = text.count("\n") + 1 %}{% if lines > 7 and c != "reason" %}<details class="more"><summary>{{ lines }} fields</summary><span class="fields">{{ text }}</span></details>{% else %}<span class="fields">{{ text }}</span>{% endif %}{% endif %}</td>{% endfor %}
+{% for c in columns %}<td role="cell" data-label="{{ c | capitalize }}"{% if c != "reason" %} class="change"{% endif %}>{% if a[c] and a.kind == "order" and c != "reason" %}{{ order_text(a[c]) }}{% elif a[c] %}{% set text = a[c] if c == "reason" else a[c] | fields %}{% set lines = text.count("\n") + 1 %}{% if lines > 7 and c != "reason" %}<details class="more"><summary>{{ lines }} fields</summary><span class="fields">{{ text }}</span></details>{% else %}<span class="fields">{{ text }}</span>{% endif %}{% endif %}</td>{% endfor %}
 {%- endmacro %}
 
 {# An error: its first line, and the rest in a closed block. #}

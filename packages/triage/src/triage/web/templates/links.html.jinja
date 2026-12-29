@@ -17,6 +17,11 @@ actors `daemon` and `config` of the audit log are not users. #}
 {% if author_class == "bot" or login in ("daemon", "config") %}{{ login }}{% elif login %}<span class="login"><img src="https://avatars.githubusercontent.com/{{ login | urlencode }}?s=64" alt="" loading="lazy">{{ login }}</span>{% endif %}
 {%- endmacro %}
 
+{# The author of a PR, with a link to the page of its PRs. #}
+{% macro author_link(login, author_class="") -%}
+<a class="reviewer" href="/contributor/{{ login | urlencode }}">{{ user(login, author_class) }}</a>
+{%- endmacro %}
+
 {# A label in its `color` on GitHub, if not None, struck through if `dropped`. app.js shows the
 color. #}
 {% macro chip(label, color, dropped=False) -%}
@@ -32,7 +37,7 @@ color. #}
 `views.changed_lines`. `chips` holds the arguments of each `chip`. #}
 {% macro pr_cells(repo, number, title, author, author_class, size, added, removed, draft=False, chips=()) -%}
 <td role="cell" class="head title">{{ pr_link(repo, number, title) }}{% if draft %} <span class="muted">(draft)</span>{% endif %}{% if chips %}<div><span class="chips">{% for x in chips %}{{ chip(*x) }}{% endfor %}</span></div>{% endif %}</td>
-<td role="cell" data-label="Author">{{ user(author, author_class) }}</td>
+<td role="cell" data-label="Author">{{ author_link(author, author_class) }}</td>
 {{ source_cell({"size": size, "added": added, "removed": removed}) }}
 {%- endmacro %}
 

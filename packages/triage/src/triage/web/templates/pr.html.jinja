@@ -12,7 +12,7 @@
 {% set labels = private.labels if private else pr.label_table %}
 {% set entry = private.entry if private else pr if pr.classified %}
 {% set phase = phase_badge(pr.phase, pr.reviewers) %}
-<p class="meta sides"{{ live("meta") }}><span>{{ state_badge(pr) }} {{ user(pr.author, pr.author_class) }} {{ author_note(pr) }}{% if not pr.draft %} · ready {{ pr.ready_at | age }} ago{% endif %} · updated {{ pr.updated_at | age }} ago{% if phase %} · {{ phase }}{% endif %}</span><span>{{ lines(pr.lines) }}</span></p>
+<p class="meta sides"{{ live("meta") }}><span>{{ state_badge(pr) }} {{ author_link(pr.author, pr.author_class) }} {{ author_note(pr) }}{% if not pr.draft %} · ready {{ pr.ready_at | age }} ago{% endif %} · updated {{ pr.updated_at | age }} ago{% if phase %} · {{ phase }}{% endif %}</span><span>{{ lines(pr.lines) }}</span></p>
 <div{{ live("summary") }}>
 {% if said %}<p class="summary">{{ said.summary }}</p>{% endif %}
 {% if review %}<p>{% if review.outdated %}<span class="badge">Outdated</span> {% endif %}<code>{{ review.head[:10] }}</code></p>{% endif %}

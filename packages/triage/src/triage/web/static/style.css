@@ -1909,7 +1909,7 @@ h2 .count {
   font-variant-numeric: tabular-nums;
 }
 
-ul.queue,
+.queue,
 ul.reviewers,
 ul.flags {
   list-style: none;
@@ -1917,38 +1917,87 @@ ul.flags {
   margin: 0;
 }
 
-ul.queue {
+.queue {
+  counter-reset: rank;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 
-ul.queue > li {
+.queue > li {
   display: grid;
   gap: 0.3rem;
   padding: 0.6rem 0.75rem;
 }
 
-ul.queue > li + li {
+.queue > li + li {
   border-top: 1px solid var(--border);
 }
 
-ul.queue .pr-link {
+.queue .pr-link {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-ul.queue .pr-title {
+.queue .pr-title {
   font-weight: 600;
 }
 
-ul.queue .facts {
+.queue .facts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.1rem 0.75rem;
   font-size: 0.9rem;
+}
+
+/* A PR of an author: the rank, the PR, and the buttons that move it. */
+.queue > li.ranked {
+  grid-template-columns: 1.6rem minmax(0, 1fr) auto;
+  column-gap: 0.5rem;
+  align-items: center;
+  counter-increment: rank;
+  scroll-margin-top: 4rem;
+}
+
+@media (max-width: 720px) {
+  .queue > li.ranked {
+    grid-template-columns: 1.6rem minmax(0, 1fr);
+  }
+
+  .moves {
+    grid-column: 2;
+    justify-content: flex-end;
+  }
+}
+
+.queue > li.ranked::before {
+  content: counter(rank);
+  color: var(--muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.moves {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.queue .priority {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* The buttons of an order stay in view while the PRs of a long list move. */
+.act.order {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0.5rem 0;
+  background: var(--bg);
 }
 
 ul.flags > li {
