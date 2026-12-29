@@ -69,8 +69,8 @@ def test_only_the_writer_sends_a_rest_write():
     assert found == {("github.py", "Writer"), ("github_app.py", "AppToken"), ("auth.py", "http")}
 
 
-def test_the_web_ui_names_no_model_and_no_writer():
-    allowed = {"activity", "assigner", "config", "facts", "github", "github_app", "store"}
+def test_the_web_ui_names_no_model_and_no_github_client():
+    allowed = {"activity", "assigner", "config", "store"}
     for path in (Path(triage.__file__).parent / "web").glob("*.py"):
         text = path.read_text()
         for node in ast.walk(ast.parse(text)):

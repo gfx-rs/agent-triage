@@ -196,24 +196,26 @@ def test_serve(cfg, calls, monkeypatch):
     monkeypatch.setattr(service, "serve", lambda *args: calls.append(args))
     monkeypatch.setattr(service, "run_loop", lambda *args: calls.append(args))
     monkeypatch.setattr(service, "run_push", lambda *args: calls.append(args))
+    monkeypatch.setattr(service, "run_refresh", lambda *args: calls.append(args))
     monkeypatch.setattr(service, "run_watch", lambda *args: calls.append(args))
     argv = ["serve", "--dev-login", "EVE", "--host", "0.0.0.0", "--port", "1"]
     cli.main(argv)
     [(app, host, port, (wake, wake_push), loops)] = calls
     assert (host, port) == ("0.0.0.0", 1)
     state = app.app.state
-    # With no GitHub App, the reads of the web UI go through the client of the loop.
-    assert (state.dev_login, state.github, state.can_write) == ("eve", "client read-token", False)
-    # Only the two loops get the `Writer`.
+    assert (state.dev_login, state.can_write) == ("eve", False)
+    # Only the loops get a client, and only two of them the `Writer`.
     assert not any(hasattr(value, "token") for value in state._state.values())
-    assert list(loops) == ["daemon", "push", "watch"]
+    assert "client read-token" not in state._state.values()
+    assert list(loops) == ["daemon", "push", "refresh", "watch"]
     for loop in loops.values():
         loop()
     _, client, token, writer, *events = calls[1]
     assert (client, token(), writer.token) == ("client read-token", "read-token", None)
     assert events == [wake, wake_push]
     assert calls[2] == (cfg, client, writer, wake_push)
-    assert calls[3] == (cfg, wake, wake_push)
+    assert calls[3] == (cfg, client, wake_push)
+    assert calls[4] == (cfg, wake, wake_push)
 
 
 def test_work_has_the_loops_and_no_web_ui(cfg, calls, monkeypatch):
@@ -223,17 +225,19 @@ def test_work_has_the_loops_and_no_web_ui(cfg, calls, monkeypatch):
     cli.main(["work"])
     sandboxed, ((wake, wake_push), loops) = calls
     assert sandboxed == "sandbox"
-    assert list(loops) == ["daemon", "push", "watch"]
+    assert list(loops) == ["daemon", "push", "refresh", "watch"]
     given, *_, wake_run, wake_loop = loops["daemon"].args
     assert (wake_run, wake_loop) == (wake, wake_push)
     # Only the worker makes the runs of a server.
     assert given.hardened and not cfg.hardened
 
 
-def test_web_has_no_loop_no_key_and_no_lock(cfg, db, calls, monkeypatch):
+def test_web_has_no_loop_no_key_no_token_and_no_lock(cfg, db, calls, monkeypatch):
     monkeypatch.setattr(service, "serve", lambda *args: calls.append(args))
     monkeypatch.setattr(github_app, "tokens", None)
-    monkeypatch.setattr(github, "Writer", None)
+    for name in ("Writer", "Client", "token"):
+        monkeypatch.setattr(github, name, None)
+    monkeypatch.delenv("GH_READ_TOKEN")
     monkeypatch.setenv("TRIAGE_APP_CLIENT_ID", "id")
     add_pr(db)
     add_run(db, status="running")
@@ -242,7 +246,7 @@ def test_web_has_no_loop_no_key_and_no_lock(cfg, db, calls, monkeypatch):
     [(app, host, port, wakes, loops)] = calls
     assert (host, port, wakes, loops) == ("127.0.0.1", 8000, (), {})
     # The variable tells that the worker can write.
-    assert app.app.state.can_write and app.app.state.github == "client read-token"
+    assert app.app.state.can_write
     assert store.runs(db, SLUG, 1)[0]["status"] == "running"
 
 

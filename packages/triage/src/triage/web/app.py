@@ -1,16 +1,18 @@
 """The web UI: the app factory and the route table with the access of each route.
 
-No handler starts a model run: "Triage now" writes a `request` row for the daemon loop. The network
-calls are the two OAuth calls and the PR facts refresh, with the client that can only read.
+No handler starts a model run or reads a PR from GitHub: "Triage now" writes a `request` row for the
+daemon loop, and "Refresh" a `refresh_request` row for the refresh loop. The only network calls are
+the two OAuth calls.
 """
 
 import contextlib
 import ipaddress
 import json
-import logging
 import re
 import secrets
 import sqlite3
+import threading
+import time
 import unicodedata
 import zoneinfo
 from collections.abc import Mapping
@@ -18,7 +20,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
 import jinja2
 from markupsafe import Markup
 from starlette.applications import Starlette
@@ -37,12 +38,10 @@ from starlette.responses import (
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from .. import activity, assigner, config, facts, github, github_app, store
+from .. import activity, assigner, config, store
 from ..config import Config
 from . import auth, views
 from .limits import Window
-
-log = logging.getLogger(__name__)
 
 HERE = Path(__file__).parent
 HEADERS = [
@@ -60,6 +59,8 @@ OAUTH_PATHS = ("/login", "/auth/callback")
 # The routes that answer JSON, also for an error, and that take an API token.
 API = "/api/"
 MAX_BODY_BYTES = 16 * 1024
+# The longest wait of "Refresh" for the refresh loop.
+REFRESH_SECONDS = 60
 # Path ids above this get 404. It is a round number below 2^63 - 1, the largest SQLite integer.
 MAX_ID = 10**18 - 1
 # Unicode categories that `plain` shows as escapes: controls, format (such as bidi controls),
@@ -708,15 +709,21 @@ def save_reviewer(page: Page, login: str, body: dict[str, str]) -> dict[str, str
 
 
 def refresh(page: Page) -> Response:
-    """Read the PR facts from GitHub, then sync the assignments with them."""
-    with activity.loop("Refresh"):
-        try:
-            facts.refresh(page.db, page.cfg, page.request.app.state.github, store.now())
-        except (facts.Outage, github.GraphQLError, github_app.AppError, httpx.HTTPError) as e:
-            log.warning("the refresh failed: %r", e)
-            return answer({"refresh": "GitHub could not be read"})
-    assigner.sync(page.db, page.cfg, store.now())
-    return answer({})
+    """Ask the refresh loop to read the PR facts, and wait until it has."""
+    asked = store.insert(page.db, "refresh_request", {"ok": None})
+    end = time.monotonic() + REFRESH_SECONDS
+    query = "SELECT ok FROM refresh_request WHERE id = ?"
+    try:
+        while (ok := page.db.execute(query, (asked,)).fetchone()[0]) is None:
+            if time.monotonic() >= end:
+                text = f"No answer from the worker in {REFRESH_SECONDS} s"
+                return answer({"refresh": text})
+            if page.request.app.state.stop.wait(0.1):
+                return answer({"refresh": "The service stops"})
+    finally:
+        with store.write(page.db):
+            page.db.execute("DELETE FROM refresh_request WHERE id = ?", (asked,))
+    return answer({} if ok else {"refresh": "The refresh failed"})
 
 
 def _dispatch(page: Page, login: str, kind: str) -> Response:
@@ -1006,9 +1013,9 @@ class Headers:
 def create_app(
     cfg: Config,
     db_path: Path,
-    client: github.Client,
     *,
     env: Mapping[str, str],
+    stop: threading.Event,
     can_write: bool,
     http=auth.http,
     dev_login: str | None = None,
@@ -1018,7 +1025,7 @@ def create_app(
     `TRIAGE_BASE_URL` and `TRIAGE_OAUTH_CLIENT_ID` replace `web.base_url` and
     `web.github_client_id` of the config. `http` sends the two OAuth requests; tests replace it.
     With `dev_login`, a login in `[[reviewer]]`, the app needs no secret and has no OAuth routes.
-    `client` reads the PR facts. `can_write` tells the pages that there is a GitHub App.
+    `stop` ends the requests that wait. `can_write` tells the pages that there is a GitHub App.
     """
     if dev_login is not None:
         reviewer = cfg.reviewer(dev_login)
@@ -1061,7 +1068,7 @@ def create_app(
     app.state.client_id = env.get("TRIAGE_OAUTH_CLIENT_ID") or web.github_client_id
     app.state.db_path = db_path
     app.state.http = http
-    app.state.github = client
+    app.state.stop = stop
     app.state.can_write = can_write
     app.state.client_secret = client_secret
     app.state.dev_login = dev_login

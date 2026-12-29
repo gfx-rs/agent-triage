@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS refresh (
   at TEXT NOT NULL                 -- start of the last PR facts refresh with no outage
 );
 
+CREATE TABLE IF NOT EXISTS refresh_request (
+  -- With no reuse of an id, an answer to an old request is not one to a new request.
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ok INTEGER                       -- NULL until the refresh loop answers, then 0 or 1
+);
+
 CREATE TABLE IF NOT EXISTS request (
   repo TEXT NOT NULL,
   number INTEGER NOT NULL,
@@ -239,9 +245,13 @@ def _step_3(db: sqlite3.Connection) -> None:
         db.execute("UPDATE assignment SET other_reviewer = NULL")
 
 
+def _step_4(db: sqlite3.Connection) -> None:
+    """`SCHEMA` makes the new table `refresh_request`."""
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2, _step_3]
+STEPS = [_step_1, _step_2, _step_3, _step_4]
 
 
 def version(db: sqlite3.Connection) -> int:

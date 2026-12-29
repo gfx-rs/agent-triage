@@ -117,6 +117,7 @@ def _loops(cfg, client, read_token, writer) -> tuple[tuple, dict]:
     return wakes, {
         "daemon": functools.partial(service.run_loop, cfg, client, read_token, writer, *wakes),
         "push": functools.partial(service.run_push, cfg, client, writer, wake_push),
+        "refresh": functools.partial(service.run_refresh, cfg, client, wake_push),
         "watch": functools.partial(service.run_watch, cfg, wake, wake_push),
     }
 
@@ -125,7 +126,7 @@ def _serve(cfg, client, read_token, writer, env, args) -> None:
     """Serve the web UI, and run the loops."""
     can_write = writer.token is not None
     path, login = store.path(cfg), args.dev_login
-    app = create_app(cfg, path, client, env=env, dev_login=login, can_write=can_write)
+    app = create_app(cfg, path, env=env, stop=claude.STOP, dev_login=login, can_write=can_write)
     service.serve(app, args.host, args.port, *_loops(cfg, client, read_token, writer))
 
 
@@ -146,10 +147,9 @@ def _web(cfg, env, args) -> None:
             f"the database has schema version {found}, this code needs {len(store.STEPS)}:"
             " start `triage work` or `serve` first"
         )
-    token = os.environ.get("GH_READ_TOKEN") or github.token()
-    client = github.Client(lambda: token)
     can_write = bool(os.environ.get("TRIAGE_APP_CLIENT_ID"))
-    app = create_app(cfg, path, client, env=env, dev_login=args.dev_login, can_write=can_write)
+    login = args.dev_login
+    app = create_app(cfg, path, env=env, stop=claude.STOP, dev_login=login, can_write=can_write)
     service.serve(app, args.host, args.port, (), {})
 
 
@@ -188,7 +188,7 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="command", required=True)
     for name, text in (
         ("serve", "serve the web UI, and poll and assign in a loop"),
-        ("web", "serve only the web UI: no model run and no GitHub write"),
+        ("web", "serve only the web UI: no model run and no GitHub token"),
     ):
         serve = sub.add_parser(name, help=text)
         serve.add_argument("--host", default="127.0.0.1", help="the address to listen on")

@@ -15,9 +15,10 @@ uv run triage poll --max-runs 0                # read the PRs into var/triage.sq
 uv run triage web --dev-login <your login>     # the pages only, on http://127.0.0.1:8000/
 ```
 
-`web` makes no model run and no GitHub write: "Triage now" only stores the request. `--dev-login`
-takes a login of `[[reviewer]]` in `config/triage.toml` and turns authentication off. To open the
-pages from a phone, add `--host 0.0.0.0`: then everyone on your network is that maintainer.
+`web` makes no model run and uses no GitHub token: "Triage now" only stores the request, and
+"Refresh" needs a `serve` or a `work` on the same database. `--dev-login` takes a login of
+`[[reviewer]]` in `config/triage.toml` and turns authentication off. To open the pages from a phone,
+add `--host 0.0.0.0`: then everyone on your network is that maintainer.
 
 The whole service:
 
@@ -231,7 +232,7 @@ the Claude usage from it, even between the runs. Without it, the usage comes fro
 | `TRIAGE_APP_CLIENT_ID`       | The client ID of the GitHub App. For `web`, it only shows that there is an app.                        |
 | `TRIAGE_APP_KEY_FILE`        | The path of the private key of the app.                                                                |
 | `TRIAGE_APP_KEY`             | The private key itself, in place of `TRIAGE_APP_KEY_FILE`.                                             |
-| `GH_READ_TOKEN`              | With no app, and for `web`: a token with public read access only, for the reads and the model's tools. |
+| `GH_READ_TOKEN`              | With no app: a token with public read access only, for the reads and the model's tools.                |
 | `GH_TOKEN`, `GITHUB_TOKEN`   | Used if there is no `GH_READ_TOKEN`, then `gh auth token`. These tokens can have write access.         |
 | `CLAUDE_CODE_OAUTH_TOKEN`    | The token of `claude setup-token`, in place of the login of the `claude` CLI.                          |
 | `TRIAGE_SESSION_SECRET`      | `serve`, `web`: the key of the session cookie, 32 characters or more.                                  |

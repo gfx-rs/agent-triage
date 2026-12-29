@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -14,7 +15,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from conftest import WRITES
-from triage import activity, assigner, store
+from triage import activity, assigner, claude, facts, service, store
 from triage.config import Config, PathLabel, Repo, Reviewer, Tag, Web
 from triage.web import app as web
 from triage.web import auth, views
@@ -119,19 +120,13 @@ def github():
     return FakeGitHub()
 
 
-class NoGitHub:
-    """A client of the PR facts that cannot reach GitHub."""
-
-    def run(self, query, **variables):
-        raise httpx.ConnectError("down")
-
-
 def create_app(cfg, **options):
-    """The app with no GitHub App and no way to GitHub."""
+    """The app with no GitHub App."""
     options = {
         "can_write": False,
+        "stop": threading.Event(),
     } | options
-    return web.create_app(cfg, store.path(cfg), NoGitHub(), **options)
+    return web.create_app(cfg, store.path(cfg), **options)
 
 
 @pytest.fixture
@@ -886,7 +881,9 @@ def test_post_without_csrf_fails(client, github, db):
 
 
 @pytest.mark.parametrize("method,path", [(m, p) for m, p, who in paths() if who == "maintainer"])
-def test_maintainer_routes_refuse_others(client, github, db, method, path):
+def test_maintainer_routes_refuse_others(client, github, db, monkeypatch, method, path):
+    # No refresh loop runs here.
+    monkeypatch.setattr(web, "REFRESH_SECONDS", 0)
     seed_private(db)
     assert client.request(method, path).status_code == 404
 
@@ -1333,36 +1330,44 @@ def test_reviewer_fields_of_someone_else(client, github, db, cfg):
     assert dict(db.execute(row).fetchone()) == bob
 
 
-def test_refresh(client, github, db, cfg, now, monkeypatch):
+def test_refresh(cfg, client, github, db, monkeypatch):
+    monkeypatch.setattr(service, "WATCH_SECONDS", 0.01)
     add_pr(db, 1)
-    add_assignment(db, 1, "alice")
     log_in(client, github, "alice")
     token = csrf(client)
     pages = ("/queue", f"/pr/{REPO}/1")
-    hub = client.app.app.state.github = object()
-    failures = [
-        web.facts.Outage("x"),
-        web.github.RateLimited("x"),
-        web.github_app.AppError("x"),
-        httpx.ConnectError("x"),
-    ]
+    assert all('data-act="/refresh"' in client.get(path).text for path in pages)
+    failures = [facts.Outage("x")]
 
-    def refresh(db, cfg, client, at):
-        assert client is hub and at == now
-        assert [x.name for x in activity.loops()] == ["Refresh"]
+    def refresh(db, cfg, client, now):
+        assert client == "client"
         if failures:
             raise failures.pop()
-        with store.write(db):
-            db.execute("UPDATE pr SET state = 'merged'")
 
-    monkeypatch.setattr(web.facts, "refresh", refresh)
-    assert all('data-act="/refresh"' in client.get(path).text for path in pages)
-    while failures:
+    monkeypatch.setattr(facts, "refresh", refresh)
+    loop = threading.Thread(target=service.run_refresh, args=(cfg, "client", threading.Event()))
+    loop.start()
+    try:
         r = post(client, "/refresh", token=token)
-        assert r.status_code == 422 and "GitHub could not be read" in r.text
-    assert post(client, "/refresh", token=token).json() == {"ok": True}
-    # The sync ends the assignment of the merged PR.
-    assert db.execute("SELECT state FROM assignment").fetchone()[0] == "ended"
+        assert r.status_code == 422 and "The refresh failed" in r.text
+        assert post(client, "/refresh", token=token).json() == {"ok": True}
+    finally:
+        claude.STOP.set()
+        loop.join()
+    assert db.execute("SELECT count(*) FROM refresh_request").fetchone()[0] == 0
+
+
+def test_a_refresh_with_no_worker_ends(client, github, db, monkeypatch):
+    log_in(client, github, "alice")
+    token = csrf(client)
+    monkeypatch.setattr(web, "REFRESH_SECONDS", 0)
+    r = post(client, "/refresh", token=token)
+    assert r.status_code == 422 and "No answer from the worker" in r.text
+    monkeypatch.setattr(web, "REFRESH_SECONDS", 60)
+    client.app.app.state.stop.set()
+    r = post(client, "/refresh", token=token)
+    assert r.status_code == 422 and "The service stops" in r.text
+    assert db.execute("SELECT count(*) FROM refresh_request").fetchone()[0] == 0
 
 
 def test_huge_ids_give_404(client, github):

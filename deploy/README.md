@@ -6,7 +6,7 @@ writes. The two meet only in the database.
 
 | Unit            | User            | Secrets                                                                |
 | --------------- | --------------- | ---------------------------------------------------------------------- |
-| `triage-web`    | `triage-web`    | The login secrets of the web UI, a GitHub token that can only read     |
+| `triage-web`    | `triage-web`    | The login secrets of the web UI                                        |
 | `triage-work`   | `triage-work`   | The key of the GitHub App, the Claude login. The tools run in `bwrap`. |
 | `triage-backup` | `triage-backup` | The password of the backups, a B2 key that cannot delete old data      |
 
@@ -83,8 +83,6 @@ and with new other secrets.
    TRIAGE_SESSION_SECRET=<output of: openssl rand -hex 32>
    # Shows that the worker can write to GitHub.
    TRIAGE_APP_CLIENT_ID=<client id of the app>
-   # A fine-grained token with "Public repositories" and no other permission, for "Refresh".
-   GH_READ_TOKEN=<token>
    ```
 
    `work.env`:
@@ -298,7 +296,6 @@ apt-mark hold claude-code
 | `app-key.pem`                | Delete the key in the settings of the GitHub App. Make a new one.                                                                          |
 | `TRIAGE_OAUTH_CLIENT_SECRET` | The same, for the client secret.                                                                                                           |
 | `TRIAGE_SESSION_SECRET`      | Set a new one. This ends all sessions.                                                                                                     |
-| `GH_READ_TOKEN`              | Revoke the token on GitHub. Make a new one.                                                                                                |
 | An API token                 | Delete it at `/me`.                                                                                                                        |
 | The B2 key                   | Delete it in B2. Make a new one.                                                                                                           |
 | `RESTIC_PASSWORD`            | `restic key passwd`, then change `backup.env` and your password manager. A person with the old password and the files can still read them. |

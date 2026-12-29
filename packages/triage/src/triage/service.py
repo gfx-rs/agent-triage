@@ -1,5 +1,6 @@
-"""The service: the web UI, and the daemon loop, the push loop and the watch in a background thread
-each. `serve` runs all in one process, or only the web UI. `work` runs only the loops.
+"""The service: the web UI, and the daemon loop, the push loop, the refresh loop and the watch in a
+background thread each. `serve` runs all in one process, or only the web UI. `work` runs only the
+loops.
 
 See DESIGN.md, "Processes".
 """
@@ -9,18 +10,19 @@ import functools
 import logging
 import multiprocessing
 import signal
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping
 
 import uvicorn
 
-from . import activity, claude, daemon, github, push, store
+from . import activity, assigner, claude, daemon, facts, github, push, store
 from .config import RUN_SETTINGS, Config
 
 log = logging.getLogger(__name__)
 
-# The seconds between two looks of `run_watch` at the database, and after an error.
+# The seconds between two looks of `run_refresh` or `run_watch` at the database, and after an error.
 WATCH_SECONDS = 0.5
 WATCH_RETRY = 60
 
@@ -80,6 +82,39 @@ def run_push(
                 return
             except Exception:
                 log.exception("the push of the assignments stopped")
+
+
+def run_refresh(cfg: Config, client: github.Client, wake_push: threading.Event) -> None:
+    """Loop on its own database connection: answer the `refresh_request` rows of the web UI with a
+    read of the PR facts and a sync. An error is logged. Return when `claude.STOP` is set."""
+    with contextlib.closing(store.connect(store.path(cfg))) as db:
+        wait = WATCH_SECONDS
+        while not claude.STOP.wait(wait):
+            try:
+                query = "SELECT max(id) FROM refresh_request WHERE ok IS NULL"
+                if (last := db.execute(query).fetchone()[0]) is not None:
+                    ok = _refresh(db, cfg, client)
+                    with store.write(db):
+                        db.execute("UPDATE refresh_request SET ok = ? WHERE id <= ?", (ok, last))
+                    wake_push.set()
+                wait = WATCH_SECONDS
+            except Exception:
+                log.exception("the refresh loop failed")
+                wait = WATCH_RETRY
+
+
+def _refresh(db: sqlite3.Connection, cfg: Config, client: github.Client) -> bool:
+    """Read the PR facts, then sync the assignments with them. Return False after an error."""
+    with activity.loop("Refresh"):
+        try:
+            facts.refresh(db, cfg, client, store.now())
+            assigner.sync(db, cfg, store.now())
+        except claude.Stopped:
+            return False
+        except Exception:
+            log.exception("the refresh stopped")
+            return False
+    return True
 
 
 def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) -> None:

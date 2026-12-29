@@ -1,4 +1,4 @@
-"""Tests of the service: the server in the main thread, the two loops, and the stop of all."""
+"""Tests of the service: the server in the main thread, the loops, and the stop of all."""
 
 import functools
 import json
@@ -182,6 +182,64 @@ def test_the_push_loop_makes_no_push_before_a_wake(cfg, app, monkeypatch):
     service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
     timer.join()
     assert pushes == [] and "push" not in {t.name for t in threading.enumerate()}
+
+
+def test_the_refresh_loop_answers_the_web_ui(cfg, db, monkeypatch, caplog):
+    monkeypatch.setattr(service, "WATCH_SECONDS", 0.01)
+    assigner.init(db, cfg)
+    add_pr(db)
+    given, synced, wake_push = [], [], threading.Event()
+    failures = [facts.Outage("x"), github.RateLimited("x"), RuntimeError("x")]
+
+    def refresh(db, cfg, client, now):
+        given.append((client, [x.name for x in activity.loops()]))
+        if failures:
+            raise failures.pop()
+
+    monkeypatch.setattr(facts, "refresh", refresh)
+    monkeypatch.setattr(assigner, "sync", lambda *args: synced.append(1))
+
+    def ask():
+        return store.insert(db, "refresh_request", {"ok": None})
+
+    def answer(asked):
+        end = time.monotonic() + WAIT
+        query = "SELECT ok FROM refresh_request WHERE id = ?"
+        while (ok := db.execute(query, (asked,)).fetchone()[0]) is None:
+            assert time.monotonic() < end
+            time.sleep(0.01)
+        return ok
+
+    # The id of a request that gave up is not one of a later request.
+    gone = ask()
+    db.execute("DELETE FROM refresh_request")
+    # One read answers all that ask before it starts.
+    first, second = ask(), ask()
+    assert first > gone
+    thread = threading.Thread(target=service.run_refresh, args=(cfg, "client", wake_push))
+    thread.start()
+    try:
+        assert (answer(first), answer(second)) == (0, 0) and len(given) == 1
+        assert [answer(ask()) for _ in range(3)] == [0, 0, 1]
+        assert given == [("client", ["Refresh"])] * 4 and synced == [1]
+        assert caplog.text.count("the refresh stopped") == 3
+    finally:
+        claude.STOP.set()
+        thread.join()
+    assert wake_push.is_set()
+
+
+def test_a_stop_in_a_refresh_answers_the_web_ui_and_ends_the_loop(cfg, db, monkeypatch):
+    monkeypatch.setattr(service, "WATCH_SECONDS", 0.01)
+
+    def refresh(*args):
+        claude.STOP.set()
+        raise claude.Stopped
+
+    monkeypatch.setattr(facts, "refresh", refresh)
+    store.insert(db, "refresh_request", {"ok": None})
+    service.run_refresh(cfg, None, threading.Event())
+    assert db.execute("SELECT ok FROM refresh_request").fetchone()[0] == 0
 
 
 @pytest.fixture

@@ -1,4 +1,4 @@
-# The daemon loop and the push loop, with the key of the GitHub App and the Claude login.
+# The loops, with the key of the GitHub App and the Claude login.
 [Unit]
 Description=agent-triage: the loops
 Wants=network-online.target

@@ -88,7 +88,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Each GitHub write is off at the start, also in an old database | `config/triage.toml`, `triage.assigner.init` | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off` |
 | No child process gets the login secrets or the key of the GitHub App in its environment, and only `claude` gets its login token | `triage.cli.main`, `triage.claude.run` | `test_cli::test_no_child_process_gets_a_secret`, `test_claude::test_only_the_model_process_gets_the_login_token` |
 | Runs a day, `max_concurrent_runs` and the usage limits | `triage.store.day_runs`, `triage.daemon`, `triage.store.usage_holds` | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`, `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run` |
-| The web UI starts no run and names no `Writer`: "Triage now" writes a `request` row for the daemon loop | `triage.web` | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_writer`, `test_web::test_run_request` |
+| The web UI starts no run and has no GitHub client: "Triage now" and "Refresh" write a row for the loops. `triage web` gets no GitHub token | `triage.web`, `triage.cli` | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_github_client`, `test_cli::test_web_has_no_loop_no_key_no_token_and_no_lock`, `test_web::test_run_request`, `test_web::test_refresh` |
 | Public pages show only the public view, and are the same for two PRs that differ only in the security verdict or the no-classification reason | `triage.web.views.public_pr`, `public_boards` | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`, `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages` |
 | Maintainer routes give 404 to others; the account ID checked at each request | `triage.web.app.guard` | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id` |
 | An API token opens only the `/api/` routes, and one that is not valid gets 401, not the public view | `triage.web.app.guard` | `test_web::test_the_api_gives_the_private_part_to_a_maintainer_only` |
@@ -168,10 +168,11 @@ Limits and leftovers:
 ## Processes
 
 `triage serve` is one process for local use, with no sandbox: the web UI, the daemon loop, the push
-loop and the watch, each loop in a thread with its own database connection. A server has two
-processes with two users: `triage web` has the pages, but not the key of the GitHub App or the
-Claude login, and `triage work` has the loops and the sandbox. `poll` and `run` make one poll or one
-run by hand. `serve`, `work`, `poll` and `run` take one lock, so only one of them runs.
+loop, the refresh loop and the watch, each loop in a thread with its own database connection. A
+server has two processes with two users: `triage web` has the pages, but no GitHub token, key of the
+GitHub App or Claude login, and `triage work` has the loops and the sandbox. `poll` and `run` make
+one poll or one run by hand. `serve`, `work`, `poll` and `run` take one lock, so only one of them
+runs.
 
 - The loops and the web UI meet only in the database. The watch reads the new `audit` rows twice a
   second and wakes a loop when a maintainer changed something, and it publishes the activity.
@@ -181,6 +182,8 @@ run by hand. `serve`, `work`, `poll` and `run` take one lock, so only one of the
   sleep until `poll_minutes` or a wake. A failure is logged. After a failed refresh, the steps that
   need its facts wait for the next loop. A failure of the runs does not stop the dispatches.
 - The push loop runs after each sync and each change of a maintainer, so it does not wait for runs.
+- The refresh loop answers "Refresh" with a read of the PR facts and a sync. It does not wait for
+  runs either.
 - The daemon checks in at each step. The header warns if a check-in is late or a step of the daemon
   fails, and shows what each loop does now. `GET /healthz` gives 503 if the daemon is late or
   stopped, if the PR reads or the model runs have failed for an hour, or if the last backup of a
@@ -216,9 +219,9 @@ write. `on_github` rows tell what the bot added:
 ### GitHub tokens
 
 With a GitHub App, `triage.github_app` makes installation tokens for the repositories of `[[repo]]`:
-one that can only read, for the overseer, the web UI and the tools, and one that can write, for the
+one that can only read, for the overseer and the tools, and one that can write, for the
 `Writer`. With no app, there are no writes, and the reads use `GH_READ_TOKEN`, else `GH_TOKEN`,
-`GITHUB_TOKEN` or the token of `gh`. `triage web` does not use the app: it reads as with no app.
+`GITHUB_TOKEN` or the token of `gh`.
 
 ### Errors
 

@@ -1,4 +1,5 @@
-# The web UI, with the login secrets. It has no key of the GitHub App and no Claude login.
+# The web UI, with the login secrets. It has no GitHub token, no key of the
+# GitHub App and no Claude login.
 [Unit]
 Description=agent-triage: the web UI
 Wants=network-online.target
