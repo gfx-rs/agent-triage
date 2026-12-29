@@ -146,8 +146,7 @@ CREATE TABLE IF NOT EXISTS daemon (
   due TEXT,                        -- when the next check-in is due; NULL if the daemon stopped
   failed TEXT NOT NULL,            -- {"step": time}, the first error of each failing step
   docs_at TEXT,                    -- the last refresh of the docs
-  -- When the Claude login ends: the time of the read if there is none, NULL if it is not known.
-  login_ends TEXT
+  login_ends TEXT                  -- the end of the Claude login; NULL if it is not known
 );
 
 CREATE TABLE IF NOT EXISTS activity (
