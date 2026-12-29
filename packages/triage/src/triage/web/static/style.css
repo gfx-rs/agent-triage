@@ -2053,6 +2053,10 @@ ul.reviewers > li {
   padding: 0.25rem 0;
 }
 
+ul.reviewers .review-avatar {
+  margin-right: 0.25rem;
+}
+
 .acts {
   position: relative;
   display: flex;

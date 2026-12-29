@@ -175,7 +175,7 @@ def reviewer(login) -> str:
     return f'<a class="reviewer" href="/queue/{login}">{user(login)}</a>'
 
 
-def avatar(login, status, tone="", mark="", new="", link=False) -> str:
+def avatar(login, status, tone="", mark="", new="", link=False, hide=False) -> str:
     """The HTML of the `review_avatar` macro."""
     text = f"{login}: {status}" + (", then new commits" if new else "")
     tag, href = ("a", f' href="/queue/{login}"') if link else ("span", "")
@@ -183,9 +183,18 @@ def avatar(login, status, tone="", mark="", new="", link=False) -> str:
     img = f'<img src="https://avatars.githubusercontent.com/{login}?s=64" alt="" loading="lazy">'
     mark = f'<b aria-hidden="true">{mark}</b>' if mark else ""
     return (
-        f'<{tag} class="review-avatar{tone}{" old" if new else ""}"{href} title="{text}">'
+        f'<{tag} class="review-avatar{tone}{" old" if new else ""}"{href} title="{text}"'
+        f"{' aria-hidden="true"' if hide else ''}>"
         f'{img}<span class="unseen">{text}</span>{mark}</{tag}>'
     )
+
+
+def person(login, status, tone="", mark="", new="", link=False) -> str:
+    """The HTML of the `review_person` macro."""
+    name = f'<a class="reviewer" href="/queue/{login}">{login}</a>' if link else login
+    badge = f'<span class="badge{tone and " " + tone}">{status}</span>'
+    badge += ' <span class="badge info">New commits</span>' if new else ""
+    return f"{avatar(login, status, tone, mark, new, hide=True)} <b>{name}</b> {badge}"
 
 
 def add_pr(db, number, **over):
@@ -517,7 +526,7 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
         assert page.count("The authorship") == 1, login
         assert '<h2>Priority <span class="count">WebGPU bug</span></h2>' in page, login
     post(client, "/logout")
-    assert f'<li><b>{user("Bob")}</b> <span class="badge warn">Review requested</span></li>' in body
+    assert f"<li>{person('Bob', 'Review requested', 'warn', '•')}</li>" in body
     assert "Finding title" in body and "Finding text." in body
     assert "<h2>Priority" not in client.get(f"/pr/{REPO}/2").text
     # The same pages hold the private text for a maintainer.
@@ -1922,7 +1931,7 @@ def test_maintainer_pages(client, github, db):
     seed_private(db)
     log_in(client, github)
     page = client.get(f"/pr/{REPO}/1").text
-    for text in ["Triage now", user("Bob"), f"{MARK}audit"]:
+    for text in ["Triage now", 'href="/queue/Bob">Bob</a>', f"{MARK}audit"]:
         assert text in page, text
     page = client.get("/run/2").text
     for field in [
@@ -2374,8 +2383,6 @@ def test_a_review_of_someone_else_on_the_pages(
     client, github, db, state, status, tone, mark, phase
 ):
     add_other_review(db, state)
-    word = f'<span class="badge{tone and " " + tone}">{status}</span>'
-    word += ' <span class="badge info">New commits</span>'
     bob = avatar("Bob", status, tone, mark, new=True)
     # The lists show the same avatar, with a link for a maintainer only.
     for path in ("/", "/contributor/carol"):
@@ -2383,14 +2390,15 @@ def test_a_review_of_someone_else_on_the_pages(
     linked = avatar("Bob", status, tone, mark, new=True, link=True)
     page = client.get(f"/pr/{REPO}/1").text
     # The public page shows the login and the status only.
-    assert f"<li><b>{user('Bob')}</b> {word}</li>" in page and "Reviewers" in page
+    assert f"<li>{person('Bob', status, tone, mark, new=True)}</li>" in page
     assert "Leave" not in page and "Review requested" not in page
     assert f"<b>1</b> {phase}<" in client.get("/").text
     log_in(client, github)
     for path in ("/", "/contributor/carol", "/queue"):
         assert linked in client.get(path).text, path
     page = client.get(f"/pr/{REPO}/1").text
-    assert f"<li><b>{reviewer('Bob')}</b> {word}" in page and "<h2>Reviewers</h2>" in page
+    assert f"<li>{person('Bob', status, tone, mark, new=True, link=True)}" in page
+    assert "<h2>Reviewers</h2>" in page
     queue = client.get("/queue").text
     assert '<h2>Reviewed by someone else <span class="count">1</span></h2>' in queue
     alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
@@ -3058,11 +3066,10 @@ def test_index_shows_the_phase_and_the_reviewers(client, github, db):
     def cell():
         return re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
 
-    commented = '<span class="badge">Commented</span>'
     bob = avatar("Bob", "Commented", mark="…")
     assert cell() == f'<div>{phase}</div><div class="review-avatars">{bob}</div>'
     page = client.get(f"/pr/{REPO}/1").text
-    assert f"{phase}</span>" in page and f"{user('Bob')}</b> {commented}" in page
+    assert f"{phase}</span>" in page and person("Bob", "Commented", mark="…") in page
     log_in(client, github)
     assert f"{phase}</span>" in client.get(f"/pr/{REPO}/1").text
     assert avatar("Bob", "Commented", mark="…", link=True) in cell()
@@ -3147,7 +3154,7 @@ def test_the_assignees_of_github_show(client, github, db):
     people = "".join(avatar(x, "Assignee") for x in ("Bob", "erin"))
     assert cell == f'<div class="review-avatars">{people}</div>'
     page = client.get(f"/pr/{REPO}/1").text
-    assert all(f"<li><b>{user(x)}</b> {mark}</li>" in page for x in ("Bob", "erin"))
+    assert all(f"<li>{person(x, 'Assignee')}</li>" in page for x in ("Bob", "erin"))
     # An assignee who is also the reviewer shows once.
     add_assignment(db, 1, "bob")
     for login in (None, "alice"):
@@ -3155,7 +3162,7 @@ def test_the_assignees_of_github_show(client, github, db):
             log_in(client, github, login)
         people = client.get(f"/pr/{REPO}/1").text.split("<h2>Reviewers</h2>")[1].split("</ul>")[0]
         assert people.count("<li>") == 2 and people.count(mark) == 1, login
-        assert f"{user('erin')}</b> {mark}" in people, login
+        assert person("erin", "Assignee") in people, login
     post(client, "/logout")
     cell = re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
     assert cell.count("Assignee</span>") == 1 and avatar("erin", "Assignee") in cell
@@ -3177,7 +3184,7 @@ def test_a_review_with_no_assignment_shows(client, github, db):
     add_pr(db, 2, author="Bob", reviews=reviews[:2])
     for n in (1, 2):
         add_run(db, n)
-    approved = '<span class="badge ok">Approved</span>'
+    approved = ("Bob", "Approved", "ok", "✓")
 
     def shown(number):
         """The people of the review cell of the list and of the reviewers of the PR page."""
@@ -3187,20 +3194,20 @@ def test_a_review_with_no_assignment_shows(client, github, db):
         return re.search(r'data-label="Review">(.*?)</td>', cell)[1], "".join(people).strip()
 
     cell, people = shown(1)
-    bob = avatar("Bob", "Approved", "ok", "✓")
+    bob = avatar(*approved)
     assert cell == f'<div class="review-avatars">{bob}</div>'
-    assert people == f"<li><b>{user('Bob')}</b> {approved}</li>"
+    assert people == f"<li>{person(*approved)}</li>"
     # An author is not a reviewer of the own PR.
     assert shown(2) == ("", "")
     assert re.findall("<b>1</b> ([^<]+)<", client.get("/").text) == ["No reviewer", "Approved"]
     log_in(client, github)
     cell, people = shown(1)
-    assert people == f"<li><b>{reviewer('Bob')}</b> {approved}</li>"
+    assert people == f"<li>{person(*approved, link=True)}</li>"
     assert f'data-act="/pr/{REPO}/1/assign"' in client.get(f"/pr/{REPO}/1").text
     # The review stays on the page of a new assignment.
     a = add_assignment(db, 1, "alice")
     page = client.get(f"/pr/{REPO}/1").text
-    assert f"/assignment/{a}/return" in page and f"{reviewer('Bob')}</b> {approved}" in page
+    assert f"/assignment/{a}/return" in page and person(*approved, link=True) in page
     assert "<b>1</b> Review requested<" in client.get("/").text
 
 

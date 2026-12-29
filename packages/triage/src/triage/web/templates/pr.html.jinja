@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import KIND, author_note, lines, on_github, state_badge, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, review_note, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, soon with context %}
+{% from "macros.html.jinja" import KIND, author_note, lines, on_github, state_badge, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_person, audit_heads, finding_list, review_note, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, soon with context %}
 {% block title %}{{ pr.repo | short_repos }}#{{ pr.number }}{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh([fresh]) }}{% else %}{{ freshness(fresh) }}{% endif %}</p>{% endblock %}
 {% block width %} narrow{% endblock %}
@@ -25,12 +25,12 @@
 {% set shown = (current | map(attribute="reviewer") | list + others | map(attribute="login") | list) | map("lower") | list %}
 {% set people %}
 {% for a in current %}
-<li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{% if a.expires %}expires {{ soon(a.expires) }} · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}</span>
+<li>{{ review_person(a.reviewer, a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{% if a.expires %}expires {{ soon(a.expires) }} · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}</span>
 <div class="acts">{{ assignment_actions(a, reviewers, pr.author) }}</div></li>
 {% endfor %}
-{% for r in others %}<li><b>{{ reviewer(r.login) }}</b> {{ review_badges(r) }}</li>
+{% for r in others %}<li>{{ review_person(r.login, r) }}</li>
 {% endfor %}
-{% for x in pr.assignees if x | lower not in shown %}<li><b>{{ user(x) }}</b> <span class="badge">Assignee</span></li>
+{% for x in pr.assignees if x | lower not in shown %}<li>{{ review_person(x, {"status": "Assignee"}, link=False) }}</li>
 {% endfor %}
 {% endset %}
 {% if people | trim or (private and (private.can_assign or private.blocked)) %}

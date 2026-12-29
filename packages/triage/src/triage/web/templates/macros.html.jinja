@@ -399,13 +399,19 @@ keeps its size at each width. A point shows on hover. #}
 {# The mark of each review status on an avatar. #}
 {% set MARK = {"Approved": "✓", "Changes requested": "±", "Review requested": "•", "Commented": "…", "Review dismissed": "–"} %}
 
-{# How a list shows the review of a person: the avatar with a mark, dim if there are new commits, and a
+{# The review of a person: the avatar with a mark, dim if there are new commits, and a
 link to the queue of a reviewer of the config for a maintainer. The hidden text is for screen readers
-and for the search and the sort of a table. Import it `with context`. #}
-{% macro review_avatar(r, link=True) -%}
-{% set text = r.login ~ (": " ~ r.status ~ (", then new commits" if r.new_commits else "") if r.status else "") -%}
+and for the search and the sort of a table. `hide` is for an avatar with the same text next to it. Import
+it `with context`. #}
+{% macro review_avatar(r, link=True, hide=False) -%}
+{% set text = r.login ~ ": " ~ (r.status ~ (", then new commits" if r.new_commits else "") if r.status else "No review yet") -%}
 {% set tag = "a" if maintainer and link else "span" -%}
-<{{ tag }} class="review-avatar{{ " " ~ REVIEW[r.status] if r.status in REVIEW }}{{ " old" if r.status and r.new_commits }}"{% if tag == "a" %} href="/queue/{{ r.login }}"{% endif %} title="{{ text }}"><img src="https://avatars.githubusercontent.com/{{ r.login | urlencode }}?s=64" alt="" loading="lazy"><span class="unseen">{{ text }}</span>{% if r.status in MARK %}<b aria-hidden="true">{{ MARK[r.status] }}</b>{% endif %}</{{ tag }}>
+<{{ tag }} class="review-avatar{{ " " ~ REVIEW[r.status] if r.status in REVIEW }}{{ " old" if r.status and r.new_commits }}"{% if tag == "a" %} href="/queue/{{ r.login }}"{% endif %} title="{{ text }}"{{ ' aria-hidden="true"' | safe if hide }}><img src="https://avatars.githubusercontent.com/{{ r.login | urlencode }}?s=64" alt="" loading="lazy"><span class="unseen">{{ text }}</span>{% if r.status in MARK %}<b aria-hidden="true">{{ MARK[r.status] }}</b>{% endif %}</{{ tag }}>
+{%- endmacro %}
+
+{# A person of the reviewers of a PR page: the avatar, the name and the badges of the review `r`. #}
+{% macro review_person(login, r, link=True) -%}
+{{ review_avatar({"login": login, "status": r.status, "new_commits": r.new_commits}, link=False, hide=True) }} <b>{% if maintainer and link %}<a class="reviewer" href="/queue/{{ login }}">{{ login }}</a>{% else %}{{ login }}{% endif %}</b> {{ review_badges(r) }}
 {%- endmacro %}
 
 {# The `reviewers` of a `views.public_pr`, then its other assignees. #}
