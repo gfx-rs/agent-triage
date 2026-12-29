@@ -418,14 +418,27 @@ def checker(db: sqlite3.Connection, cfg: Config) -> Callable[..., None]:
             docs_at = docs.built(cfg)
             with store.write(db):
                 db.execute(
-                    "INSERT OR REPLACE INTO daemon (id, started_at, at, step, due, failed, docs_at)"
-                    " VALUES (1, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO daemon (id, started_at, at, step, due, failed, docs_at)"
+                    " VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET"
+                    " (started_at, at, step, due, failed, docs_at) = (excluded.started_at,"
+                    " excluded.at, excluded.step, excluded.due, excluded.failed, excluded.docs_at)",
                     (*row, docs_at and store.ts(docs_at)),
                 )
         except Exception:
             log.exception("the check-in of the daemon failed")
 
     return check_in
+
+
+def read_login(db: sqlite3.Connection) -> None:
+    """Store when the Claude login ends. An error is only logged, and the old value stays."""
+    try:
+        ends = claude.login_ends()
+        with store.write(db):
+            db.execute("UPDATE daemon SET login_ends = ?", (ends and store.ts(ends),))
+    except Exception as e:
+        # Only the type: the text can hold the output of the CLI.
+        log.warning("the end of the Claude login is not known: %s", type(e).__name__)
 
 
 def daemon(
@@ -488,6 +501,7 @@ def daemon(
             with step("PRs", "the PR facts refresh stopped"):
                 activity.step("Read the Claude usage")
                 read_usage(False)
+                read_login(db)
                 # No run is in flight here. A run can stay `running` if the write of its end failed.
                 interrupt(db)
                 facts.refresh(db, cfg, client, store.now())

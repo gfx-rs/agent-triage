@@ -738,6 +738,7 @@ def test_daemon_loop(cfg, db, monkeypatch):
         return "codexbar gave no JSON"
 
     monkeypatch.setattr(usage, "update", update)
+    monkeypatch.setattr(claude, "login_ends", lambda: calls.append("login"))
     # The refresh of the docs raises, then does not get one doc. The loop goes on, and tries again
     # after an hour: in each second loop.
     cfg.poll_minutes = 30
@@ -800,12 +801,12 @@ def test_daemon_loop(cfg, db, monkeypatch):
     # assigner. The Claude usage is read before and after the runs, with the error of the previous
     # read.
     assert calls == [
-        *["init", "docs", "usage", "refresh", "sync", "runs", "usage"],
+        *["init", "docs", "usage", "login", "refresh", "sync", "runs", "usage"],
         *["refresh", "sync", "dispatches", "sleep"],
-        *["usage", "refresh", "sleep"],
-        *["docs", "usage", "refresh", "sync", "runs", "usage"],
+        *["usage", "login", "refresh", "sleep"],
+        *["docs", "usage", "login", "refresh", "sync", "runs", "usage"],
         *["refresh", "sync", "dispatches", "sleep"],
-        *["usage", "refresh", "sync", "runs", "usage"],
+        *["usage", "login", "refresh", "sync", "runs", "usage"],
         *["refresh", "sync", "dispatches", "sleep"],
     ]
     assert usage_errors == [None] + ["codexbar gave no JSON"] * 6
@@ -916,6 +917,27 @@ def test_each_run_handed_out_is_a_check_in(cfg, db, fakes, monkeypatch):
     with pytest.raises(Stop):
         daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
     assert steps == ["PRs", "runs", "runs", "runs", "dispatches", "sleep", None]
+
+
+def test_the_end_of_the_claude_login_stays_until_the_next_good_read(cfg, db, monkeypatch, caplog):
+    def fail():
+        raise ValueError("the output of the CLI")
+
+    def stored():
+        return db.execute("SELECT login_ends FROM daemon").fetchone()[0]
+
+    daemon.checker(db, cfg)("PRs")
+    monkeypatch.setattr(claude, "login_ends", lambda: NOW)
+    daemon.read_login(db)
+    monkeypatch.setattr(claude, "login_ends", fail)
+    daemon.read_login(db)
+    # A new start of the daemon.
+    daemon.checker(db, cfg)("docs")
+    assert stored() == store.ts(NOW)
+    assert "ValueError" in caplog.text and "the output" not in caplog.text
+    monkeypatch.setattr(claude, "login_ends", lambda: None)
+    daemon.read_login(db)
+    assert stored() is None
 
 
 def test_a_failed_check_in_does_not_stop_the_daemon(cfg, db, caplog):

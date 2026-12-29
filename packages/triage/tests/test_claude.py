@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from triage import activity, claude
+from conftest import NOW
+from triage import activity, claude, store
+
+# The original: the tests replace the one of the module.
+from triage.claude import login_ends
 
 OUTPUT = {"summary": "Fixes a typo."}
 SCHEMA = {"type": "object"}
@@ -202,7 +206,7 @@ def test_another_version_of_the_cli_stops_only_a_hardened_run(fake_cli, caplog):
     assert not isinstance(raised.value, claude.TaskError)
 
 
-def test_only_the_model_process_gets_the_login_token(fake_cli, monkeypatch):
+def test_the_model_process_gets_the_login_token(fake_cli, monkeypatch):
     monkeypatch.setattr(claude, "login_token", "login-secret")
     calls = fake_cli(printer(init(), result()))
     run()
@@ -338,3 +342,29 @@ def test_run_stops_a_child_that_holds_the_pipes(fake_cli, monkeypatch):
     # The last line has no line break.
     fake_cli(printer(init(), result(), before=child).replace("\\n')", "')"))
     assert run().output == OUTPUT
+
+
+@pytest.mark.parametrize(
+    "answer,ends",
+    [
+        (
+            '{"loggedIn": true, "loginExpiresAt": "2027-01-27T10:23:23.076Z"}',
+            "2027-01-27T10:23:23Z",
+        ),
+        ('{"loggedIn": false}', store.ts(NOW)),
+        ('{"loggedIn": true}', None),
+        ('{"loggedIn": true, "loginExpiresAt": null}', None),
+    ],
+)
+def test_login_ends(monkeypatch, answer, ends):
+    monkeypatch.setattr(store, "now", lambda: NOW)
+    monkeypatch.setattr(claude, "login_token", "the-token")
+    monkeypatch.setenv("SECRET", "x")
+
+    def run(command, env, **options):
+        assert command == ["claude", "auth", "status"]
+        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "the-token" and "SECRET" not in env
+        return subprocess.CompletedProcess(command, 0, answer, "")
+
+    found = login_ends(run)
+    assert (found and store.ts(found)) == ends

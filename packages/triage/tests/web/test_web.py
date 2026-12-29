@@ -2927,6 +2927,24 @@ def test_the_mark_of_the_backup_is_beside_the_file_that_the_database_links_to(tm
     assert views.backup_late(cfg, now + timedelta(hours=4))
 
 
+def test_the_end_of_the_claude_login(client, github, db):
+    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z")
+
+    def shown(ends, path="/"):
+        db.execute("UPDATE daemon SET login_ends = ?", (ends,))
+        return re.sub("<[^>]*>", "", client.get(path).text)
+
+    # The time is 12:00.
+    soon, later = "2026-12-24T12:00:00Z", "2026-12-24T12:00:01Z"
+    assert "Claude login" not in shown(soon)
+    log_in(client, github)
+    assert "Claude login ends in 7 days" in shown(soon)
+    assert "Claude login" not in shown(later) and "Claude login" not in shown(None)
+    assert "Claude login ended" in shown("2026-12-17T12:00:00Z")
+    assert "Login ends in 7 days" in shown(later, "/status")
+    assert "Claude Login ends in 7 days" in shown(soon, "/status")
+
+
 def test_daemon_status(client, github, db):
     log_in(client, github)
     warning = '<span class="held">Daemon {}</span>'

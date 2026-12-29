@@ -1327,16 +1327,24 @@ def system(db, cfg: Config, now: datetime) -> dict:
 
 # The time after `daemon.due` at which the daemon is overdue.
 DAEMON_GRACE = timedelta(minutes=2)
+# The time before the end of the Claude login at which the header starts to warn.
+LOGIN_WARNING = timedelta(days=7)
 
 
 def daemon_status(db, now: datetime) -> dict:
     """The `daemon` row with its `status`: "Sleeping", "Working", "Overdue", "Stopped", or "Not
-    started" with no row. `next` is the start of the next loop, or None if it is not known.
+    started" with no row. `next` is the start of the next loop, or None if it is not known. `login`
+    is None until the Claude login is about to end, then "soon", then "ended".
     """
     row = db.execute("SELECT * FROM daemon").fetchone()
     if row is None:
-        return {"status": "Not started", "next": None, "failed": {}, "docs_at": None}
-    out = dict(row) | {"failed": json.loads(row["failed"]), "next": None}
+        empty = {"next": None, "docs_at": None, "login_ends": None, "login": None}
+        return empty | {"status": "Not started", "failed": {}}
+    ends = row["login_ends"] and store.parse(row["login_ends"])
+    login = "soon" if ends and ends - now <= LOGIN_WARNING else None
+    if ends and ends <= now:
+        login = "ended"
+    out = dict(row) | {"failed": json.loads(row["failed"]), "next": None, "login": login}
     if row["due"] is None:
         return out | {"status": "Stopped"}
     if now > store.parse(row["due"]) + DAEMON_GRACE:

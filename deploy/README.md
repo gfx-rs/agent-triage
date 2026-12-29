@@ -96,14 +96,16 @@ and with new other secrets.
    `backup.env`: do the steps of "Backup".
 
 5. Log in to Claude as the worker. Open the URL that it shows on your own computer. The status shows
-   when the login ends: put a reminder in your calendar.
+   when the login ends. In the 7 days before that, the header of the pages warns the maintainers.
 
    ```sh
    sudo -H -u triage-work CLAUDE_CONFIG_DIR=/var/lib/triage/claude claude auth login
    sudo -H -u triage-work CLAUDE_CONFIG_DIR=/var/lib/triage/claude claude auth status
    ```
 
-   In place of a login, `work.env` can have `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`.
+   In place of a login, `work.env` can have `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`. The
+   pages do not show when this token ends: put a reminder in your calendar. After a change of
+   `work.env`, restart `triage-work`.
 
 6. Copy `Caddyfile` to `/etc/caddy/Caddyfile`, put in your host name, and run
    `systemctl restart caddy`.
@@ -288,6 +290,11 @@ apt-mark unhold claude-code
 apt install claude-code=<claude_version>-1
 apt-mark hold claude-code
 ```
+
+## A Claude login that ends
+
+Do step 5 of "A new server" again. The service can run during that, and uses the new login from the
+next model run. The warning goes away in the next loop of the daemon.
 
 ## A stolen secret
 

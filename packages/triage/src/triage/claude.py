@@ -16,14 +16,16 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
-from . import activity
+from . import activity, store
 
 log = logging.getLogger(__name__)
 
 TIMEOUT = 15 * 60
 EXIT_GRACE = 2
+STATUS_TIMEOUT = 10
 MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 # The end of stderr that the overseer keeps for the error message.
 STDERR_TAIL = 1000
@@ -235,6 +237,30 @@ def check(event: dict, seen: dict) -> None:
         seen["result"] = event
 
 
+def _env() -> dict[str, str]:
+    env = {k: os.environ[k] for k in ENV if k in os.environ}
+    return env | ({LOGIN_VARIABLE: login_token} if login_token else {})
+
+
+def login_ends(run=subprocess.run) -> datetime | None:
+    """The time at which the login of the CLI ends: now if there is no login, and None if the CLI
+    does not tell, as for a `login_token`. Raise if the CLI fails. The rest of the answer, such as
+    the account, goes nowhere."""
+    done = run(
+        ["claude", "auth", "status"],
+        env=_env(),
+        capture_output=True,
+        text=True,
+        timeout=STATUS_TIMEOUT,
+        stdin=subprocess.DEVNULL,
+    )
+    found = json.loads(done.stdout)
+    if not found["loggedIn"]:
+        return store.now()
+    ends = found.get("loginExpiresAt")
+    return ends and datetime.fromisoformat(ends).astimezone(UTC)
+
+
 def check_version(init: dict, version: str, hardened: bool) -> None:
     """Compare the version of the CLI in the `init` event to `version`, the tested one. Another one
     is a `ClaudeError` if `hardened`, else a warning: a local CLI updates itself."""
@@ -349,13 +375,10 @@ def run(
     if STOP.is_set():
         raise Stopped
     seen, stderr = {}, bytearray()
-    env = {k: os.environ[k] for k in ENV if k in os.environ}
-    env |= {
+    env = _env() | {
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max_output_tokens),
         "MAX_THINKING_TOKENS": str(max_thinking_tokens),
     }
-    if login_token:
-        env[LOGIN_VARIABLE] = login_token
     with (
         tempfile.TemporaryDirectory(prefix="triage-overseer-") as directory,
         tempfile.TemporaryDirectory(prefix="triage-overseer-mcp-") as private,

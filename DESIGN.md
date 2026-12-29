@@ -86,7 +86,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The bot removes only an assignee or a review request that it added, and does not undo a removal by a person | `triage.assigner`, `triage.push` | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once` |
 | A review request of the bot does not count as one of a person | `triage.facts.row`, `triage.assigner` | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules` |
 | Each GitHub write is off at the start, also in an old database | `config/triage.toml`, `triage.assigner.init` | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off` |
-| No child process gets the login secrets or the key of the GitHub App in its environment, and only `claude` gets its login token | `triage.cli.main`, `triage.claude.run` | `test_cli::test_no_child_process_gets_a_secret`, `test_claude::test_only_the_model_process_gets_the_login_token` |
+| No child process gets the login secrets or the key of the GitHub App in its environment, and only `claude` gets its login token | `triage.cli.main`, `triage.claude` | `test_cli::test_no_child_process_gets_a_secret`, `test_claude::test_the_model_process_gets_the_login_token`, `test_claude::test_login_ends` |
 | Runs a day, `max_concurrent_runs` and the usage limits | `triage.store.day_runs`, `triage.daemon`, `triage.store.usage_holds` | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`, `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run` |
 | The web UI starts no run and has no GitHub client: "Triage now" and "Refresh" write a row for the loops. `triage web` gets no GitHub token | `triage.web`, `triage.cli` | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_github_client`, `test_cli::test_web_has_no_loop_no_key_no_token_and_no_lock`, `test_web::test_run_request`, `test_web::test_refresh` |
 | Public pages show only the public view, and are the same for two PRs that differ only in the security verdict or the no-classification reason | `triage.web.views.public_pr`, `public_boards` | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`, `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages` |
@@ -184,10 +184,11 @@ runs.
 - The push loop runs after each sync and each change of a maintainer, so it does not wait for runs.
 - The refresh loop answers "Refresh" with a read of the PR facts and a sync. It does not wait for
   runs either.
-- The daemon checks in at each step. The header warns if a check-in is late or a step of the daemon
-  fails, and shows what each loop does now. `GET /healthz` gives 503 if the daemon is late or
-  stopped, if the PR reads or the model runs have failed for an hour, or if the last backup of a
-  server is late.
+- The daemon checks in at each step. The header shows what each loop does now. It warns if a check-in
+  is late, if a step of the daemon fails, and from 7 days before the Claude login ends. Of that login,
+  only the end is stored, never the account.
+- `GET /healthz` gives 503 if the daemon is late or stopped, if the PR reads or the model runs have
+  failed for an hour, or if the last backup of a server is late.
 - A stop ends the `claude` processes and sets the runs in flight to `interrupted`. The next start
   does the same for a process that was killed.
 - The login secrets and the key of the GitHub App leave the environment before any child process

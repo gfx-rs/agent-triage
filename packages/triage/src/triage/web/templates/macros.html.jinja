@@ -75,6 +75,11 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 {% if l.total %}{{ [l.done, l.total] | min }} of {{ l.total }}{% elif l.done and l.unit %}{{ plural(l.done, l.unit) }}{% endif %}
 {%- endmacro %}
 
+{# The warning before and after the end of the Claude login. #}
+{% macro login_warning(name) -%}
+{{ name }} {% if daemon.login == "ended" %}ended{% else %}ends {{ soon(daemon.login_ends) }}{% endif %}
+{%- endmacro %}
+
 {# The state of the service in the header. `data-busy` is there while a loop works. #}
 {% macro activity_chip() -%}
 {% set busy = loops | selectattr("step") | rejectattr("pr") | sort(attribute="name") -%}
@@ -82,6 +87,7 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 <span data-activity="chip"{% if busy %} data-busy{% endif %}>
 {%- if down %}<span class="held">Daemon {{ daemon.status | lower }}</span> {% elif daemon.failed %}<span class="held">{% for name in daemon.failed %}{{ JOB[name] }}{{ ", " if not loop.last }}{% endfor %} failed</span> {% endif %}
 {%- if day_runs.held or (subscription and subscription.held) %}<span class="held">Runs held</span> {% endif %}
+{%- if daemon.login %}<span class="held">{{ login_warning("Claude login") }}</span> {% endif %}
 {%- if busy %}{{ busy[0].step }} {{ progress(busy[0]) }}{% elif not down and not daemon.failed %}Idle{% endif -%}
 </span>
 {%- endmacro %}
@@ -120,7 +126,7 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 {{ activity_row(l) }}
 {% if loop.last %}</ul>{% endif %}
 {% endfor %}
-<h2><a href="/status#subscription">Claude</a>{% if day_runs.held or (subscription and subscription.held) %} <span class="badge bad">Runs held</span>{% endif %}{% if subscription and subscription.stale %} <span class="badge warn">stale</span>{% endif %}</h2>
+<h2><a href="/status#subscription">Claude</a>{% if daemon.login %} <span class="badge bad">{{ login_warning("Login") }}</span>{% endif %}{% if day_runs.held or (subscription and subscription.held) %} <span class="badge bad">Runs held</span>{% endif %}{% if subscription and subscription.stale %} <span class="badge warn">stale</span>{% endif %}</h2>
 <ul class="loops">
 <li>
 <b>Runs a day</b>

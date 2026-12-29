@@ -22,6 +22,12 @@ def not_stopped(monkeypatch):
     monkeypatch.setattr(claude, "STOP", threading.Event())
 
 
+@pytest.fixture(autouse=True)
+def no_claude_login(monkeypatch):
+    """No test asks the CLI of this machine for its login."""
+    monkeypatch.setattr(claude, "login_ends", lambda: None)
+
+
 def git(cwd: Path, *args: str) -> str:
     # The global config of the user can require signed commits. The test repository does not.
     cmd = ["git", "-C", str(cwd), "-c", "commit.gpgsign=false", *args]

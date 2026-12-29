@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import JOB, ago, soon, run_link, pr_link, day_runs_bar with context %}
+{% from "macros.html.jinja" import JOB, ago, soon, login_warning, run_link, pr_link, day_runs_bar with context %}
 {% block title %}Service{% endblock %}
 {% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block main %}
@@ -48,7 +48,10 @@
 </div>
 </section>
 <section class="subscription" id="subscription" data-live="subscription">
-<h2>Claude limits</h2>
+<h2>Claude{% if daemon.login %} <span class="badge bad">{{ login_warning("Login") }}</span>{% endif %}</h2>
+{% if daemon.login_ends and not daemon.login %}
+<p class="meta">Login ends {{ soon(daemon.login_ends) }}</p>
+{% endif %}
 {% set s = subscription %}
 {% if s %}
 <p class="meta">{% if s.plan %}{{ s.plan }} · {% endif %}read <time class="ago" datetime="{{ s.read_at }}" title="{{ s.read_at | when(zone) }}">{{ s.read_at | age }} ago</time>{% if s.stale %} <span class="badge warn">stale</span>{% endif %}</p>

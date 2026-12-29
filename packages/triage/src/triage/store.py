@@ -145,7 +145,9 @@ CREATE TABLE IF NOT EXISTS daemon (
   step TEXT NOT NULL,              -- 'docs', 'PRs', 'runs', 'dispatches', 'sleep' or 'stopped'
   due TEXT,                        -- when the next check-in is due; NULL if the daemon stopped
   failed TEXT NOT NULL,            -- {"step": time}, the first error of each failing step
-  docs_at TEXT                     -- the last refresh of the docs
+  docs_at TEXT,                    -- the last refresh of the docs
+  -- When the Claude login ends: the time of the read if there is none, NULL if it is not known.
+  login_ends TEXT
 );
 
 CREATE TABLE IF NOT EXISTS activity (
@@ -252,9 +254,15 @@ def _step_4(db: sqlite3.Connection) -> None:
     """`SCHEMA` makes the new table `refresh_request`."""
 
 
+def _step_5(db: sqlite3.Connection) -> None:
+    """Add `daemon.login_ends`."""
+    if "login_ends" not in {c["name"] for c in db.execute("PRAGMA table_info(daemon)")}:
+        db.execute("ALTER TABLE daemon ADD COLUMN login_ends TEXT")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2, _step_3, _step_4]
+STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5]
 
 
 def version(db: sqlite3.Connection) -> int:
