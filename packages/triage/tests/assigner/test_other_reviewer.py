@@ -218,12 +218,82 @@ def test_the_reviewer_has_the_pr_alone_when_the_other_goes(db, cfg, add_pr, now,
         assigner.sync(db, cfg, now)
 
 
-def test_leave_is_for_a_shared_pr(db, cfg, add_pr, now):
+def test_leave_is_for_a_pr_that_another_reviewer_has(db, cfg, add_pr, now):
     add_pr(1)
     a, bob = assign(db), assign(db, "Bob", "manual")
-    for x in (a, bob):
-        with pytest.raises(ValueError, match=f"nobody shares assignment {x}"):
-            assigner.leave(db, x, "dan", now)
+    assigner.leave(db, bob, "Bob", now)
+    with pytest.raises(ValueError, match=f"nobody else has the PR of assignment {a}"):
+        assigner.leave(db, a, "alice", now)
+    assert rows(db) == [("alice", "active", None), ("Bob", "ended", None)]
+
+
+@pytest.mark.parametrize("how", ["give_back", "leave"])
+def test_a_review_before_the_end_does_not_bring_the_pr_back(db, cfg, add_pr, now, how):
+    """Bob reviews again and leaves, before the facts have the second review."""
+    add_pr(1, reviews=[review("Bob")])
+    assign(db)
+    assigner.sync(db, cfg, now)
+    [bob] = db.execute("SELECT id FROM assignment WHERE reviewer = 'Bob'").fetchone()
+    second = review("Bob", store.ts(now + timedelta(minutes=1)))
+    getattr(assigner, how)(db, bob, "Bob", now + timedelta(minutes=2))
+    add_pr(1, reviews=[review("Bob"), second])
+    assigner.sync(db, cfg, now + timedelta(minutes=3))
+    assert open_rows(db) == [("alice", "active", None)]
+    # A review after the end does, and ends the block of a return.
+    add_pr(1, reviews=[second, review("Bob", store.ts(now + timedelta(minutes=4)))])
+    assigner.sync(db, cfg, now + timedelta(minutes=5))
+    assert open_rows(db) == [("alice", "active", "Bob"), ("Bob", "reviewed", None)]
+    ended = "SELECT end_reason FROM assignment WHERE state = 'ended'"
+    assert db.execute(ended).fetchone()[0] == "returned"
+
+
+@pytest.mark.parametrize("how", ["keep", "leave"])
+def test_a_known_review_of_the_reviewer_still_counts(db, cfg, add_pr, now, how):
+    """The facts have the review of alice, but no sync saw it."""
+    add_pr(1, reviews=[review("Bob")])
+    a = assign(db)
+    assigner.sync(db, cfg, now)
+    add_pr(1, reviews=[review("Bob"), review("alice", store.ts(now))], seen_at=store.ts(now))
+    if how == "keep":
+        assigner.keep(db, a, "alice", now)
+    else:
+        assigner.leave(db, a + 1, "Bob", now)
+    assigner.sync(db, cfg, now)
+    assert rows(db)[0] == ("alice", "reviewed", None)
+
+
+def test_the_next_reviewer_takes_the_place_of_one_that_leaves(db, cfg, add_pr, now):
+    reviews = [review("Bob"), review("eve", "2026-12-14T00:00:00Z")]
+    add_pr(1, reviews=reviews)
+    assign(db)
+    assigner.sync(db, cfg, now)
+    assert rows(db)[0] == ("alice", "active", "eve")
+    ids = {r["reviewer"]: r["id"] for r in db.execute("SELECT * FROM assignment")}
+    assert [assigner.shared_with(db, r) for r in db.execute("SELECT * FROM assignment")] == [
+        "eve",
+        "alice",
+        "alice",
+    ]
+    assigner.leave(db, ids["eve"], "eve", now)
+    for _ in range(2):
+        assert open_rows(db) == [("alice", "active", "Bob"), ("Bob", "reviewed", None)]
+        assigner.sync(db, cfg, now)
+
+
+@pytest.mark.parametrize("first", ["alice", "Bob"])
+def test_the_order_of_the_assignments_does_not_matter(db, cfg, add_pr, now, first):
+    """Bob reviewed, was asked again, and then eve reviewed."""
+    ask = {"by": "carol", "reviewer": "Bob", "at": "2026-12-14T00:00:00Z"}
+    late = review("eve", "2026-12-15T00:00:00Z")
+    add_pr(1, reviews=[review("Bob"), late], requests=[ask])
+    for login in sorted(["alice", "Bob"], key=lambda x: x != first):
+        assign(db, login, state="reviewed" if login == "Bob" else "active")
+    assigner.sync(db, cfg, now)
+    assert sorted(rows(db)) == [
+        ("Bob", "active", "eve"),
+        ("alice", "active", "eve"),
+        ("eve", "reviewed", None),
+    ]
 
 
 def test_leave_is_no_block(db, cfg, add_pr, add_run, now):

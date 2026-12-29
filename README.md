@@ -66,13 +66,12 @@ the 21 days are defaults: "Days before new commits count" and "Days to take back
 
 If another maintainer with write access reviews a PR in your queue before you do, it is in both
 queues. In yours, it is under **Reviewed by someone else**, where it uses no slot and does not
-expire. You both have buttons:
+expire. If nobody presses a button, it stays in both queues.
 
-- **Leave to** the other person takes it out of your own queue.
-- **Keep**, for you only, says that you will still review it. It uses a slot again, and the 21 days
-  start again.
-
-If nobody presses a button, it stays in both queues.
+- **Leave to**, in both queues, takes the PR out of that queue only. It replaces **Return** while
+  another reviewer has the PR too.
+- **Keep**, in your queue, is for a PR that you still want to review. It uses a slot again, and the
+  21 days start again.
 
 ### How a PR gets to you
 

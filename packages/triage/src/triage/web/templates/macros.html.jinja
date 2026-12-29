@@ -290,7 +290,7 @@ keeps its size at each width. A point shows on hover. #}
 {%- endmacro %}
 
 {# The buttons that return an assignment to the pool or give it to one of `reviewers`, less the
-`author` of the PR. If another reviewer has the PR too, one of the two can leave it to the other. #}
+`author` of the PR. If another reviewer has the PR too, the PR does not go to the pool. #}
 {% macro assignment_actions(a, reviewers, author) -%}
 {% if a.source == "human" -%}
 <span class="muted">Assigned on GitHub</span>
@@ -303,7 +303,7 @@ keeps its size at each width. A point shows on hover. #}
 {% endif -%}
 <div class="act">
 {% if a.shared_with -%}
-<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/leave">Leave to {{ a.shared_with }}</button>
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/leave" data-confirm="Confirm">Leave to {{ a.shared_with }}</button>
 {%- else -%}
 <button type="button" class="btn small" data-act="/assignment/{{ a.id }}/give-back" data-confirm="Confirm">Return</button>
 {%- endif %}

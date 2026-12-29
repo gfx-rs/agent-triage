@@ -249,7 +249,7 @@ def test_refresh(cfg, db, monkeypatch):
         },
         {"ids": ["PR_3", "PR_8"]},
     ]
-    assert rows[1]["title"] == "old"
+    assert rows[1]["title"] == "old" and rows[1]["seen_at"] == store.ts(NOW) != rows[6]["seen_at"]
     # #8 does not exist: it is closed.
     assert {n: r["state"] for n, r in rows.items()} == {
         1: "open",

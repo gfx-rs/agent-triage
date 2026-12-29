@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS pr (
                                    -- reviewers only, oldest first; "open": waits for a review
   files TEXT NOT NULL,             -- ["path"], each changed file of the PR
   updated_at TEXT NOT NULL,        -- updatedAt of GitHub
-  seen_at TEXT NOT NULL,           -- the poll that last read the facts
+  seen_at TEXT NOT NULL,           -- the poll that last found the facts true
   PRIMARY KEY (repo, number)
 );
 

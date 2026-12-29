@@ -444,12 +444,13 @@ PRs with an injection verdict and those with `max_failures` failed runs.
 
 - `active` waits for a review of the reviewer. It uses a slot, but not for a draft or while it has
   an `other_reviewer`.
-- `other_reviewer` is another write reviewer who reviewed the PR first and has it too. This lasts
-  until the reviewer reviews it or presses "Keep", or one of the two leaves it to the other.
+- `other_reviewer` is another write reviewer who has the PR too, and reviewed it while this reviewer
+  did not. "Keep" clears it.
 - `reviewed`: the reviewer reviewed after `active_since`. It uses no slot and keeps the PR out of
   the pool.
 - `ended`, with its reason. `given_back` ("Return") blocks the reviewer from the PR until a
-  maintainer clears the block or assigns it again.
+  maintainer clears the block or assigns it again, or the reviewer reviews it as in rule 4.
+  "Leave" replaces "Return" while another reviewer has the PR too, and does not block.
 - The `source` is `dispatch`, `manual` or `human` (from GitHub, "Inherit assignments").
 
 ### Dispatch
@@ -478,9 +479,10 @@ reviewer or a repository that is not in the config ends its assignments first.
 3. `reviewed`, and a person requests a new review, or the reviewer requested changes and there are
    new commits as in "Pool": `active` again, also over the limit.
 4. `active`: each write reviewer who reviewed the PR, did not write it and has no open assignment of
-   it gets a `manual` one. The one with the newest review becomes the `other_reviewer`. Only a review
-   after `active_since`, and after the newest request of a person for the assigned reviewer, counts.
-   A later such request clears `other_reviewer`.
+   it gets a `manual` one. The one with the newest review becomes the `other_reviewer`. A review
+   counts if it is after `active_since`, after the newest request of a person for the assigned
+   reviewer, and after the end of the last assignment of its author. A later such request clears
+   `other_reviewer`. If that reviewer no longer has the PR, the next one takes its place.
 5. `active`, and both `active_since` and `ready_at` are more than `expire_days` ago (0 is off), not
    a draft and no `other_reviewer`: end it (`expired`).
 6. With "Inherit assignments" on, each human assignee of a PR that is not a draft, but not its
@@ -488,9 +490,9 @@ reviewer or a repository that is not in the config ends its assignments first.
 7. A `human` assignment ends when the assignee goes or the option goes off.
 
 Rules 4 and 5 leave out `human` assignments, and rule 5 also `manual` ones. Sync never brings back
-an ended assignment. When `other_reviewer` is cleared and the assignment stays `active`, its
-`active_since` starts again: at that request, or else at the time of the PR facts. So a known review
-does not count twice, and one that the facts do not have yet still counts.
+an ended assignment. When an assignment stays `active` without its `other_reviewer`, its days start
+again: `active_since` becomes the time of that request, or of the PR facts (`seen_at`, which each
+poll renews). Thus a review that the facts do not have yet still counts.
 
 ## Web
 

@@ -295,6 +295,10 @@ def _refresh_repo(
         or old["state"] != "open"
         or old["additions"] is None
     ]
+    changed = {item["number"] for item in stale}
+    same = [(store.ts(now), slug, x["number"]) for x in listed if x["number"] not in changed]
+    with store.write(db):
+        db.executemany("UPDATE pr SET seen_at = ? WHERE repo = ? AND number = ?", same)
     if stale:
         log.info("%s: read %s", slug, store.count(len(stale), "changed PR"))
     activity.step(f"Read the changed PRs of {slug}", len(stale))

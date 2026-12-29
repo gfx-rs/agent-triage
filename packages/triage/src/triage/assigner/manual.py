@@ -10,7 +10,7 @@ import sqlite3
 from datetime import datetime
 
 from .. import store
-from .sync import alone, change, end, no_other, release, shared_with
+from .sync import alone, change, clear_block, end, no_other, release, shared_with
 from .tables import (
     assignment,
     audit,
@@ -37,7 +37,8 @@ def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) 
         if not a["other_reviewer"]:
             raise ValueError(f"assignment {assignment_id} has no review of someone else")
         reason = f"kept by {actor} after the review of {a['other_reviewer']}"
-        alone(db, a, find_pr_row(db, a["repo"], a["number"]), reason, at, actor)
+        pr = find_pr_row(db, a["repo"], a["number"])
+        alone(db, a, pr, a["other_reviewer"], reason, at, actor)
 
 
 def leave(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
@@ -47,7 +48,7 @@ def leave(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime)
         a = _open(db, assignment_id)
         other = shared_with(db, a)
         if not other:
-            raise ValueError(f"nobody shares assignment {assignment_id}")
+            raise ValueError(f"nobody else has the PR of assignment {assignment_id}")
         end(db, a, "returned", f"left to {other} by {actor}", at, actor)
 
 
@@ -58,20 +59,8 @@ def unblock(db: sqlite3.Connection, repo: str, number: int, login: str, actor: s
     at = store.ts(now)
     with store.write(db):
         pr = {"repo": repo, "number": number}
-        if not _clear_block(db, pr, login, f"block cleared by {actor}", at, actor):
+        if not clear_block(db, pr, login, f"block cleared by {actor}", at, actor):
             raise ValueError(f"{login} is not blocked from {repo}#{number}")
-
-
-def _clear_block(db, pr, login: str, reason: str, at: str, actor: str) -> int:
-    """Set the `given_back` assignments of `login` on `pr` to `returned`. Returns the count."""
-    rows = db.execute(
-        "SELECT * FROM assignment WHERE repo = ? AND number = ? AND reviewer = ?"
-        " AND end_reason = 'given_back'",
-        (pr["repo"], pr["number"], login),
-    ).fetchall()
-    for a in rows:
-        change(db, dict(a), {"end_reason": "returned"}, reason, at, actor)
-    return len(rows)
 
 
 def clear(db: sqlite3.Connection, actor: str, now: datetime) -> int:
@@ -105,8 +94,8 @@ def move(
             raise ValueError(f"{a['repo']} is not a repository of the config")
         pr = find_pr_row(db, a["repo"], a["number"])
         to = _target(db, cfg, pr, login)
-        _clear_block(db, pr, to.login, f"block cleared: given to {to.login} by {actor}", at, actor)
-        release(db, a, f"{a['reviewer']} no longer has the PR", at, actor)
+        clear_block(db, pr, to.login, f"block cleared: given to {to.login} by {actor}", at, actor)
+        release(db, a, at, actor)
         new = {"reviewer": to.login, "state": "active", "active_since": at} | no_other(a)
         change(db, a, new, f"moved by {actor} from {a['reviewer']} to {to.login}", at, actor)
 
@@ -132,7 +121,7 @@ def assign(
         if held:
             raise ValueError(f"the PR has a {held[0]['state']} assignment of {held[0]['reviewer']}")
         to = _target(db, cfg, pr, login)
-        _clear_block(db, pr, to.login, f"block cleared: assigned by {actor}", at, actor)
+        clear_block(db, pr, to.login, f"block cleared: assigned by {actor}", at, actor)
         new_id = insert_assignment(db, pr, to.login, "manual", at)
         new = assignment(db, new_id)
         audit(db, at, actor, "assignment", new_id, None, new, f"assigned by {actor}")

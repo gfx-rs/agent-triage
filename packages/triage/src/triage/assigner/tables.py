@@ -60,8 +60,8 @@ CREATE TABLE IF NOT EXISTS assignment (
   end_reason TEXT CHECK (end_reason IN
     ('closed', 'merged', 'draft', 'expired', 'returned', 'unassigned', 'removed', 'given_back')),
   weight REAL,                     -- the weight at the dispatch; NULL for human and manual
-  other_reviewer TEXT              -- a write reviewer who reviewed the PR first and has it too,
-                                   -- until "Keep" or "Leave"; active only
+  other_reviewer TEXT              -- a write reviewer who has the PR too and reviewed it
+                                   -- while this one did not; active only
 );
 CREATE UNIQUE INDEX IF NOT EXISTS assignment_open ON assignment (repo, number, reviewer)
   WHERE state != 'ended';

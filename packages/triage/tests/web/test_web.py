@@ -1965,19 +1965,17 @@ def test_keep_and_leave(client, github, db):
     assert post(client, f"/assignment/{a}/keep", {}, token).json() == {"ok": True}
     r = post(client, f"/assignment/{a}/keep", {}, token)
     assert r.status_code == 422 and "no review of someone else" in r.json()["errors"]["assignment"]
-    r = post(client, f"/assignment/{bob}/leave", {}, token)
-    assert r.status_code == 422 and "nobody shares" in r.json()["errors"]["assignment"]
-    returns = [(str(a), "give-back", "Return"), (str(a), *move)]
-    assert buttons("/queue") == returns
-    assert buttons("/queue/Bob") == [(str(bob), *x[1:]) for x in returns]
-    db.execute("UPDATE assignment SET other_reviewer = 'Bob' WHERE id = ?", (a,))
+    assert buttons("/queue") == alice_side[1:] and buttons("/queue/Bob") == bob_side
     assert post(client, f"/assignment/{bob}/leave", {}, token).json() == {"ok": True}
     rows = db.execute("SELECT reviewer, state, end_reason, other_reviewer FROM assignment")
     assert [tuple(x) for x in rows] == [
         ("alice", "active", None, None),
         ("Bob", "ended", "returned", None),
     ]
+    returns = [(str(a), "give-back", "Return"), (str(a), *move)]
     assert buttons("/queue") == returns and buttons("/queue/Bob") == []
+    r = post(client, f"/assignment/{a}/leave", {}, token)
+    assert r.status_code == 422 and "nobody else has the PR" in r.json()["errors"]["assignment"]
 
 
 def test_review_status(db):
