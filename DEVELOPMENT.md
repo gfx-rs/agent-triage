@@ -197,9 +197,9 @@ the schema of the copy, see [Traps](#traps).
   env -u TRIAGE_APP_CLIENT_ID -u TRIAGE_APP_KEY_FILE -u TRIAGE_APP_KEY uv run triage poll --max-runs 0
   ```
 
-- A running service reads the prompt files, `packages/mcp`, the templates and `static/` from its
-  checkout with no restart, but the other code and `triage.toml` only at its start. Do not work in
-  the checkout of a live service.
+- A running service reads the prompt files, `packages/mcp`, `static/` and the templates, but not
+  `links.html.jinja`, from its checkout with no restart. It reads the other code and `triage.toml`
+  only at its start. Do not work in the checkout of a live service.
 - Only one of `serve`, `work`, `poll` and `run` can use a `var/` at a time. You can use `web` and
   `run --dry-run` beside it.
 - `poll` makes no dispatch, so it fills no queue.

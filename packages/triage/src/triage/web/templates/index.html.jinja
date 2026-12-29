@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import run_link, error_text, run_request, empty, chips, phase_badge, review_badges, rounded, share, source_cell, freshness, reviewer with context %}
+{% from "macros.html.jinja" import run_link, error_text, run_request, empty, phase_badge, review_badges, rounded, share, freshness, reviewer with context %}
 {% block fresh %}<p class="fresh">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</p>{% endblock %}
 {% block main %}
 <h1>Open PRs</h1>
@@ -22,9 +22,8 @@
 <tbody role="rowgroup">
 {% for p in items %}
 <tr role="row" data-state="{{ p.phase }}">
-<td role="cell" class="head title">{{ pr_link(p.repo, p.number, p.title) }}{% if p.labels %}<div>{{ chips(p.labels, colors.get(p.repo, {})) }}</div>{% endif %}</td>
-<td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}{% if p.authorship %}<div class="muted">{{ p.authorship }}</div>{% endif %}</td>
-{{ source_cell(p.lines.Source) }}
+{% set x = p.lines.Source -%}
+{{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, chips=p.chips, authorship=p.authorship) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
 <td role="cell" data-label="Review">{% set phase = phase_badge(p.phase, p.reviewers) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in p.reviewers %}<div>{{ reviewer(a.login) }} {{ review_badges(a) }}</div>{% endfor %}{% for x in p.assignees if x | lower not in p.reviewers | map(attribute="login") | map("lower") | list %}<div>{{ user(x) }} <span class="badge">Assignee</span></div>{% endfor %}</td>
 <td role="cell" data-label="Weight" class="num" data-sort="{{ p.weight }}">{{ rounded(p.weight) }}</td>
@@ -48,9 +47,8 @@
 <tbody role="rowgroup">
 {% for p in others %}
 <tr role="row">
-<td role="cell" class="head title">{{ pr_link(p.repo, p.number, p.title) }}{% if p.draft %} <span class="muted">(draft)</span>{% endif %}</td>
-<td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}</td>
-{{ source_cell(p.lines.Source) }}
+{% set x = p.lines.Source -%}
+{{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, draft=p.draft) }}
 {% if maintainer %}{% set r = reasons[(p.repo, p.number)] %}
 <td role="cell" data-label="State">{{ r.text }}{% if r.run %} <span class="muted">({{ run_link(r.run.id) }})</span>{% if r.run.status == "failed" %}<div class="muted">{{ error_text(r.run.error) }}</div>{% endif %}{% endif %}</td>
 <td role="cell" data-label="Run">{% if r.text != "running" %}{{ run_request(p.repo, p.number, requests.get((p.repo, p.number))) }}{% endif %}</td>

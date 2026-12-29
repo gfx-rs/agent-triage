@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+from markupsafe import Markup
 from starlette.testclient import TestClient
 
 from conftest import WRITES
@@ -141,7 +142,7 @@ def client(cfg, db, github):
 def user(login) -> str:
     """The HTML of the `user` macro."""
     src = f"https://avatars.githubusercontent.com/{login}?s=64"
-    return f'<span class="login"><img src="{src}" alt="">{login}</span>'
+    return f'<span class="login"><img src="{src}" alt="" loading="lazy">{login}</span>'
 
 
 def test_inherit_assignments(client, github, db, cfg):
@@ -847,9 +848,15 @@ def test_headers(client, github, db):
         assert r.headers["referrer-policy"] == "same-origin"
         assert r.headers["x-robots-tag"] == "noindex"
     assert responses[-1].headers["cache-control"] == "no-store"
-    assert client.get("/static/style.css").headers["cache-control"] == "no-cache"
+    # A file with its version stays in the browser; another version has another URL.
+    links = re.findall(r'"(/static/[^"]+)"', responses[-1].text)
+    assert len(links) == 4 and all("?v=" in x for x in links)
+    kept = {links[0]: "max-age=31536000, immutable", "/static/github.svg": "max-age=86400"}
+    for url, value in kept.items():
+        assert client.get(url).headers["cache-control"] == value
+    assert client.get("/static/nope.css?v=1").headers["cache-control"] == "no-store"
     scripts = re.findall(r"<script.*?</script>", responses[-1].text)
-    assert scripts == ['<script src="/static/app.js" defer></script>']
+    assert scripts == [f'<script src="{web.static("app.js")}" defer></script>']
     cookie = client.get("/login", follow_redirects=False).headers["set-cookie"].lower()
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
 
@@ -1589,14 +1596,18 @@ def test_the_queries_of_a_page_do_not_grow_with_the_prs(client, github, db, monk
     def counts() -> list[int]:
         public = [count(p) for p in ("/", "/queues")]
         log_in(client, github)
-        private = [count(p) for p in ("/status", "/security", "/needs-look", "/activity")]
+        pages = ("/", "/status", "/security", "/needs-look", "/activity")
+        private = [count(p) for p in pages]
         client.cookies.clear()
         return public + private
 
-    for n in range(1, 13):
-        add_pr(db, n)
-        add_run(db, n)
-        if n == 2:
+    # PRs with a classification, drafts, PRs with no run, and PRs with an injection.
+    hostile = output(injection={"verdict": True, "quote": "q"})
+    for n in range(1, 25):
+        add_pr(db, n, draft=int(n % 4 == 1))
+        if n % 4 != 2:
+            add_run(db, n, out=hostile if n % 4 == 3 else None)
+        if n == 8:
             few = counts()
     assert counts() == few
 
@@ -2121,7 +2132,7 @@ def test_short():
 def test_error_pages(client, github):
     for r in [client.get("/nope"), client.put("/"), client.get("/queue")]:
         assert r.headers["content-type"].startswith("text/html"), r.url
-        assert '<link rel="stylesheet" href="/static/style.css">' in r.text
+        assert f'<link rel="stylesheet" href="{web.static("style.css")}">' in r.text
     assert "Not found." in client.get("/nope").text
     log_in(client, github)
     # A page that is not found shows the login of the session.
@@ -2343,7 +2354,7 @@ def test_the_phase_of_a_pr(db, cfg, now):
 
 def test_the_pr_list_uses_the_classification(db, cfg, now):
     def category() -> str:
-        [[pr], _] = views.index(db, cfg, assigner.settings(db), now)
+        [[pr], *_] = views.index(db, cfg, assigner.settings(db), now)
         return pr["category"]
 
     add_pr(db, 1, head_sha="new")
@@ -2885,7 +2896,11 @@ def test_only_users_have_an_avatar(client, github, db):
     log_in(client, github)
     page = client.get("/audit").text
     assert user("alice") in page and 'data-label="Actor">config<' in page
-    macro = client.app.app.state.templates.globals["user"]
+    macros = client.app.app.state.templates.globals
+    # The kept result of an escaped text is not that of an equal plain text.
+    assert "<b>" in macros["chip"](Markup("<b>x"), None)
+    assert "<b>" not in macros["chip"]("<b>x", None)
+    macro = macros["user"]
     assert 'src="https://avatars.githubusercontent.com/a%22%3Eb?s=64"' in macro('a">b')
     assert macro(None) == "" and macro("renovate", "bot") == "renovate"
 

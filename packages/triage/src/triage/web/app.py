@@ -56,6 +56,7 @@ HEADERS = [
     (b"referrer-policy", b"same-origin"),
     (b"x-robots-tag", b"noindex"),
 ]
+IMMUTABLE = b"max-age=31536000, immutable"
 OAUTH_PATHS = ("/login", "/auth/callback")
 # The routes that answer JSON, also for an error, and that take an API token.
 API = "/api/"
@@ -82,7 +83,7 @@ TABS = {
     "/settings": "Settings",
 }
 # The macros of `links.html.jinja`. A page has hundreds of each.
-LINKS = ("github_link", "pr_link", "user", "chip")
+LINKS = ("github_link", "pr_link", "user", "chip", "pr_cells", "run_row")
 
 # The access of a route. Names, not strings, in `ROUTES`: a typo fails at import, not open.
 ALL = "all"
@@ -314,6 +315,11 @@ def clock(context, at: float) -> Markup:
     return Markup('<time class="clock" datetime="{}">{}</time>').format(store.ts(value), text)
 
 
+def static(name: str) -> str:
+    """The URL of a file of `static/`, with its version: another file has another URL."""
+    return f"/static/{name}?v={(HERE / 'static' / name).stat().st_mtime_ns:x}"
+
+
 def templates() -> jinja2.Environment:
     """The template environment. Autoescape is on for every template."""
     env = jinja2.Environment(
@@ -339,9 +345,11 @@ def templates() -> jinja2.Environment:
     env.globals["label_key"] = config.label_key
     env.globals["plural"] = views.plural
     env.globals["TABS"] = TABS
+    env.globals["static"] = static
     links = env.get_template("links.html.jinja").module
     for name in LINKS:
-        env.globals[name] = functools.lru_cache(maxsize=4096)(getattr(links, name))
+        # `typed`, as an escaped text and a plain text can be equal.
+        env.globals[name] = functools.lru_cache(maxsize=4096, typed=True)(getattr(links, name))
     return env
 
 
@@ -456,14 +464,15 @@ def guard(handler, who: str):
 def index(page: Page) -> Response:
     settings = assigner.settings(page.db)
     now = store.now()
-    prs, others = views.index(page.db, page.cfg, settings, now)
+    prs, others, left = views.index(page.db, page.cfg, settings, now)
     colors = views.label_colors(page.db)
+    for v in prs:
+        found = colors.get(v["repo"], {})
+        v["chips"] = tuple((x, found.get(config.label_key(x))) for x in v["labels"])
     reasons, requests = {}, {}
     if page.maintainer:
         requests = store.requests(page.db)
-        for v in others:
-            pr = views.find_pr(page.db, v["repo"], v["number"])
-            reasons[v["repo"], v["number"]] = views.not_classified(page.db, page.cfg, pr, now)
+        reasons = views.not_classified(page.db, page.cfg, left, settings, now)
     return page.render(
         "index.html.jinja",
         prs=prs,
@@ -471,7 +480,6 @@ def index(page: Page) -> Response:
         reasons=reasons,
         requests=requests,
         fresh=views.freshness(page.db, page.cfg, now),
-        colors=colors,
         shares=views.shares(settings),
     )
 
@@ -1018,7 +1026,8 @@ ROUTES = [
 class Headers:
     """ASGI wrapper that adds `HEADERS` to each response, also errors and static files.
 
-    A browser must ask for a static file each time, so that it never shows a page with old CSS.
+    A browser keeps a file of `static` for a year, and a file with no version, such as an image of
+    the CSS, for a day.
     """
 
     def __init__(self, app):
@@ -1027,12 +1036,14 @@ class Headers:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        static = scope["path"].startswith("/static/")
-        added = HEADERS + ([(b"cache-control", b"no-cache")] if static else [])
-        names = {name for name, _ in added}
+        file = scope["path"].startswith("/static/")
+        keep = IMMUTABLE if scope["query_string"].startswith(b"v=") else b"max-age=86400"
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
+                cache = [(b"cache-control", keep)] if file and message["status"] < 400 else []
+                added = HEADERS + cache
+                names = {name for name, _ in added}
                 kept = [h for h in message.get("headers", []) if h[0].lower() not in names]
                 message["headers"] = kept + added
             await send(message)

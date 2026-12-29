@@ -1,4 +1,5 @@
-{# The macros of `app.LINKS`: each uses its arguments only. #}
+{# The macros of `app.LINKS`. `app` keeps their results: each uses its arguments only. #}
+{% from "macros.html.jinja" import error_text, run_link, source_cell, status_badge, usd %}
 
 {# The logo of GitHub (style.css) as the link to an issue or a PR there. #}
 {% macro github_link(repo, number, url=None) -%}
@@ -13,11 +14,35 @@
 {# A GitHub user, with its avatar. A bot has none: its login can be the login of another user. The
 actors `daemon` and `config` of the audit log are not users. #}
 {% macro user(login, author_class="") -%}
-{% if author_class == "bot" or login in ("daemon", "config") %}{{ login }}{% elif login %}<span class="login"><img src="https://avatars.githubusercontent.com/{{ login | urlencode }}?s=64" alt="">{{ login }}</span>{% endif %}
+{% if author_class == "bot" or login in ("daemon", "config") %}{{ login }}{% elif login %}<span class="login"><img src="https://avatars.githubusercontent.com/{{ login | urlencode }}?s=64" alt="" loading="lazy">{{ login }}</span>{% endif %}
 {%- endmacro %}
 
 {# A label in its `color` on GitHub, if not None, struck through if `dropped`. app.js shows the
 color. #}
 {% macro chip(label, color, dropped=False) -%}
 <span class="chip{{ ' dropped' if dropped }}"{% if color %} data-color="{{ color }}"{% endif %}>{{ label }}</span>
+{%- endmacro %}
+
+{# The first cells of a PR in a table: the PR with its labels, the author, and the source lines of
+`views.changed_lines`. `chips` holds the arguments of each `chip`. #}
+{% macro pr_cells(repo, number, title, author, author_class, size, added, removed, draft=False, chips=(), authorship=None) -%}
+<td role="cell" class="head title">{{ pr_link(repo, number, title) }}{% if draft %} <span class="muted">(draft)</span>{% endif %}{% if chips %}<div><span class="chips">{% for x in chips %}{{ chip(*x) }}{% endfor %}</span></div>{% endif %}</td>
+<td role="cell" data-label="Author">{{ user(author, author_class) }}{% if authorship %}<div class="muted">{{ authorship }}</div>{% endif %}</td>
+{{ source_cell({"size": size, "added": added, "removed": removed}) }}
+{%- endmacro %}
+
+{# The row of a run. `started` is an element, as `when` reads the time zone of the page. #}
+{% macro run_row(id, repo, number, title, status, trigger, model, effort, started, seconds, cost_usd, tokens_in, tokens_out, error) -%}
+<tr role="row" data-state="{{ status }}">
+<td role="cell" class="head">{{ run_link(id) }}</td>
+<td role="cell" data-label="PR" class="title">{{ pr_link(repo, number, title) }}</td>
+<td role="cell" data-label="State">{{ status_badge(status) }}</td>
+<td role="cell" data-label="Trigger">{{ trigger }}</td>
+<td role="cell" data-label="Model" class="nowrap">{{ model }}, {{ effort }}</td>
+<td role="cell" data-label="Started" class="nowrap">{{ started }}</td>
+<td role="cell" data-label="Time" class="num" data-sort="{{ seconds if seconds is not none else '' }}">{{ seconds | duration }}</td>
+<td role="cell" data-label="Cost" class="num" data-sort="{{ cost_usd if cost_usd is not none else '' }}">{{ usd(cost_usd) }}</td>
+<td role="cell" data-label="Tokens" class="num" data-sort="{{ tokens_in }}">{% if tokens_in or tokens_out %}{{ "{:,}".format(tokens_in) }} in<br>{{ "{:,}".format(tokens_out) }} out{% endif %}</td>
+<td role="cell" data-label="Error">{{ error_text(error) }}</td>
+</tr>
 {%- endmacro %}

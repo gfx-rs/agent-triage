@@ -526,9 +526,11 @@ or secondary content is in a closed `<details>`.
   for a maintainer, `private`. Its texts are hostile: the reader must escape them.
 - Rate limits are by client IP, for the login and for visitors, not for maintainers.
 - The server has one slow CPU, so a page must stay cheap. It reads the open PRs, their runs and their
-  assignments with one query each, never one query a PR. It does no work that grows with `var/`: the
-  daemon stores the sizes of the folders. The macros of `app.LINKS` and the parsed JSON of
-  `store.loads` are kept in memory, by their arguments only.
+  assignments with one query each, never one query a PR; only a queue makes queries for each of its
+  assignments. It does no work that grows with `var/`: the daemon stores the sizes of the folders.
+  `app.LINKS` and `store.loads` keep their results by argument. So such a macro uses its arguments
+  only, and no caller changes a value of `store.loads`.
+- The URL of a file of `static/` has its version (`app.static`), and a browser keeps it for a year.
 
 ### Public view
 

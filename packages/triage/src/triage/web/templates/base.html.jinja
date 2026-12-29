@@ -9,14 +9,14 @@
 <meta name="csrf" content="{{ csrf }}">
 {% endif %}
 <title>{% block title %}PRs{% endblock %} · wgpu triage</title>
-<link rel="icon" type="image/svg+xml" href="/static/wgpu.svg">
-<link rel="stylesheet" href="/static/style.css">
-<script src="/static/app.js" defer></script>
+<link rel="icon" type="image/svg+xml" href="{{ static('wgpu.svg') }}">
+<link rel="stylesheet" href="{{ static('style.css') }}">
+<script src="{{ static('app.js') }}" defer></script>
 </head>
 <body>
 <header class="top">
 <div class="bar">
-<a class="brand" href="/"><img src="/static/wgpu.svg" alt="">wgpu triage</a>
+<a class="brand" href="/"><img src="{{ static('wgpu.svg') }}" alt="">wgpu triage</a>
 <div class="user">
 {% if maintainer %}
 {% if daemon %}<button class="btn small activity" type="button" popovertarget="activity" title="Activity">{{ activity_chip() }}</button>{% endif %}

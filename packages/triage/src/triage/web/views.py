@@ -589,15 +589,16 @@ def find_pr(db, repo: str, number: int) -> sqlite3.Row | None:
 
 def index(
     db, cfg: Config, settings: dict, now: datetime, only: Container | None = None
-) -> tuple[list[dict], list[dict]]:
+) -> tuple[list[dict], list[dict], list[tuple]]:
     """The public view with no detail of each open PR of the config, in two groups. With `only`, of
     the PRs of these `(repo, number)`.
 
     The first group holds each PR that `public_pr` classifies, by category in the order of
     `CATEGORIES`, then highest weight first. The second group holds each other open PR, newest
-    `ready_at` first.
+    `ready_at` first. The third value is not public: the `pr` row and the classification of each PR
+    of the second group, for `not_classified`.
     """
-    classified, others = [], []
+    classified, others, left = [], [], []
     prs = store.open_prs(db, cfg)
     runs, assignments = store.classifications(db), assigner.all_open(db)
     ranks = assigner.ranks(prs)
@@ -609,10 +610,14 @@ def index(
         entry = run and assigner.priority(pr, run, settings, now, ranks[key], cfg)
         reviews = review(cfg, pr, assignments[key], settings, now)
         view = public_pr(pr, run, entry, cfg, reviews, detail=False)
-        (classified if view["classified"] else others).append(view)
+        if view["classified"]:
+            classified.append(view)
+        else:
+            others.append(view)
+            left.append((pr, run))
     order = list(CATEGORIES.values())
     classified.sort(key=lambda v: (order.index(v["category"]), -v["weight"]))
-    return classified, others
+    return classified, others, left
 
 
 def freshness(db, cfg: Config, now: datetime) -> list[dict]:
@@ -632,24 +637,28 @@ def freshness(db, cfg: Config, now: datetime) -> list[dict]:
     ]
 
 
-def not_classified(db, cfg: Config, pr, now: datetime) -> dict:
-    """Why an open PR of the second group of `index` has no public classification.
+def not_classified(db, cfg: Config, left: list[tuple], settings: dict, now: datetime) -> dict:
+    """Why each PR of `left`, from `index`, has no public classification, by `(repo, number)`.
 
     `text` is the reason, and `run` the run that it names, if any.
     """
-    runs = store.runs(db, pr["repo"], pr["number"])
-    if running := [r for r in runs if r["status"] == "running"]:
-        return {"text": "running", "run": dict(running[-1])}
-    if pr["draft"]:
-        return {"text": "draft", "run": None}
-    if run := store.classification(db, pr["repo"], pr["number"]):
-        return {"text": "injection verdict", "run": dict(run)}
-    if not runs:
-        return {"text": "waiting for a first run", "run": None}
-    hours = assigner.settings(db)["retriage_hours"]
-    trigger, reason = store.run_state(pr, runs, cfg, hours, now)
-    text = "waiting for a retry" if trigger == "retry" else reason
-    return {"text": text, "run": dict(runs[-1])}
+    all_runs = store.open_runs(db)
+
+    def why(pr, run) -> dict:
+        runs = all_runs[pr["repo"], pr["number"]]
+        if running := [r for r in runs if r["status"] == "running"]:
+            return {"text": "running", "run": running[-1]}
+        if pr["draft"]:
+            return {"text": "draft", "run": None}
+        if run:
+            return {"text": "injection verdict", "run": run}
+        if not runs:
+            return {"text": "waiting for a first run", "run": None}
+        trigger, reason = store.run_state(pr, runs, cfg, settings["retriage_hours"], now)
+        text = "waiting for a retry" if trigger == "retry" else reason
+        return {"text": text, "run": runs[-1]}
+
+    return {(pr["repo"], pr["number"]): why(pr, run) for pr, run in left}
 
 
 def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> dict:
@@ -1292,7 +1301,7 @@ def public_boards(db, cfg: Config, now: datetime) -> list[dict]:
 
     A PR whose `public_pr` names no reviewer is not in them, and no count includes it.
     """
-    classified, others = index(db, cfg, assigner.settings(db), now, only=assigner.all_open(db))
+    classified, others, _ = index(db, cfg, assigner.settings(db), now, only=assigner.all_open(db))
     shown = {(v["repo"], v["number"]) for v in classified + others if v["reviewers"]}
     out = []
     for r in assigner.reviewers(db, cfg):

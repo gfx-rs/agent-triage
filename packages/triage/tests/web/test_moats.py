@@ -12,7 +12,7 @@ def test_scripts_come_only_from_the_static_file():
         text = path.read_text()
         # The only script tag loads the static file and has no body.
         tags = re.findall(r"<script\b.*?</script>", text, re.S | re.I)
-        assert set(tags) <= {'<script src="/static/app.js" defer></script>'}, path
+        assert set(tags) <= {"""<script src="{{ static('app.js') }}" defer></script>"""}, path
         assert text.lower().count("<script") == len(tags), path
         assert not re.search(r"\son\w+\s*=", text, re.I), path
         assert "javascript:" not in text.lower(), path
