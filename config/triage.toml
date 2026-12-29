@@ -15,7 +15,7 @@ claude_version = "2.1.354"
 readable = ["gfx-rs/wgpu", "gfx-rs/wgpu-native"]
 poll_minutes = 10
 # The daemon looks for changed docs at this interval.
-docs_hours = 24
+docs_hours = 168
 # After this count of failed runs on one head, no run is due.
 max_failures = 3
 

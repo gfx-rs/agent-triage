@@ -267,10 +267,7 @@ Restore test, before the launch and then each quarter, on your own computer. Nev
 2. Stop the service there, and make sure that it does not start again.
 3. `sqlite3 var/triage.sqlite ".backup moved.sqlite"`, and copy the file to `/var/backups/triage/` of
    the server.
-4. Copy `var/docs`, without `metal-api`, to `/var/lib/triage/docs`, and run
-   `chown -R triage-work:triage /var/lib/triage/docs`. Khronos refuses the requests of some servers
-   (403), and a doc whose fetch fails keeps its old copy.
-5. Put the database in place as above.
+4. Put the database in place as above.
 
 ## A new version of the claude CLI
 

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import activity, assigner, classify, claude, docs, facts, github, store, usage
-from .config import MAX_CONCURRENT_RUNS, Config
+from .config import DOCS_RETRY, MAX_CONCURRENT_RUNS, Config
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +34,6 @@ _held = False
 # The minutes in which each step of the daemon must check in again. Each run handed out is a
 # check-in of `runs`: the limit is two attempts of `claude.TIMEOUT`, and time to fetch the trees.
 STEP_MINUTES = {"docs": 60, "PRs": 15, "runs": 60, "dispatches": 5}
-# The time after a failed refresh of the docs at which the daemon tries again.
-DOCS_RETRY = timedelta(hours=1)
 # The seconds between two log lines of the runs in progress.
 PROGRESS_SECONDS = 60
 
@@ -500,7 +498,7 @@ def daemon(
     Set `wake_push` after the sync and after the assigner steps. When `claude.STOP` is set, return
     or raise `claude.Stopped`.
 
-    After a failed refresh of the docs, the next one is after `DOCS_RETRY`.
+    After a failed refresh of the docs, the next one is after `config.DOCS_RETRY`.
 
     The assigner steps run only if no refresh raised.
     Each step, each run handed out, the sleep and the stop are a check-in (`checker`).

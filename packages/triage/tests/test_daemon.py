@@ -916,8 +916,8 @@ def test_daemon_loop(cfg, db, monkeypatch):
     monkeypatch.setattr(usage, "update", update)
     monkeypatch.setattr(claude, "login_ends", lambda: calls.append("login"))
     # The refresh of the docs raises, then does not get one doc. The loop goes on, and tries again
-    # after an hour: in each second loop.
-    cfg.poll_minutes = 30
+    # after a day: in each second loop.
+    cfg.poll_minutes = 12 * 60
     monkeypatch.setattr(docs, "stale", lambda cfg, now: True)
 
     def build(cfg):

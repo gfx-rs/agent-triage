@@ -20,7 +20,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .. import assigner, store
-from ..config import RUN_SETTINGS, WRITE_SETTINGS, Config, label_key
+from ..config import DOCS_RETRY, RUN_SETTINGS, WRITE_SETTINGS, Config, label_key
 
 TYPES = ("bug", "enhancement")
 IMPACTS = ("webgpu", "native")
@@ -1703,7 +1703,8 @@ def daemon_jobs(db, cfg: Config, status: dict, system: dict, boards: list[dict],
     coming = [b["next_dispatch"] for b in boards if b["next_dispatch"]]
     later = [store.ts(d["at"]) for d in coming if not d["due"]]
     docs = status["docs_at"]
-    docs_next = docs and store.ts(store.parse(docs) + timedelta(hours=cfg.docs_hours))
+    pause = DOCS_RETRY if "docs" in status["failed"] else timedelta(hours=cfg.docs_hours)
+    docs_next = docs and store.ts(store.parse(docs) + pause)
     limits = (subscription(db, now), store.day_runs(db, now))
     held = [x["until"] for x in limits if x and x["held"]]
     runs_next = (None if None in held else max(held)) if held else loop

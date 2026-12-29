@@ -1,7 +1,7 @@
 """The docs that the model can read. `agent-docs` fetches them as text files to the doc store, and
 the doc tools of the model read them with `triage_mcp.docs`."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_docs import config, fetch
@@ -20,9 +20,11 @@ def built(cfg: Config) -> datetime | None:
 
 
 def stale(cfg: Config, now: datetime) -> bool:
-    """True if there is no store, or the last `build` was `docs_hours` or more ago."""
-    at = built(cfg)
-    return at is None or now - at >= timedelta(hours=cfg.docs_hours)
+    """True if a doc is not in the store, or its last check was `docs_hours` or more ago. The fetch
+    of a doc that failed is no check, so this stays true, also after a restart."""
+    found = fetch.stored(store_path(cfg.var))
+    checked = [found.get(d.name, {"checked": 0})["checked"] for d in config.load() if d.available()]
+    return now.timestamp() - min(checked) >= cfg.docs_hours * 3600
 
 
 def build(cfg: Config) -> list[str]:

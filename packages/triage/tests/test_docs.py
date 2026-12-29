@@ -1,3 +1,4 @@
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -19,11 +20,17 @@ def test_the_store(tmp_path, monkeypatch):
     assert docs.stale(cfg, now) and docs.stored(tmp_path) == {}
     assert docs.build(cfg) == ["b"]
     assert docs.stored(tmp_path) == {"a": ("v", "A")}
-    # A doc that failed waits for the next refresh.
-    assert not docs.stale(cfg, now + timedelta(hours=23))
-    assert docs.stale(cfg, now + timedelta(hours=25))
+    # The refresh is due until each doc has a copy.
+    assert docs.stale(cfg, now)
     texts["b"] = "y"
     assert docs.build(cfg) == [] and list(docs.stored(tmp_path)) == ["a", "b"]
+    assert not docs.stale(cfg, now + timedelta(hours=23))
+    assert docs.stale(cfg, now + timedelta(hours=25))
+    # The copy of `b` has its old time after a fetch that failed.
+    os.utime(tmp_path / "docs/b" / fetch.STATE, (0, 0))
+    monkeypatch.setattr(fetch, "_state", lambda doc: "t")
+    del texts["b"]
+    assert docs.build(cfg) == ["b"] and docs.stale(cfg, now)
     # A doc that is in the store but no longer in the list is not offered.
     del listed[0]
     assert docs.stored(tmp_path) == {"b": ("v", "B")}

@@ -5,6 +5,7 @@ import tomllib
 import zoneinfo
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
 # The values of `Tag.field`. Each is on exactly one tag of each repository, less the `webgpu`
@@ -53,6 +54,8 @@ RUN_SETTINGS = (
 WRITE_SETTINGS = ("write_labels", "write_label_descriptions")
 # The highest value of the `max_concurrent_runs` setting: the size of the pool of run threads.
 MAX_CONCURRENT_RUNS = 16
+# The time after a failed refresh of the docs at which the daemon tries again.
+DOCS_RETRY = timedelta(days=1)
 # Labels that change a CI guard or the merge. The overseer never adds them.
 FORBIDDEN_LABELS = (
     "firefox: triaged",
@@ -235,7 +238,7 @@ class Config:
     """True in `triage work`, for a server: the tools run in `triage.sandbox`, and another
     `claude_version` is an error. Not in the file."""
     poll_minutes: int = 10
-    docs_hours: int = 24
+    docs_hours: int = 168
     max_failures: int = 3
 
     @property

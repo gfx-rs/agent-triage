@@ -4152,16 +4152,18 @@ def test_daemon_jobs(client, github, db, cfg):
 
     loop = "2026-12-17T12:05:00Z"
     add_daemon(db, "2026-12-17T11:55:00Z", due=loop, failed='{"runs": ""}')
-    # The scheduled dispatches of today are due, and the docs are due 24 hours after the last time.
+    # The scheduled dispatches of today are due, and the docs are due a week after the last time.
     assert jobs() == {
         "PRs": ("2026-12-17T11:54:00Z", loop),
         "runs": (None, loop),
         "dispatches": (None, loop),
-        "docs": ("2026-12-17T08:00:00Z", "2026-12-18T08:00:00Z"),
+        "docs": ("2026-12-17T08:00:00Z", "2026-12-24T08:00:00Z"),
     }
     page = client.get("/status").text
     assert 'Daemon <span class="badge ok">Sleeping</span>' in page
     assert 'Model runs <span class="badge bad">failed</span>' in page
+    add_daemon(db, "2026-12-17T11:55:00Z", due=loop, failed='{"docs": ""}')
+    assert jobs()["docs"][1] == "2026-12-18T08:00:00Z"
     assert ">in 5 min</time>" in page and "1 due" in page
     # The next loop has no time while the daemon works.
     add_daemon(db, "2026-12-17T11:55:00Z", "runs", "2026-12-17T12:55:00Z")
