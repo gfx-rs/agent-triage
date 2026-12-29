@@ -2241,16 +2241,28 @@ details.error-result > pre {
 /* The activity: the button in the header, its panel, and the log. */
 button.activity {
   anchor-name: --activity;
-  max-width: 24rem;
   font-variant-numeric: tabular-nums;
 }
 
+/* The state has a fixed width, for the longest one, "Daemon not started". A warning goes before it:
+   the button grows to the left, where nothing moves. */
 [data-activity="chip"] {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+  min-width: 8.75rem;
   font-weight: 400;
   color: var(--muted);
+}
+
+[data-activity="chip"] .state {
+  flex: 0 0 8.75rem;
+}
+
+@media (max-width: 720px) {
+  [data-activity="chip"] .held + .state {
+    display: none;
+  }
 }
 
 [data-activity="chip"][data-busy] {
@@ -2265,7 +2277,7 @@ button.activity {
 div.activity {
   inset: 4rem 1rem auto auto;
   width: min(34rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 6rem);
+  height: min(48rem, calc(100vh - 6rem));
   margin: 0;
   padding: 1rem 1.25rem;
   overflow: auto;
@@ -2293,6 +2305,11 @@ div.activity {
   color: inherit;
 }
 
+.activity h2 .meta {
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+
 .loops {
   list-style: none;
   margin: 0;
@@ -2311,6 +2328,29 @@ div.activity {
 
 .loops .num {
   margin-left: auto;
+}
+
+.loops .step {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A step with no total keeps the place of the bar. */
+.loops li > div {
+  flex-basis: 100%;
+}
+
+.loops .no-bar {
+  visibility: hidden;
+}
+
+/* The jobs of the daemon keep their columns while their times change. */
+@media (min-width: 851px) {
+  table.jobs {
+    table-layout: fixed;
+  }
 }
 
 .log {

@@ -1,5 +1,5 @@
 {% extends "service.html.jinja" %}
-{% from "macros.html.jinja" import JOB, ago, soon, login_warning, run_link, day_runs_bar with context %}
+{% from "macros.html.jinja" import JOB, ago, soon, login_warning, percent_bar, day_runs_bar with context %}
 {% block title %}Service{% endblock %}
 {% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block service %}
@@ -11,11 +11,6 @@
 <div class="stat"><b>{{ system.waiting.head }}</b><span>wait for a run of a new head</span></div>
 <div class="stat"><b>{{ system.running | length }}</b><span>runs in progress</span></div>
 </div>
-{% if system.running %}
-<ul class="plain">
-{% for r in system.running %}<li>{{ run_link(r.id) }}, {{ pr_link(r.repo, r.number) }}, {{ r.trigger }}, since {{ r.started_at | when }}</li>
-{% endfor %}</ul>
-{% endif %}
 </div>
 <section id="daemon" data-live="daemon">
 {% set tone = {"Sleeping": "ok", "Working": "info"} %}
@@ -24,14 +19,14 @@
 <p class="meta">checked in {{ ago(daemon.at) }}{% if daemon.due %}{% if daemon.status == "Overdue" %} · due {{ ago(daemon.due) }}{% elif daemon.next %} · next {{ soon(daemon.next) }}{% endif %} · started {{ ago(daemon.started_at) }}{% endif %}</p>
 {% endif %}
 <div class="scroll">
-<table class="cards" role="table">
+<table class="cards jobs" role="table">
 <thead role="rowgroup"><tr role="row"><th role="columnheader">Job</th><th role="columnheader">Last</th><th role="columnheader">Next</th></tr></thead>
 <tbody role="rowgroup">
 {% for j in jobs %}
 <tr role="row">
 <td role="cell" class="head">{{ JOB[j.step] }}{% if j.step in daemon.failed %} <span class="badge bad">failed</span>{% endif %}</td>
-<td role="cell" data-label="Last">{% if j.last %}{{ ago(j.last) }}{% endif %}</td>
-<td role="cell" data-label="Next">{% if daemon.status == "Working" and daemon.step == j.step %}<span class="badge info">now</span>{% elif j.next %}{{ soon(j.next) }}{% endif %}{% if j.due %} <span class="muted">{{ j.due }} due</span>{% if j.held %} <span class="badge bad">held</span>{% endif %}{% endif %}</td>
+<td role="cell" data-label="Last">{% if j.last %}{{ ago(j.last) }}{% else %}–{% endif %}</td>
+<td role="cell" data-label="Next">{% if daemon.status == "Working" and daemon.step == j.step %}<span class="badge info">now</span>{% elif j.next %}{{ soon(j.next) }}{% else %}–{% endif %}{% if j.due %} <span class="muted">{{ j.due }} due</span>{% if j.held %} <span class="badge bad">held</span>{% endif %}{% endif %}</td>
 </tr>
 {% endfor %}
 </tbody>
@@ -64,7 +59,7 @@
 {% for w in s.windows %}
 <div class="stat">
 <b>{{ w.used_percent | num }}%</b><span>{{ w.label }}{% if w.window_minutes %} ({{ (w.window_minutes / 1440) | days }}){% endif %}</span>
-<svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ w.used_percent | round(1) }}" height="10"/></svg>
+{{ percent_bar(w.used_percent) }}
 {% if w.resets_at %}<span>Resets {{ w.resets_at | when }}</span>{% endif %}
 {% if w.pace_summary %}<span>{{ w.pace_summary }}</span>{% endif %}
 </div>
@@ -74,6 +69,20 @@
 {% if s and s.cost and s.cost.limit %}
 <p>Extra use: {{ s.cost.used | num }} of {{ s.cost.limit | num }} {{ s.cost.currency }}{% if s.cost.period %} ({{ s.cost.period }}){% endif %}</p>
 {% endif %}
+</section>
+<section class="subscription" id="github" data-live="github">
+<h2>GitHub</h2>
+<div class="stats">
+{% for w in github_limits %}
+<div class="stat">
+<b>{{ w.used_percent | num }}%</b><span>{{ w.label }}, {{ w.used }} of {{ w.allowed }}</span>
+{{ percent_bar(w.used_percent) }}
+{% if w.resets_at %}<span>Resets {{ w.resets_at | when }}</span>{% endif %}
+</div>
+{% else %}
+<p class="muted">No reading yet</p>
+{% endfor %}
+</div>
 </section>
 <section data-live="storage">
 <h2>Storage</h2>

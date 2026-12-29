@@ -88,70 +88,85 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 {{ name }} {% if daemon.login == "ended" %}ended{% else %}ends {{ soon(daemon.login_ends) }}{% endif %}
 {%- endmacro %}
 
-{# The state of the service in the header. `data-busy` is there while a loop works. #}
+{# The state of the service in the header, in a few fixed words, with the first warning before it. The
+CSS gives it a fixed width. `data-busy` is there while a loop works. #}
 {% macro activity_chip() -%}
-{% set busy = loops | selectattr("step") | rejectattr("pr") | sort(attribute="name") -%}
+{% set runs = loops | selectattr("pr") | list -%}
+{% set busy = loops | selectattr("step") | map(attribute="name") | list -%}
 {% set down = daemon.status not in ("Sleeping", "Working") -%}
 <span data-activity="chip"{% if busy %} data-busy{% endif %}>
-{%- if down %}<span class="held">Daemon {{ daemon.status | lower }}</span> {% elif daemon.failed %}<span class="held">{% for name in daemon.failed %}{{ JOB[name] }}{{ ", " if not loop.last }}{% endfor %} failed</span> {% endif %}
-{%- if day_runs.held or (subscription and subscription.held) %}<span class="held">Runs held</span> {% endif %}
-{%- if daemon.login %}<span class="held">{{ login_warning("Claude login") }}</span> {% endif %}
-{%- if busy %}{{ busy[0].step | short_repos }} {{ progress(busy[0]) }}{% elif not down and not daemon.failed %}Idle{% endif -%}
-</span>
+{%- if down %}{% elif daemon.failed %}<span class="held">{{ JOB[daemon.failed | first] if daemon.failed | length == 1 else plural(daemon.failed | length, "job") }} failed</span>
+{%- elif daemon.login == "ended" %}<span class="held">Claude login ended</span>
+{%- elif day_runs.held or (subscription and subscription.held) %}<span class="held">Runs held</span>
+{%- elif daemon.login %}<span class="held">{{ login_warning("Claude login") }}</span>{% endif -%}
+<span class="state{{ " held" if down }}">
+{%- if down %}Daemon {{ daemon.status | lower }}
+{%- elif runs %}Reviewing {{ runs | length }}
+{%- elif "Refresh" in busy or ("Poll" in busy and daemon.step == "PRs") %}Reading PRs
+{%- elif busy %}Working
+{%- else %}Idle{% endif -%}
+</span></span>
 {%- endmacro %}
 
-{# A row of the activity panel for a `triage.activity.Loop`. #}
-{% macro activity_row(l) %}
-<li>
-<b>{% if l.pr %}{{ pr_link(*l.pr) }}{% else %}{{ l.name }}{% endif %}</b>
-{% if l.step %}
-<span>{{ l.step | short_repos }}</span>
-<span class="muted num">{% set p = progress(l) %}{{ p }}{{ " · " if p }}{{ l.seconds | span }}</span>
-{% if l.total %}<svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ ([l.done / l.total, 1] | min * 100) | round(1) }}" height="10"/></svg>{% endif %}
-{% elif l.name == "Poll" and daemon.next %}
-<span class="muted">next {{ soon(daemon.next) }}</span>
-{% else %}
-<span class="muted">Idle</span>
-{% endif %}
-</li>
-{% endmacro %}
+{# A bar that is filled to `percent`. #}
+{% macro percent_bar(percent) -%}
+<svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ [percent, 100] | min | round(1) }}" height="10"/></svg>
+{%- endmacro %}
 
 {# The runs of the last 24 hours as a bar of their limit. #}
 {% macro day_runs_bar() -%}
-<svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ ([day_runs.count / day_runs.limit, 1] | min * 100) | round(1) if day_runs.limit else 100 }}" height="10"/></svg>
+{{ percent_bar(day_runs.count / day_runs.limit * 100 if day_runs.limit else 100) }}
 {%- endmacro %}
 
-{# The loops, the model runs and the Claude limits. #}
+{# A row of the activity panel with the loop `l`, a `triage.activity.Loop` or None while it does not
+run. Each row has the same height, whatever the loop does. #}
+{% macro activity_row(name, l=None) %}
+<li>
+<b>{{ name }}</b>
+{% if l and l.step %}
+<span class="muted num">{% set p = progress(l) %}{{ p }}{{ " · " if p }}{{ l.seconds | span }}</span>
+<span class="step" title="{{ l.step | short_repos }}">{{ l.step | short_repos }}</span>
+{% else %}
+<span class="muted num">{% if name == "Poll" and daemon.next %}next {{ soon(daemon.next) }}{% endif %}</span>
+<span class="step muted">Idle</span>
+{% endif %}
+<div{% if not (l and l.step and l.total) %} class="no-bar"{% endif %}>{{ percent_bar(l.done / l.total * 100 if l and l.total else 0) }}</div>
+</li>
+{% endmacro %}
+
+{# The row of a limit in the activity panel. #}
+{% macro limit_row(name, used, percent, at=None, word="resets") %}
+<li>
+<b>{{ name }}</b>
+<span class="muted">{% if at %}{{ word }} {{ soon(at) }}{% endif %}</span>
+<span class="num">{{ used }}</span>
+{{ percent_bar(percent) }}
+</li>
+{% endmacro %}
+
+{# The loops, the limits of Claude and of GitHub, and the model runs. The parts that keep their size
+come first. #}
 {% macro activity_panel() %}
 <div data-activity="panel">
 <ul class="loops">
 {% if daemon.status not in ("Sleeping", "Working") %}<li><b>Daemon</b> <span class="badge bad">{{ daemon.status }}</span></li>{% endif %}
 {% if daemon.failed %}<li><b>Failed</b> <span>{% for name in daemon.failed %}<span class="badge bad">{{ JOB[name] }}</span> {% endfor %}</span></li>{% endif %}
-{% for l in loops | rejectattr("pr") | sort(attribute="name") %}{{ activity_row(l) }}{% endfor %}
+{% for name in ("Poll", "Refresh", "Push") %}{{ activity_row(name, loops | selectattr("name", "equalto", name) | first) }}{% endfor %}
 </ul>
-{% for l in loops | selectattr("pr") %}
-{% if loop.first %}<h2><a href="/runs">Runs</a></h2><ul class="loops">{% endif %}
-{{ activity_row(l) }}
-{% if loop.last %}</ul>{% endif %}
-{% endfor %}
 <h2><a href="/status#subscription">Claude</a>{% if daemon.login %} <span class="badge bad">{{ login_warning("Login") }}</span>{% endif %}{% if day_runs.held or (subscription and subscription.held) %} <span class="badge bad">Runs held</span>{% endif %}{% if subscription %} <span class="meta">read {{ ago(subscription.read_at) }}</span>{% endif %}</h2>
 <ul class="loops">
-<li>
-<b>Runs a day</b>
-<span class="muted">{% if day_runs.until %}next {{ soon(day_runs.until) }}{% endif %}</span>
-<span class="num">{{ day_runs.count }} of {{ day_runs.limit }}</span>
-{{ day_runs_bar() }}
-</li>
-{% if subscription %}
-{% for w in subscription.windows %}
-<li>
-<b>{{ w.label }}</b>
-<span class="muted">{% if w.resets_at %}resets {{ soon(w.resets_at) }}{% endif %}</span>
-<span class="num">{{ w.used_percent | num }}%</span>
-<svg class="fbar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ w.used_percent | round(1) }}" height="10"/></svg>
-</li>
-{% endfor %}
+{{ limit_row("Runs a day", day_runs.count ~ " of " ~ day_runs.limit, day_runs.count / day_runs.limit * 100 if day_runs.limit else 100, day_runs.until, "next") }}
+{% if subscription %}{% for w in subscription.windows %}{{ limit_row(w.label, (w.used_percent | num) ~ "%", w.used_percent, w.resets_at) }}{% endfor %}{% endif %}
+</ul>
+{% if github_limits %}
+<h2><a href="/status#github">GitHub</a></h2>
+<ul class="loops">
+{% for w in github_limits %}{{ limit_row(w.label, (w.used_percent | num) ~ "%", w.used_percent, w.resets_at) }}{% endfor %}
+</ul>
 {% endif %}
+<h2><a href="/runs">Runs</a></h2>
+<ul class="loops">
+{% for l in loops | selectattr("pr") %}{{ activity_row(pr_link(*l.pr), l) }}{% else %}<li class="muted">None</li>{% endfor %}
 </ul>
 </div>
 {% endmacro %}

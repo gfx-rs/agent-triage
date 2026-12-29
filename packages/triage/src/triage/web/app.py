@@ -128,6 +128,7 @@ class Page:
             zone, data["theme"] = row["timezone"], row["theme"]
             now = store.now()
             data["subscription"] = views.subscription(self.db, now)
+            data["github_limits"] = views.github_limits(self.db, now)
             data["day_runs"] = store.day_runs(self.db, now)
             data["daemon"] = views.daemon_status(self.db, now)
             data["loops"] = activity.stored_loops(self.db)

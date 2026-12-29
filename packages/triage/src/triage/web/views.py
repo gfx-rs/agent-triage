@@ -1506,6 +1506,29 @@ def subscription(db, now: datetime) -> dict | None:
     }
 
 
+# The name of each `github_limit.resource` that the clients use.
+GITHUB_LIMITS = {"graphql": "GraphQL API", "core": "REST API"}
+
+
+def github_limits(db, now: datetime) -> list[dict]:
+    """The rate limits of GitHub as windows, in the form of the ones of `subscription`, with `used`
+    and `allowed`. After the reset time, the use is 0."""
+    out = []
+    for r in db.execute("SELECT * FROM github_limit ORDER BY resource DESC"):
+        ended = store.parse(r["resets_at"]) <= now
+        used = 0 if ended else r["allowed"] - r["remaining"]
+        out.append(
+            {
+                "label": GITHUB_LIMITS.get(r["resource"], r["resource"]),
+                "used": used,
+                "allowed": r["allowed"],
+                "used_percent": round(100 * used / r["allowed"], 1) if r["allowed"] else 0,
+                "resets_at": None if ended else r["resets_at"],
+            }
+        )
+    return out
+
+
 def runs(db, also: int | None = None) -> list[dict]:
     """The newest `LIMIT` runs, and the run `also`, with the title of the PR, the seconds, and the
     tokens of `TOKENS` summed over the attempts, as `tokens_in` (all input) and `tokens_out`.

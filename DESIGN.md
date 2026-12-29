@@ -199,8 +199,10 @@ runs.
   GraphQL and of the REST API (`github_limit`). All tokens of a GitHub App share one limit, so it
   also counts the requests of the tools of the model. The JWT of the app has its own limit, which is
   not stored.
-- The daemon checks in at each step. The header shows what each loop does now. It warns if a check-in
-  is late, if a step of the daemon fails, and from 7 days before the Claude login ends. Of that login,
+- The daemon checks in at each step. The header shows the state in a few fixed words of a fixed width,
+  so that nothing moves, and its panel shows what each loop does now. The header warns if a check-in
+  is late, if a step of the daemon fails, if a limit holds the runs, and from 7 days before the
+  Claude login ends. It shows only the worst warning. Of that login,
   only the end is stored, never the account.
 - `GET /healthz` gives 503 if the daemon is late or stopped, if the PR reads or the model runs have
   failed for an hour, or if the last backup of a server is late.

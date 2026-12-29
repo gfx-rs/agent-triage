@@ -2513,7 +2513,7 @@ def test_live_regions_are_on_maintainer_pages_only(client, github, db):
             *(f"count {x}" for x in web.views.CATEGORIES.values()),
             "count",
         ],
-        "/status": ["system", "daemon", "subscription", "storage"],
+        "/status": ["system", "daemon", "subscription", "github", "storage"],
         "/queues": ["boards"],
         "/queue": ["read", "count", "fill", "next", "assignments"],
     }
@@ -3324,7 +3324,7 @@ def test_the_end_of_the_claude_login(client, github, db):
 
 def test_daemon_status(client, github, db):
     log_in(client, github)
-    warning = '<span class="held">Daemon {}</span>'
+    warning = '<span class="state held">Daemon {}</span>'
     assert warning.format("not started") in client.get("/").text
     # The time is 12:00. A check-in is overdue 2 minutes after it was due.
     for row, status in [
@@ -3344,44 +3344,86 @@ def test_daemon_status(client, github, db):
 
 def test_activity(client, github, db):
     log_in(client, github)
-    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z")
+
+    def daemon(step="sleep", failed="{}"):
+        add_daemon(db, "2026-12-17T11:55:00Z", step, "2026-12-17T12:05:00Z", failed)
 
     def chip(page):
-        found = re.search(r'data-activity="chip"( data-busy)?>(.*?)</span>\n', page, re.S)
-        return bool(found[1]), re.sub("<[^>]*>", "", found[2])
+        """Whether a loop works, the warning, and the state."""
+        found = page.split('data-activity="chip"')[1].split("</button>")[0].split("<div")[0]
+        text = re.findall(r'<span class="(held|state)">(.*)', found.replace("</span>", "\n"))
+        text = {name: re.sub("<[^>]*>", "", value) for name, value in text}
+        return found.startswith(" data-busy"), text.get("held"), text["state"]
 
     def get(path):
         activity.publish(db, None)
-        return client.get(path)
+        return client.get(path).text
 
+    daemon()
     with activity.loop("Poll"):
-        page = get("/activity").text
-        assert chip(page) == (False, "Idle") and "in 5 min</time>" in page
+        page = get("/activity")
+        assert chip(page) == (False, None, "Idle") and "in 5 min</time>" in page
+        # The panel has the detail, and the same rows whatever the loops do.
+        rows = re.findall(r"<li>\n<b>(\w+)</b>", page)
         activity.step("Read <b>", 4)
         activity.advance(1)
-        page = get("/activity").text
-        assert chip(page) == (True, "Read &lt;b&gt; 1 of 4") and 'width="25.0"' in page
+        page = get("/activity")
+        assert chip(page) == (True, None, "Working") and 'width="25.0"' in page
+        assert "Read &lt;b&gt;</span>" in page and "1 of 4 ·" in page
+        assert re.findall(r"<li>\n<b>(\w+)</b>", page) == rows == ["Poll", "Refresh", "Push"]
+        daemon("PRs")
+        assert chip(get("/activity"))[2] == "Reading PRs"
         # More work than expected is not over the end of the bar.
         activity.advance(4)
-        page = get("/activity").text
+        page = get("/activity")
         assert "4 of 4" in page and 'width="100"' in page
         activity.step("Model", unit="tool call")
         activity.advance(2)
-        assert "Model 2 tool calls" in re.sub("<[^>]*>", "", get("/activity").text)
+        assert "2 tool calls ·" in get("/activity")
         # The page itself has the state too, before its script runs.
-        assert chip(get("/audit").text)[0]
+        assert chip(get("/audit"))[0]
         activity.step("")
+        with activity.loop("Refresh"):
+            activity.step("Read")
+            assert chip(get("/activity"))[2] == "Reading PRs"
         with activity.loop("Run", (REPO, 7)):
             activity.step("Read the PR")
-            page = get("/activity").text
-            # A run is in the panel only.
-            assert chip(page) == (False, "Idle") and f'href="/pr/{REPO}/7"' in page
-    add_daemon(
-        db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z", failed='{"PRs": "", "docs": ""}'
-    )
-    page = get("/activity").text
-    assert chip(page) == (False, "Read the PRs, Docs failed ")
-    assert '<span class="badge bad">Read the PRs' in page
+            page = get("/activity")
+            assert chip(page) == (True, None, "Reviewing 1") and f'href="/pr/{REPO}/7"' in page
+    # The header shows one warning, the worst one.
+    daemon(failed='{"PRs": ""}')
+    assigner.set_settings(db, {"max_runs_per_day": 0}, "alice")
+    assert chip(get("/activity")) == (False, "Read the PRs failed", "Idle")
+    daemon(failed='{"PRs": "", "docs": ""}')
+    page = get("/activity")
+    assert chip(page) == (False, "2 jobs failed", "Idle")
+    assert '<span class="badge bad">Read the PRs' in page and "Runs held</span></h2>" in page
+    daemon()
+    assert chip(get("/activity")) == (False, "Runs held", "Idle")
+
+
+def test_github_limits(client, github, db):
+    log_in(client, github)
+    assert "GitHub</a>" not in client.get("/").text
+    # The time is 12:00.
+    rows = [("core", 5000, 4990, "2026-12-17T12:30:00Z"), ("graphql", 5000, 1, "%s")]
+    later, past = "2026-12-17T12:00:01Z", "2026-12-17T12:00:00Z"
+    for resets_at, percent, count in ((later, "100", 4999), (past, "0", 0)):
+        for r in rows:
+            row = (*r[:3], resets_at if r[3] == "%s" else r[3])
+            db.execute("INSERT OR REPLACE INTO github_limit VALUES (?, ?, ?, ?)", row)
+        page = client.get("/status").text
+        assert f"<b>{percent}%</b><span>GraphQL API, {count} of 5000</span>" in page
+        assert "<b>0.2%</b><span>REST API, 10 of 5000</span>" in page
+        # After the reset, the old value is not true.
+        assert (f'Resets <time datetime="{later}">' in page) == (resets_at == later)
+        panel = page.split('data-activity="panel"')[1].split("<main")[0]
+        assert re.findall(r"<b>(.* API)</b>\n.*\n.*>(.*%)<", panel) == [
+            ("GraphQL API", f"{percent}%"),
+            ("REST API", "0.2%"),
+        ]
+    log_in(client, github, "mallory")
+    assert "GraphQL" not in client.get("/").text
 
 
 def test_log(client, github, db):
@@ -3487,6 +3529,7 @@ def test_due_runs(client, github, db, cfg):
 
 def test_usage_limits_show_why_runs_are_held(client, github, db):
     log_in(client, github)
+    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z")
     assert "Limiter off: no usage reading." in client.get("/status").text
     add_usage(db)
     body = client.get("/status").text
@@ -3516,6 +3559,7 @@ def test_usage_limits_show_why_runs_are_held(client, github, db):
 
 def test_the_runs_a_day_show_why_runs_are_held(client, github, db, cfg):
     log_in(client, github)
+    add_daemon(db, "2026-12-17T11:55:00Z", due="2026-12-17T12:05:00Z")
     add_pr(db, 1)
     add_pr(db, 2)
     for hour in (9, 10, 11):
