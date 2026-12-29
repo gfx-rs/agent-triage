@@ -175,6 +175,40 @@ def test_a_poll_makes_one_prompt_run(cfg, db, fakes):
     assert fakes.runs == [(1, "prompt"), (2, "prompt")]
 
 
+def test_the_backlog_goes_on_with_no_sleep(cfg, db, monkeypatch, fakes):
+    allow_prompt_runs(db)
+    for n in (1, 2, 3, 4):
+        reviewed(db, n)
+    made, slept = [], []
+
+    def run(db, cfg, client, token, writer, slug, number, trigger):
+        made.append(number)
+        status = "failed" if made == [1, 2] else "ok"
+        add_run(db, number, status=status, trigger=trigger, output='{"type": {"value": "bug"}}')
+
+    def sleep(seconds):
+        slept.append(len(made))
+        if len(slept) == 2:
+            raise Stop
+
+    def refresh(db, cfg, client, now):
+        if len(made) == 4:
+            assigner.set_settings(db, {"prompt_paused": 1}, "alice")
+
+    monkeypatch.setattr(classify, "run", run)
+    monkeypatch.setattr(facts, "refresh", refresh)
+    with pytest.raises(Stop):
+        daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
+    # A sleep after the failed run, and one while the backlog is on hold.
+    assert slept == [2, 4]
+    # A PR that is due again after its `ok` run waits for the sleep.
+    assigner.set_settings(db, {"prompt_paused": 0}, "alice")
+    assert daemon.can_go_on(db, cfg)
+    last = daemon.due(db, cfg, NOW)[0][0]["number"]
+    add_run(db, last, prompt_version=0, output='{"type": {"value": "bug"}}')
+    assert daemon.due(db, cfg, NOW) and not daemon.can_go_on(db, cfg)
+
+
 def test_a_failed_prompt_run(cfg, db, fakes):
     allow_prompt_runs(db)
     review = reviewed(db, 1)

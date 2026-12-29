@@ -194,8 +194,9 @@ runs.
 - **One poll**: refresh the PR facts; send the label writes that are on; make the due runs.
 - **The daemon loop**: refresh the docs if they are old, a poll with an assigner sync after the
   refresh, a second refresh (the runs can take hours), the sync and the scheduled dispatches, then a
-  sleep until `poll_minutes` or a wake. A failure is logged. After a failed refresh, the steps that
-  need its facts wait for the next loop. A failure of the runs does not stop the dispatches.
+  sleep until `poll_minutes` or a wake. The prompt backlog can skip the sleep. A failure is logged.
+  After a failed refresh, the steps that need its facts wait for the next loop. A failure of the runs
+  does not stop the dispatches.
 - The push loop runs after each sync and each change of a maintainer, so it does not wait for runs.
 - The refresh loop answers "Refresh" with a read of the PR facts and a sync, and a webhook with a
   read of its one PR and a sync. It does not wait for runs either.
@@ -299,6 +300,7 @@ fix must not start new runs. A PR whose current head has an `ok` run of an older
 
 - PRs with a security or serious-fix verdict go first, then the highest weight in the pool, then the
   PRs that are not in the pool.
+- After an `ok` one, the next poll starts with no sleep if a run of another PR can start.
 - A poll makes at most one, so that the next one starts with new facts and a new usage reading, and a
   dispatch does not wait for the backlog.
 - `prompt_runs_per_day` is their limit in the last 24 hours. They count for `max_runs_per_day` too.

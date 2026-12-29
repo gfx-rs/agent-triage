@@ -134,6 +134,19 @@ def due(
     return [(pr, trigger) for pr, trigger, _ in out]
 
 
+def can_go_on(db: sqlite3.Connection, cfg: Config) -> bool:
+    """True if the next loop can make a run at once: a run is due that nothing holds, and the last
+    run was `ok` and of another PR. The runs of an outage count for no limit, and a PR whose facts
+    are old can be due again and again, so the sleep must stay between these.
+    """
+    now = store.now()
+    last = db.execute("SELECT repo, number, status FROM run ORDER BY id DESC LIMIT 1").fetchone()
+    if last is None or last["status"] != "ok" or store.prompt_hold(db, now):
+        return False
+    todo = due(db, cfg, now)
+    return bool(todo) and (todo[0][0]["repo"], todo[0][0]["number"]) != tuple(last)[:2]
+
+
 def describe_labels(
     db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer
 ) -> None:
@@ -483,8 +496,9 @@ def daemon(
 ) -> None:
     """Loop: the docs if `docs.stale`, the Claude usage, refresh, the assigner sync, the label
     writes, the due runs, the usage again, refresh, the assigner steps, then sleep until `wake` is
-    set or `poll_minutes` are over. Set `wake_push` after the sync and after the assigner steps.
-    When `claude.STOP` is set, return or raise `claude.Stopped`.
+    set or `poll_minutes` are over. If `can_go_on`, there is no sleep.
+    Set `wake_push` after the sync and after the assigner steps. When `claude.STOP` is set, return
+    or raise `claude.Stopped`.
 
     After a failed refresh of the docs, the next one is after `DOCS_RETRY`.
 
@@ -520,7 +534,7 @@ def daemon(
 
     try:
         while not claude.STOP.is_set():
-            now = store.now()
+            now, go_on = store.now(), False
             retry = "docs" in failed
             if now - docs_tried >= DOCS_RETRY if retry else docs.stale(cfg, now):
                 docs_tried = now
@@ -554,7 +568,10 @@ def daemon(
                     assigner.sync(db, cfg, now)
                     for made in assigner.scheduled_dispatches(db, cfg, now):
                         _log_dispatch(db, made)
+                    go_on = can_go_on(db, cfg)
                 wake_push.set()
+            if go_on and "runs" not in failed:
+                continue
             log.info("daemon: sleep %d min", cfg.poll_minutes)
             activity.step("")
             check_in("sleep", failed)
