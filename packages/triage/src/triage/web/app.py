@@ -92,7 +92,7 @@ NOT_NUMBER = "The value must be a number such as 3 or 0.5"
 # The pages of the tabs of "Service".
 TABS = {
     "/status": "Status",
-    "/log": "Log",
+    "/log": "Daemon log",
     "/runs": "Runs",
     "/dispatches": "Dispatches",
     "/audit": "Audit",

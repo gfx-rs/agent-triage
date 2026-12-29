@@ -33,7 +33,7 @@ make only some runs, use `uv run triage poll --max-runs 3`. Ctrl-C stops the ser
 runs.
 
 The page "Service" (`/status`) shows the state of the loops and the Claude limits. Its tabs are the
-live log, the runs, the dispatches, the audit log, the reviewers and the settings.
+daemon log, the runs, the dispatches, the audit log, the reviewers and the settings.
 
 Without a [GitHub App](#github-app), the service writes nothing to GitHub. With one, you can turn on
 the writes: the labels at `/settings`, "GitHub writes", and the assignees and review requests for

@@ -3389,7 +3389,9 @@ def test_log(client, github, db):
     finally:
         logging.getLogger().removeHandler(handler)
     activity.publish(db, None)
-    page = client.get("/log").text.split("<main")[1]
+    page = client.get("/log").text
+    assert "<title>Daemon log ·" in page and '<h2><a href="/log">Daemon log</a></h2>' in page
+    page = page.split("<main")[1]
     assert (
         f'<span class="loop">Poll</span> <span class="text"><b>WARNING</b> {MARK}&lt;b&gt;' in page
     )
