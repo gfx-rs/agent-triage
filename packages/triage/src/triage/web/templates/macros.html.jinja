@@ -391,6 +391,12 @@ keeps its size at each width. A point shows on hover. #}
 {% if r.status and r.status != known %}{{ review_badge(r.status) }}{% endif %}{% if r.new_commits %} <span class="badge info">New commits</span>{% endif %}
 {%- endmacro %}
 
+{# The avatar of a reviewer with a mark of the review, dim if there are new commits. #}
+{% macro review_avatar(r) -%}
+{% set text = r.login ~ ": " ~ r.status ~ (", then new commits" if r.new_commits else "") -%}
+<a class="review-avatar{{ " " ~ REVIEW[r.status] if r.status in REVIEW }}{{ " old" if r.new_commits }}" href="/queue/{{ r.login }}" title="{{ text }}" aria-label="{{ text }}"><img src="https://avatars.githubusercontent.com/{{ r.login | urlencode }}?s=64" alt="" loading="lazy"><span aria-hidden="true">{{ {"Approved": "✓", "Changes requested": "±"}.get(r.status, "…") }}</span></a>
+{%- endmacro %}
+
 {# The groups that use no slot of the limit, with the class of their slots. #}
 {% set OUTSIDE = {"Approved": " ok", "Waiting for author": " warn", "Reviewed by someone else": "", "Draft": ""} %}
 

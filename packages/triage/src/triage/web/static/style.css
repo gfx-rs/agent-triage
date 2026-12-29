@@ -148,6 +148,47 @@ a[href^="https://github.com/"]::after {
   vertical-align: -0.3em;
 }
 
+.review-avatar {
+  position: relative;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.review-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--surface-2);
+}
+
+.review-avatar span {
+  position: absolute;
+  right: -0.3rem;
+  bottom: -0.15rem;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  outline: 2px solid var(--surface);
+  background: var(--muted);
+  color: var(--surface);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 0.9rem;
+  text-align: center;
+}
+
+.review-avatar.ok span {
+  background: var(--ok);
+}
+
+.review-avatar.bad span {
+  background: var(--bad);
+}
+
+.review-avatar.old span {
+  background: var(--border-strong);
+}
+
 h1 {
   font-size: 1.5rem;
   line-height: 1.25;

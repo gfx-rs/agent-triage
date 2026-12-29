@@ -2344,7 +2344,8 @@ def test_a_review_of_someone_else_on_the_pages(client, github, db, state, word, 
     assert f"<li><b>{reviewer('Bob')}</b> {word}" in page and "<h2>Reviewers</h2>" in page
     queue = client.get("/queue").text
     assert '<h2>Reviewed by someone else <span class="count">1</span></h2>' in queue
-    assert f"{reviewer('Bob')} {word}" in queue
+    status = re.search(">([^<]+)<", word)[1]
+    assert f'href="/queue/Bob" title="Bob: {status}, then new commits"' in queue
     alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
     assert alice.count('class="slot free"') == 3 and ">Reviewed by someone else</span>" in alice
 
