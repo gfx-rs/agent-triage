@@ -55,7 +55,7 @@ def usage_hold(db: sqlite3.Connection, now: datetime) -> str | None:
         "; ".join(
             f"{w['label'] or w['key']} {w['used_percent']:g}% (limit {w['limit']}%)"
             f" until {w['resets_at'] or 'an unknown time'}"
-            for w in store.usage_holds(db, now) or []
+            for w in store.usage_holds(db, now)
         )
         or None
     )
@@ -63,12 +63,11 @@ def usage_hold(db: sqlite3.Connection, now: datetime) -> str | None:
 
 def usage_state(db: sqlite3.Connection, now: datetime) -> str:
     """Return the state of the usage limits for a log line: off, held or under the limits."""
-    holds = store.usage_holds(db, now)
-    if holds is None:
-        return "usage limiter off: no fresh usage read"
-    if holds:
-        return f"runs held at the usage limits: {usage_hold(db, now)}"
-    windows = json.loads(db.execute("SELECT data FROM usage").fetchone()["data"])["windows"]
+    windows = store.usage_windows(db, now)
+    if windows is None:
+        return "usage limiter off: no usage read"
+    if reason := usage_hold(db, now):
+        return f"runs held at the usage limits: {reason}"
     used = ", ".join(
         f"{w['label'] or w['key']} {w['used_percent']:g}%"
         for w in windows

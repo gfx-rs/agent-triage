@@ -1485,7 +1485,7 @@ def storage(db, cfg: Config) -> dict[str, int | None]:
 def subscription(db, now: datetime) -> dict | None:
     """The `usage` row of the Claude subscription (see `triage.usage.parse`), or None.
 
-    `read_at` is the time of the read. `stale` is `store.usage_stale`. `held` is
+    `windows` is `store.usage_windows`, and `read_at` the time of the read. `held` is
     `store.usage_holds`, and `until` is the last reset time of `held`, or None if one is unknown.
     A window with no label gets the label "Unnamed window".
     """
@@ -1493,17 +1493,15 @@ def subscription(db, now: datetime) -> dict | None:
     if row is None:
         return None
     held = store.usage_holds(db, now)
-    resets = [w["resets_at"] for w in held or []]
-    data = json.loads(row["data"])
+    resets = [w["resets_at"] for w in held]
 
     def named(windows):
-        return windows and [w | {"label": w["label"] or "Unnamed window"} for w in windows]
+        return [w | {"label": w["label"] or "Unnamed window"} for w in windows]
 
-    return data | {
-        "windows": named(data["windows"]),
+    return json.loads(row["data"]) | {
+        "windows": named(store.usage_windows(db, now)),
         "held": named(held),
         "read_at": row["read_at"],
-        "stale": store.usage_stale(row["read_at"], now),
         "until": None if None in resets else max(resets, default=None),
     }
 

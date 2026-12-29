@@ -134,7 +134,7 @@ in {% if hours < 1 %}{{ (hours * 60) | round | int }} min{% else %}{{ hours | ro
 {{ activity_row(l) }}
 {% if loop.last %}</ul>{% endif %}
 {% endfor %}
-<h2><a href="/status#subscription">Claude</a>{% if daemon.login %} <span class="badge bad">{{ login_warning("Login") }}</span>{% endif %}{% if day_runs.held or (subscription and subscription.held) %} <span class="badge bad">Runs held</span>{% endif %}{% if subscription and subscription.stale %} <span class="badge warn">stale</span>{% endif %}</h2>
+<h2><a href="/status#subscription">Claude</a>{% if daemon.login %} <span class="badge bad">{{ login_warning("Login") }}</span>{% endif %}{% if day_runs.held or (subscription and subscription.held) %} <span class="badge bad">Runs held</span>{% endif %}{% if subscription %} <span class="meta">read {{ ago(subscription.read_at) }}</span>{% endif %}</h2>
 <ul class="loops">
 <li>
 <b>Runs a day</b>

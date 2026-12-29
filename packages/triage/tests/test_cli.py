@@ -4,7 +4,6 @@ import signal
 import sqlite3
 import subprocess
 import sys
-from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -308,12 +307,11 @@ def test_run(cfg, db, calls, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="runs held at the usage limits: Session 100%"):
         cli.main(["run", SLUG, "1"])
     assert given == ["usage"]
-    # A stale read that holds the runs of a poll does not stop it, and the runs a day do not either.
+    # The runs a day do not stop it, and neither does a limit that was reset.
     now = store.now()
-    resets_at = store.ts(now + timedelta(days=1))
-    add_usage(db, session=100, read_at=now - timedelta(minutes=31), resets_at=resets_at)
+    add_usage(db, session=100, read_at=now, resets_at=store.ts(now))
     assigner.set_settings(db, {"max_runs_per_day": 0}, "alice")
-    assert store.usage_holds(db, now) and store.day_runs(db, now)["held"]
+    assert store.day_runs(db, now)["held"]
     cli.main(["run", SLUG, "1"])
     assert given[-1] == (*read, SLUG, 1, "manual")
 

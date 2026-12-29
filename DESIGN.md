@@ -268,10 +268,11 @@ not of a PR: an outage must not use up the day. `triage run` counts, but the lim
 
 `max_session_percent` and `max_weekly_percent` hold all runs while that window of the Claude
 subscription is at or over its limit, until its reset. The reading comes from the `codexbar` CLI if
-it is on `PATH`, else from the events of each model run. With no reading, or an old one under the
-limits, the limits are off. `triage run` goes on at a reading older than 30 minutes, so that it can
-give a new one. The use can go over a limit by the runs in flight. Only the plan, the windows and
-the cost are stored, never the account.
+it is on `PATH`, else from the events of each model run. It counts until the reset time of its
+window, whatever its age, as the use only grows until then. After that time, the use is 0. If the
+reset time is not known, the window holds the runs for 30 minutes only: with no `codexbar`, only a
+run gives a new reading. With no reading at all, the limits are off. The use can go over a limit by
+the runs in flight. Only the plan, the windows and the cost are stored, never the account.
 
 ## Input
 

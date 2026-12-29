@@ -3223,7 +3223,6 @@ def test_claude_subscription(client, github, db):
     )
     body = client.get("/status").text
     assert "Claude Example · read <time" in body and "10 min ago</time>" in body
-    assert "stale" not in body
     assert "<b>12.5%</b><span>Weekly (7 days)</span>" in body
     assert "<span>Session (5 h)</span>" in body
     assert '<rect class="fill" width="12.5" height="10"/>' in body
@@ -3241,9 +3240,18 @@ def test_claude_subscription(client, github, db):
     assert "resets <time" in rows[1][1] and rows[0][1] == rows[3][1] == ""
     add_usage(db, read_at="2026-12-17T11:00:00Z")
     body = client.get("/status").text
-    assert '1 h ago</time> <span class="badge warn">stale</span>' in body
-    assert 'Claude</a> <span class="badge warn">stale</span></h2>' in body
-    assert "Limiter off: the usage reading is stale." in body
+    # An old read counts until the reset times.
+    assert "1 h ago</time>" in body.split("<main")[0] and "1 h ago</time>" in body.split("<main")[1]
+    assert "Limiter off" not in body and "<b>12.5%</b><span>Weekly (7 days)</span>" in body
+    window = {"resets_at": "2026-12-17T11:59:59Z", "pace_summary": "Lasts until reset"}
+    db.execute(
+        "UPDATE usage SET data = json_patch(data, json_object('windows', json_array(json_patch("
+        "json_extract(data, '$.windows[1]'), json(?)))))",
+        (json.dumps(window),),
+    )
+    body = client.get("/status").text
+    assert "<b>0%</b><span>Weekly (7 days)</span>" in body and "Resets <" not in body
+    assert "Lasts until reset" not in body
     log_in(client, github, "mallory")
     assert "Weekly" not in client.get("/").text
 

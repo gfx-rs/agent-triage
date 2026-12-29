@@ -264,6 +264,7 @@ def test_poll_reads_the_usage(cfg, db, fakes, monkeypatch):
 
 def test_no_usage_read_holds_no_run(cfg, db, fakes):
     add_pr(db)
+    assert daemon.usage_state(db, NOW) == "usage limiter off: no usage read"
     daemon.make_runs(db, cfg, None, "t", OFF, None)
     assert [r[0] for r in fakes.runs] == [1]
 
@@ -286,6 +287,14 @@ def test_usage_state_is_logged_once_per_poll(cfg, db, fakes, caplog):
         "poll: 1 open PR, 1 run due (1 first); under the usage limits (Session 10%, Weekly 49%)"
     )
     assert "runs go on" not in caplog.text
+    # An old read counts until the reset time. Then the window is new.
+    for read_at, resets_at, text in (
+        (NOW - timedelta(days=2), "2026-12-17T14:00:00Z", "(Session 10%, Weekly 49%)"),
+        (NOW - timedelta(days=2), "2026-12-17T11:00:00Z", "(Session 0%, Weekly 0%)"),
+    ):
+        add_usage(db, weekly=49, read_at=read_at, resets_at=resets_at)
+        assert daemon.usage_state(db, NOW) == f"under the usage limits {text}"
+    add_usage(db, weekly=49)
     # A change during a poll is logged once.
     caplog.clear()
     add_pr(db, 2)

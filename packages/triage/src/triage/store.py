@@ -29,8 +29,8 @@ CLI_ERROR = "cli: "
 FAILURE_HOURS = 24
 # The setting that limits the used percent of a window of `usage.parse`, by window key.
 USAGE_LIMITS = {"primary": "max_session_percent", "secondary": "max_weekly_percent"}
-# The age in minutes after which a usage read is stale.
-USAGE_STALE_MINUTES = 30
+# How long after its read a window with no known reset time can hold the runs.
+USAGE_HOLD_MINUTES = 30
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pr (
@@ -582,34 +582,38 @@ def day_runs(
     return {"count": len(starts), "limit": limit, "held": over >= 0, "until": until}
 
 
-def usage_stale(read_at: str, now: datetime) -> bool:
-    """True if a usage read at `read_at` is older than `USAGE_STALE_MINUTES` at `now`."""
-    return now - parse(read_at) > timedelta(minutes=USAGE_STALE_MINUTES)
+def usage_windows(db: sqlite3.Connection, now: datetime) -> list[dict] | None:
+    """The windows of the last usage read, or None if there is no read.
 
-
-def usage_holds(db: sqlite3.Connection, now: datetime) -> list[dict] | None:
-    """The windows of the usage read that hold all runs, each with its setting as `limit`.
-
-    A window of `USAGE_LIMITS` holds the runs if its used percent is at or over its setting, until
-    its reset time, also if the read is stale: with no `codexbar`, only a run gives a new read. With
-    an unknown reset time, it holds the runs until the read is stale. Return None if the usage
-    limits are off: there is no read, or the read is stale and holds no runs.
+    A window counts until its reset time, whatever the age of the read: until then its use only
+    grows. After that, its use is 0, with no reset time and no pace.
     """
-    row = db.execute("SELECT read_at, data FROM usage").fetchone()
+    row = db.execute("SELECT data FROM usage").fetchone()
     if row is None:
         return None
-    stale = usage_stale(row["read_at"], now)
+    new = {"used_percent": 0, "resets_at": None, "pace_stage": None, "pace_summary": None}
+    windows = json.loads(row["data"])["windows"]
+    return [w | new if w["resets_at"] and parse(w["resets_at"]) <= now else w for w in windows]
+
+
+def usage_holds(db: sqlite3.Connection, now: datetime) -> list[dict]:
+    """The `usage_windows` that hold all runs, each with its setting as `limit`.
+
+    A window of `USAGE_LIMITS` holds the runs if its used percent is at or over its setting, until
+    its reset time. With an unknown reset time, it holds them for `USAGE_HOLD_MINUTES` after the
+    read: with no `codexbar`, only a run gives a new read, so a hold with no end would never end.
+    """
+    windows = usage_windows(db, now)
+    if windows is None:
+        return []
+    read_at = parse(db.execute("SELECT read_at FROM usage").fetchone()["read_at"])
+    fresh = now - read_at <= timedelta(minutes=USAGE_HOLD_MINUTES)
     keys = tuple(USAGE_LIMITS.values())
     query = f"SELECT key, value FROM setting WHERE key IN ({', '.join('?' * len(keys))})"
     limits = {r["key"]: json.loads(r["value"]) for r in db.execute(query, keys)}
     held = []
-    for w in json.loads(row["data"])["windows"]:
+    for w in windows:
         limit = limits.get(USAGE_LIMITS.get(w.get("key")))
-        resets = w["resets_at"]
-        if (
-            limit is not None
-            and w["used_percent"] >= limit
-            and (parse(resets) > now if resets else not stale)
-        ):
+        if limit is not None and w["used_percent"] >= limit and (w["resets_at"] or fresh):
             held.append(w | {"limit": limit})
-    return None if stale and not held else held
+    return held
