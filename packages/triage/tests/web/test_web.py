@@ -516,12 +516,13 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
     assert "crash" in body
     for field in ("summary", "rel", "authorship", "type", "webgpu", "trivial", "tag", "drop"):
         assert f"The {field}" in body, field
-    # A visitor and a maintainer find the authorship in the review, and the category at the weight.
+    # A visitor and a maintainer find the authorship in the classification, and the category at the
+    # weight.
     for login in (None, "alice"):
         if login:
             log_in(client, github, login)
         page = client.get(f"/pr/{REPO}/1").text
-        found = page.split('id="findings"')[1].split("</details>")[0]
+        found = page.split('id="classification"')[1].split("</details>")[0]
         assert "AI-written" in found and "The authorship" in found, login
         assert page.count("The authorship") == 1, login
         assert '<h2>Priority <span class="count">WebGPU bug</span></h2>' in page, login
