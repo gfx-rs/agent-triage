@@ -1,8 +1,7 @@
-{% extends "base.html.jinja" %}
+{% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import empty %}
 {% block title %}Dispatches{% endblock %}
-{% block main %}
-<h1>Dispatches</h1>
+{% block service %}
 {% if dispatches %}
 <div class="scroll">
 <table class="cards" role="table" data-filter="dispatches">

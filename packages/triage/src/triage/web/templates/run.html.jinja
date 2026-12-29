@@ -1,4 +1,4 @@
-{% extends "base.html.jinja" %}
+{% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import item_link, run_link, usd, status_badge, empty, model_said, label_table with context %}
 {% block title %}Run {{ run.id }}{% endblock %}
 
@@ -33,7 +33,7 @@
 <span class="muted">Server: {{ "{:,}".format(c.chars or 0) }} characters{% if c.get("items") %}, gave{% for i in c["items"] %} {{ item_link(i) }}{% endfor %}{% endif %}</span>
 {%- endmacro %}
 
-{% block main %}
+{% block service %}
 <p class="muted run-nav">{{ pr_link(run.repo, run.number) }}
 {% if before %} · <a href="/run/{{ before }}">← run {{ before }}</a>{% endif %}
 {% if after %} · <a href="/run/{{ after }}">run {{ after }} →</a>{% endif %}</p>

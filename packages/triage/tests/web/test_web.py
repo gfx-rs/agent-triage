@@ -1568,10 +1568,6 @@ def test_header(client, github, db):
     # PR 2 has an injection, and PR 3 has three failed runs.
     seed_private(db)
     assert nav(client) == [*mine, ("/needs-look", "Needs a look (2)"), ("/status", "Service")]
-    service = client.get("/status").text.split("<main")[1]
-    for path in ("/log", "/runs", "/dispatches", "/audit", "/reviewers", "/settings"):
-        assert 'aria-current="true">Service</a>' in client.get(path).text
-        assert f'href="{path}"' in service and client.get(path).status_code == 200, path
 
 
 def test_the_queries_of_a_page_do_not_grow_with_the_prs(client, github, db, monkeypatch):
@@ -1603,6 +1599,21 @@ def test_the_queries_of_a_page_do_not_grow_with_the_prs(client, github, db, monk
         if n == 2:
             few = counts()
     assert counts() == few
+
+
+def test_each_service_page_has_the_tabs(client, github, db):
+    log_in(client, github)
+    seed_private(db)
+    details = {"/run/1": "/runs", "/dispatches/1": "/dispatches"}
+    for path, tab in {t: t for t in web.TABS}.items() | details.items():
+        page = client.get(path)
+        assert page.status_code == 200 and page.text.count("<h1>Service</h1>") == 1, path
+        tabs = re.search(r'<nav class="tabs".*?</nav>', page.text, re.S)[0]
+        assert re.findall(r'href="([^"]+)"', tabs) == list(web.TABS)
+        current = "page" if path == tab else "true"
+        assert re.findall(r'href="([^"]+)"[^>]*aria-current="(\w+)"', tabs) == [(tab, current)]
+        assert re.search(r'aria-current="\w+">Service</a>', page.text)
+    assert 'class="tabs"' not in client.get("/security").text
 
 
 def test_curves(db):

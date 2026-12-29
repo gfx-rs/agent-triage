@@ -1,7 +1,7 @@
-{% extends "base.html.jinja" %}
+{% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import run_link, inputs_line, empty, rounded %}
 {% block title %}Dispatch {{ dispatch.id }}{% endblock %}
-{% block main %}
+{% block service %}
 <h1>Dispatch {{ dispatch.id }}</h1>
 <p class="meta">{{ dispatch.kind }} dispatch for {{ user(dispatch.reviewer) }} by {{ user(dispatch.actor) }} · {{ dispatch.at | when }}</p>
 <p>{% if dispatch.replays %}<span class="badge ok">Replay gives the stored picks</span>{% else %}<span class="badge bad">Replay does NOT give the stored picks</span>{% endif %}</p>

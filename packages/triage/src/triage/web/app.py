@@ -71,6 +71,16 @@ HIDDEN = {"Cc", "Cf", "Co", "Cs", "Zl", "Zp"}
 NUMBER = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9})?")
 NOT_NUMBER = "The value must be a number such as 3 or 0.5"
 
+# The pages of the tabs of "Service".
+TABS = {
+    "/status": "Status",
+    "/log": "Log",
+    "/runs": "Runs",
+    "/dispatches": "Dispatches",
+    "/audit": "Audit",
+    "/reviewers": "Reviewers",
+    "/settings": "Settings",
+}
 # The macros of `links.html.jinja`. A page has hundreds of each.
 LINKS = ("github_link", "pr_link", "user", "chip")
 
@@ -113,6 +123,12 @@ class Page:
         return self.render("error.html.jinja", status, code=status, message=message)
 
 
+def tab(path: str) -> str | None:
+    """The key of `TABS` for a path: also `/runs` for a run, and `/dispatches` for a dispatch."""
+    path = "/runs" if path.startswith("/run/") else path
+    return next((t for t in TABS if path == t or path.startswith(f"{t}/")), None)
+
+
 def render(
     request: Request,
     template: str,
@@ -132,6 +148,7 @@ def render(
         dev_login=state.dev_login,
         public=request.session.get("public"),
         path=request.url.path,
+        tab=tab(request.url.path),
         **data,
     )
     return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store"})
@@ -321,6 +338,7 @@ def templates() -> jinja2.Environment:
     env.filters["until"] = until
     env.globals["label_key"] = config.label_key
     env.globals["plural"] = views.plural
+    env.globals["TABS"] = TABS
     links = env.get_template("links.html.jinja").module
     for name in LINKS:
         env.globals[name] = functools.lru_cache(maxsize=4096)(getattr(links, name))

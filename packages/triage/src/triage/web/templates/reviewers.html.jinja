@@ -1,8 +1,7 @@
-{% extends "base.html.jinja" %}
+{% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import reviewer, zone_options with context %}
 {% block title %}Reviewers{% endblock %}
-{% block main %}
-<h1>Reviewers</h1>
+{% block service %}
 <form action="/reviewers" class="settings">
 <div class="scroll">
 <table class="reviewer-fields">

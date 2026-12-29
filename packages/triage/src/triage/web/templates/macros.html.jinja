@@ -1,5 +1,10 @@
 {# Shared parts of pages. #}
 
+{# An item of a nav: `under` is true for a page below it. #}
+{% macro item(href, name, under=False) -%}
+<a href="{{ href }}" data-text="{{ name }}"{% if path == href %} aria-current="page"{% elif under %} aria-current="true"{% endif %}>{{ name }}</a>
+{%- endmacro %}
+
 {# An issue or a PR with the `href` of `views.pr_href`: its page here, its page on GitHub or None. #}
 {% macro item_link(x) -%}
 {% if x.href and x.href.startswith("/") %}{{ pr_link(x.repo, x.number) }}{% else %}<span class="pr-ref">{{ x.repo }}#{{ x.number }}</span>{% if x.href %}&nbsp;{{ github_link(x.repo, x.number, x.href) }}{% endif %}{% endif %}

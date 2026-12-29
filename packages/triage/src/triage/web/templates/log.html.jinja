@@ -1,7 +1,6 @@
-{% extends "base.html.jinja" %}
+{% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import log_lines with context %}
 {% block title %}Log{% endblock %}
-{% block main %}
-<h1>Log</h1>
+{% block service %}
 <ol class="log" data-log="{{ keep }}">{{ log_lines(lines_kept) }}</ol>
 {% endblock %}

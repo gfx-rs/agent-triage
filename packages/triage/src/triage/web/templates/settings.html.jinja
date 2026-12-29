@@ -1,9 +1,8 @@
-{% extends "base.html.jinja" %}
+{% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import formula, curve, share_bars %}
 {% block title %}Settings{% endblock %}
 {% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
-{% block main %}
-<h1>Settings</h1>
+{% block service %}
 <form action="/settings" class="settings">
 {% for g in groups %}
 <fieldset class="card">

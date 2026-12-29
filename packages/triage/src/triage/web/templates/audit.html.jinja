@@ -1,8 +1,7 @@
-{% extends "base.html.jinja" %}
+{% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import audit_heads, audit_cells, empty %}
 {% block title %}Audit{% endblock %}
-{% block main %}
-<h1>Audit</h1>
+{% block service %}
 {% if rows %}
 {% set columns = audit_columns(rows) %}
 <div class="scroll">
