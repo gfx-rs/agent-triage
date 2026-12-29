@@ -180,9 +180,10 @@ escape), that reads data of other origins or applications, or that uses resource
 is hard to recover. Undefined behavior that safe API can reach counts also in a native-only feature.
 One exception to `SECURITY.md`: a problem in an experimental feature does not count, because its
 user accepted it with an unsafe token.
-reach: `web` if you read in the code the path from web content to the problem, else `native`. A
-problem only in the GL back end of `wgpu-hal` is `native`. null when false. reason when true: the
-problem; empty when false.
+reach: `web` if you read in the code the path from web content to the problem, else `native`. It is
+also `native` if only a back end, a compiler or a setting that the repository guidance names as not
+used for web content reaches the problem. Decide this from the code that has the problem, not from
+the subject of the PR. null when false. reason when true: the problem; empty when false.
 
 related: issues and PRs that bear on this PR, at most 5. Only items that a tool returned or that
 `pr.closes`, `overlapping_prs` or `referenced` lists; the overseer drops other items. Shared files

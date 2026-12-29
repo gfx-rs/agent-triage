@@ -36,6 +36,11 @@ Firefox, Deno and Servo use `wgpu-core`, `wgpu-hal`, `wgpu-types` and `naga`; De
 a `naga` front end that takes no web input (SPIR-V, GLSL). Presentation to a native window counts as
 native-only, also if Deno reaches it.
 
+For `reach`, use the defaults of Firefox: DX12 with DXC (shader model 6.0 or later) on Windows, Metal
+on Apple systems, Vulkan on the others. The GL back end of `wgpu-hal`, the GLSL back end of `naga`
+and FXC are not used for web content. A problem in the HLSL back end of `naga` is `native` only if
+the output for DXC does not have it.
+
 ## Project rules
 
 - **Agent disclosure.** The PR template has an "LLM Use?" section and boxes that an agent adds.
