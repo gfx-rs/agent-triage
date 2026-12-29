@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import ago, diff, freshness, phase_badge, review_badges, reviewer, rounded with context %}
+{% from "macros.html.jinja" import ago, diff, freshness, phase_badge, review_avatars, rounded with context %}
 {% block title %}{{ author.login }}{% endblock %}
 {% block fresh %}<p class="fresh">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</p>{% endblock %}
 {% block width %} narrow{% endblock %}
@@ -12,7 +12,7 @@
 <div>
 <div class="sides"><a class="pr-link" href="/pr/{{ p.repo }}/{{ p.number }}"><span class="pr-title">{{ p.title }}</span></a><span class="muted">source {{ diff(p.lines.Source) }}</span></div>
 <div class="sides">
-<div class="facts"><span class="muted pr-ref">{{ ref }}</span>{{ phase_badge(p.phase, p.reviewers) }}{% for r in p.reviewers %}<span>{{ reviewer(r.login) }} {{ review_badges(r) }}</span>{% endfor %}</div>
+<div class="facts"><span class="muted pr-ref">{{ ref }}</span>{{ phase_badge(p.phase, p.reviewers) }}{{ review_avatars(p) }}</div>
 {% if p.classified %}<span class="priority">{{ p.category }}{% if contributor %} · concurrency {{ rounded(p.factors.concurrency) }}{% endif %} · weight <b>{{ rounded(p.weight) }}</b></span>
 {% elif not p.draft %}<span class="priority">Not classified</span>{% endif %}
 </div>

@@ -148,6 +148,12 @@ a[href^="https://github.com/"]::after {
   vertical-align: -0.3em;
 }
 
+.review-avatars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+}
+
 .review-avatar {
   position: relative;
   width: 1.5rem;
@@ -161,7 +167,7 @@ a[href^="https://github.com/"]::after {
   background: var(--surface-2);
 }
 
-.review-avatar span {
+.review-avatar b {
   position: absolute;
   right: -0.3rem;
   bottom: -0.15rem;
@@ -172,21 +178,34 @@ a[href^="https://github.com/"]::after {
   background: var(--muted);
   color: var(--surface);
   font-size: 0.7rem;
-  font-weight: 700;
   line-height: 0.9rem;
   text-align: center;
 }
 
-.review-avatar.ok span {
+.review-avatar.ok b {
   background: var(--ok);
 }
 
-.review-avatar.bad span {
+.review-avatar.bad b {
   background: var(--bad);
 }
 
-.review-avatar.old span {
-  background: var(--border-strong);
+.review-avatar.warn b {
+  background: var(--warn);
+}
+
+.review-avatar.old img {
+  opacity: 0.4;
+}
+
+/* Text for screen readers and for the search. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 h1 {
@@ -1934,8 +1953,9 @@ ul.flags {
   border-top: 1px solid var(--border);
 }
 
+/* On a phone, the size goes below a title that would get too narrow. */
 .queue .pr-link {
-  flex: 1;
+  flex: 1 1 14rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }

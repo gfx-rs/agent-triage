@@ -175,6 +175,19 @@ def reviewer(login) -> str:
     return f'<a class="reviewer" href="/queue/{login}">{user(login)}</a>'
 
 
+def avatar(login, status, tone="", mark="", new="", link=False) -> str:
+    """The HTML of the `review_avatar` macro."""
+    text = f"{login}: {status}" + (", then new commits" if new else "")
+    tag, href = ("a", f' href="/queue/{login}"') if link else ("span", "")
+    tone = f" {tone}" if tone else ""
+    img = f'<img src="https://avatars.githubusercontent.com/{login}?s=64" alt="" loading="lazy">'
+    mark = f'<b aria-hidden="true">{mark}</b>' if mark else ""
+    return (
+        f'<{tag} class="review-avatar{tone}{" old" if new else ""}"{href} title="{text}">'
+        f'{img}<span class="unseen">{text}</span>{mark}</{tag}>'
+    )
+
+
 def add_pr(db, number, **over):
     row = {
         "repo": REPO,
@@ -2350,33 +2363,36 @@ def add_other_review(db, state="APPROVED") -> int:
 
 
 @pytest.mark.parametrize(
-    ("state", "word", "phase"),
+    ("state", "status", "tone", "mark", "phase"),
     [
-        ("APPROVED", '<span class="badge ok">Approved</span>', "Approved"),
-        (
-            "CHANGES_REQUESTED",
-            '<span class="badge bad">Changes requested</span>',
-            "Waiting for author",
-        ),
-        ("COMMENTED", '<span class="badge">Commented</span>', "Waiting for author"),
+        ("APPROVED", "Approved", "ok", "✓", "Approved"),
+        ("CHANGES_REQUESTED", "Changes requested", "bad", "±", "Waiting for author"),
+        ("COMMENTED", "Commented", "", "…", "Waiting for author"),
     ],
 )
-def test_a_review_of_someone_else_on_the_pages(client, github, db, state, word, phase):
+def test_a_review_of_someone_else_on_the_pages(
+    client, github, db, state, status, tone, mark, phase
+):
     add_other_review(db, state)
+    word = f'<span class="badge{tone and " " + tone}">{status}</span>'
     word += ' <span class="badge info">New commits</span>'
+    bob = avatar("Bob", status, tone, mark, new=True)
+    # The lists show the same avatar, with a link for a maintainer only.
+    for path in ("/", "/contributor/carol"):
+        assert bob in client.get(path).text, path
+    linked = avatar("Bob", status, tone, mark, new=True, link=True)
     page = client.get(f"/pr/{REPO}/1").text
     # The public page shows the login and the status only.
     assert f"<li><b>{user('Bob')}</b> {word}</li>" in page and "Reviewers" in page
     assert "Leave" not in page and "Review requested" not in page
     assert f"<b>1</b> {phase}<" in client.get("/").text
     log_in(client, github)
-    assert f"<div>{reviewer('Bob')} {word}</div>" in client.get("/").text
+    for path in ("/", "/contributor/carol", "/queue"):
+        assert linked in client.get(path).text, path
     page = client.get(f"/pr/{REPO}/1").text
     assert f"<li><b>{reviewer('Bob')}</b> {word}" in page and "<h2>Reviewers</h2>" in page
     queue = client.get("/queue").text
     assert '<h2>Reviewed by someone else <span class="count">1</span></h2>' in queue
-    status = re.search(">([^<]+)<", word)[1]
-    assert f'href="/queue/Bob" title="Bob: {status}, then new commits"' in queue
     alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
     assert alice.count('class="slot free"') == 3 and ">Reviewed by someone else</span>" in alice
 
@@ -3043,12 +3059,13 @@ def test_index_shows_the_phase_and_the_reviewers(client, github, db):
         return re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
 
     commented = '<span class="badge">Commented</span>'
-    assert cell() == f"<div>{phase}</div><div>{user('Bob')} {commented}</div>"
+    bob = avatar("Bob", "Commented", mark="…")
+    assert cell() == f'<div>{phase}</div><div class="review-avatars">{bob}</div>'
     page = client.get(f"/pr/{REPO}/1").text
     assert f"{phase}</span>" in page and f"{user('Bob')}</b> {commented}" in page
     log_in(client, github)
     assert f"{phase}</span>" in client.get(f"/pr/{REPO}/1").text
-    assert cell() == f"<div>{phase}</div><div>{reviewer('Bob')} {commented}</div>"
+    assert avatar("Bob", "Commented", mark="…", link=True) in cell()
     page = client.get("/").text
     assert f'<tr role="row" data-key="{REPO}#1" data-q-author=' in page
     assert "<b>1</b> Waiting for author<" in page
@@ -3127,7 +3144,8 @@ def test_the_assignees_of_github_show(client, github, db):
     add_run(db, 1)
     cell = re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
     mark = '<span class="badge">Assignee</span>'
-    assert cell == "".join(f"<div>{user(x)} {mark}</div>" for x in ("Bob", "erin"))
+    people = "".join(avatar(x, "Assignee") for x in ("Bob", "erin"))
+    assert cell == f'<div class="review-avatars">{people}</div>'
     page = client.get(f"/pr/{REPO}/1").text
     assert all(f"<li><b>{user(x)}</b> {mark}</li>" in page for x in ("Bob", "erin"))
     # An assignee who is also the reviewer shows once.
@@ -3140,7 +3158,11 @@ def test_the_assignees_of_github_show(client, github, db):
         assert f"{user('erin')}</b> {mark}" in people, login
     post(client, "/logout")
     cell = re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
-    assert cell.count(user("erin")) == cell.count(mark) == 1
+    assert cell.count("Assignee</span>") == 1 and avatar("erin", "Assignee") in cell
+    # The other lists of PRs show them too.
+    add_pr(db, 2, assignees=assignees, draft=1)
+    for path in ("/", "/contributor/carol"):
+        assert client.get(path).text.count(avatar("erin", "Assignee")) == 2, path
 
 
 def test_a_review_with_no_assignment_shows(client, github, db):
@@ -3165,7 +3187,8 @@ def test_a_review_with_no_assignment_shows(client, github, db):
         return re.search(r'data-label="Review">(.*?)</td>', cell)[1], "".join(people).strip()
 
     cell, people = shown(1)
-    assert cell == f"<div>{user('Bob')} {approved}</div>"
+    bob = avatar("Bob", "Approved", "ok", "✓")
+    assert cell == f'<div class="review-avatars">{bob}</div>'
     assert people == f"<li><b>{user('Bob')}</b> {approved}</li>"
     # An author is not a reviewer of the own PR.
     assert shown(2) == ("", "")

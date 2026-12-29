@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import run_link, error_text, run_request, empty, phase_badge, review_badges, rounded, share, freshness, refresh, reviewer with context %}
+{% from "macros.html.jinja" import run_link, error_text, run_request, empty, phase_badge, review_avatars, rounded, share, freshness, refresh with context %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh(fresh) }}{% else %}{% for f in fresh %}{{ freshness(f) }}{% endfor %}{% endif %}</p>{% endblock %}
 {% block main %}
 {% macro key(p) %}{% if maintainer %} data-key="{{ p.repo }}#{{ p.number }}"{% endif %}{% endmacro %}
@@ -31,7 +31,7 @@
 {% set x = p.lines.Source -%}
 {{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, chips=p.chips) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
-<td role="cell" data-label="Review">{% set phase = phase_badge(p.phase, p.reviewers) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in p.reviewers %}<div>{{ reviewer(a.login) }} {{ review_badges(a) }}</div>{% endfor %}{% for x in p.assignees if x | lower not in p.reviewers | map(attribute="login") | map("lower") | list %}<div>{{ user(x) }} <span class="badge">Assignee</span></div>{% endfor %}</td>
+<td role="cell" data-label="Review">{% set phase = phase_badge(p.phase, p.reviewers) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{{ review_avatars(p) }}</td>
 <td role="cell" data-label="Weight" class="num" data-sort="{{ p.weight }}">{{ rounded(p.weight) }}</td>
 </tr>
 {% endfor %}
@@ -60,10 +60,10 @@
 {% set x = p.lines.Source -%}
 {{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, draft=p.draft) }}
 {% if maintainer %}{% set r = reasons[(p.repo, p.number)] %}
-<td role="cell" data-label="State">{{ r.text }}{% if r.run %} <span class="muted">({{ run_link(r.run.id) }})</span>{% if r.run.status == "failed" %}<div class="muted">{{ error_text(r.run.error) }}</div>{% endif %}{% endif %}</td>
+<td role="cell" data-label="State">{{ r.text }}{% if r.run %} <span class="muted">({{ run_link(r.run.id) }})</span>{% if r.run.status == "failed" %}<div class="muted">{{ error_text(r.run.error) }}</div>{% endif %}{% endif %}{{ review_avatars(p) }}</td>
 <td role="cell" data-label="Run">{% if r.text != "running" %}{{ run_request(p.repo, p.number, requests.get((p.repo, p.number))) }}{% endif %}</td>
 {% else %}
-<td role="cell" data-label="State" class="nowrap">Not classified</td>
+<td role="cell" data-label="State" class="nowrap">Not classified{{ review_avatars(p) }}</td>
 {% endif %}
 </tr>
 {% endfor %}

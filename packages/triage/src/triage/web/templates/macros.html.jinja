@@ -396,10 +396,21 @@ keeps its size at each width. A point shows on hover. #}
 {% if r.status and r.status != known %}{{ review_badge(r.status) }}{% endif %}{% if r.new_commits %} <span class="badge info">New commits</span>{% endif %}
 {%- endmacro %}
 
-{# The avatar of a reviewer with a mark of the review, dim if there are new commits. #}
-{% macro review_avatar(r) -%}
-{% set text = r.login ~ ": " ~ r.status ~ (", then new commits" if r.new_commits else "") -%}
-<a class="review-avatar{{ " " ~ REVIEW[r.status] if r.status in REVIEW }}{{ " old" if r.new_commits }}" href="/queue/{{ r.login }}" title="{{ text }}" aria-label="{{ text }}"><img src="https://avatars.githubusercontent.com/{{ r.login | urlencode }}?s=64" alt="" loading="lazy"><span aria-hidden="true">{{ {"Approved": "✓", "Changes requested": "±"}.get(r.status, "…") }}</span></a>
+{# The mark of each review status on an avatar. #}
+{% set MARK = {"Approved": "✓", "Changes requested": "±", "Review requested": "•", "Commented": "…", "Review dismissed": "–"} %}
+
+{# How a list shows the review of a person: the avatar with a mark, dim if there are new commits, and a
+link to the queue of a reviewer of the config for a maintainer. The hidden text is for screen readers
+and for the search and the sort of a table. Import it `with context`. #}
+{% macro review_avatar(r, link=True) -%}
+{% set text = r.login ~ (": " ~ r.status ~ (", then new commits" if r.new_commits else "") if r.status else "") -%}
+{% set tag = "a" if maintainer and link else "span" -%}
+<{{ tag }} class="review-avatar{{ " " ~ REVIEW[r.status] if r.status in REVIEW }}{{ " old" if r.status and r.new_commits }}"{% if tag == "a" %} href="/queue/{{ r.login }}"{% endif %} title="{{ text }}"><img src="https://avatars.githubusercontent.com/{{ r.login | urlencode }}?s=64" alt="" loading="lazy"><span class="unseen">{{ text }}</span>{% if r.status in MARK %}<b aria-hidden="true">{{ MARK[r.status] }}</b>{% endif %}</{{ tag }}>
+{%- endmacro %}
+
+{# The `reviewers` of a `views.public_pr`, then its other assignees. #}
+{% macro review_avatars(p) -%}
+{% if p.reviewers or p.assignees %}<div class="review-avatars">{% for r in p.reviewers %}{{ review_avatar(r) }}{% endfor %}{% for x in p.assignees if x | lower not in p.reviewers | map(attribute="login") | map("lower") | list %}{{ review_avatar({"login": x, "status": "Assignee"}, link=False) }}{% endfor %}</div>{% endif %}
 {%- endmacro %}
 
 {# The groups that use no slot of the limit, with the class of their slots. #}
