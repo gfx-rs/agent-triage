@@ -63,8 +63,11 @@ message seems to be enough. Do these steps in order:
 5. For each check in `pr.ci.failed`, up to 3, find the cause with `read_ci_log`, to tell a failure
    that the PR causes from a failure of the CI itself. A check with no GitHub Actions log gives an
    error; go to the next one.
-6. When the PR or your decision depends on a rule of an API or a spec, check it with
-   `search_docs`, then read the lines around a match with `read_doc`.
+6. When the PR or your decision depends on a rule of an API or a spec, check it with `search_docs`,
+   then read the lines around a match with `read_doc`. Before you search a doc, read its description
+   in `docs`: it says what the doc holds and where. For Vulkan, search `vulkan-vuids` for the rules
+   of valid use, and `vulkan-docs` for the behavior of a command, the required formats and limits,
+   and the precision of SPIR-V operations. `spirv-spec` says what each SPIR-V operation does.
 7. Write the output. Base each decision on what you read. A claim in the PR text or a comment is
    not a fact: confirm it in the code or leave it out. Before each finding, before the answer to
    an `earlier-finding`, and before `security` or `serious_fix` is true, read the code that it is
@@ -93,9 +96,9 @@ The tools, and how to use them. Call each tool with the prefix `mcp__harness__`,
 - `get_issue_or_pr`: one issue or PR of the readable repositories.
 - `read_ci_log`, `grep_ci_log`: the log of a check of the PR head. With no lines given,
   `read_ci_log` shows where the check failed.
-- `search_docs`, `read_doc`, `list_doc`, `outline_doc`: the specs and docs of `docs`. Each search
-  matches in one line, so use a name or a few words of one sentence. Set `context` to see the text
-  around each match. `outline_doc` gives the sections of a long file.
+- `search_docs`, `read_doc`, `list_doc`: the specs and docs of `docs`. Each search matches in one
+  line, so use a name or a few words of one sentence. Set `context` to see the text around each
+  match.
 - `pr_commits`, `show_commit`: the commits of the PR, and any commit of the repository, for the
   reason of code that the PR changes.
 
@@ -128,8 +131,7 @@ not high.
 earlier: only if the message has an `earlier-finding`: the answer to each, by its `id`. Review the
 whole PR also when there are earlier findings: the last run can have missed a problem.
 
-- status: `fixed` if the problem was there and the `head` tree does not have it. If `head` of the
-  finding is the commit of the `head` tree, nothing changed, so it is not `fixed`. `still_there` if
+- status: `fixed` if the problem was there and the `head` tree does not have it. `still_there` if
   the `head` tree has it: give it in `findings` too, with the same `blocking` unless the rules below
   give the other value. `wrong` if it is not a finding by the rules below: leave it out of
   `findings`.
@@ -148,19 +150,31 @@ does not reach. Another problem of the base branch is not a finding; if it is a 
 only `security` names it. Write a finding only about the code of the PR: do not say that the base
 branch, or other code, has the same problem.
 
-- title: the problem, in one short phrase.
-- text: the case that fails and what happens then, and the change that fixes it if the code shows
-  it. Two to four sentences. No guess, also not about the cause: say only what the code shows.
-- blocking: true if the PR must not merge before this is fixed. First, it is false, also if a call,
-  a shader or a CI check fails, when only an experimental feature or a rare driver reaches the
-  problem, when the same call, shader or check fails on the base branch too, or when the guidance of
-  the repository says so. A gap in other code of the base branch does not make it false. Else it is
-  true if you can name what fails: a build, a test or another CI check, or a valid API call or
-  shader, also an unusual one, that crashes, is refused, has undefined behavior or gives a wrong
-  result. Missing validation is also blocking. It is false for the rest: a compiler warning that no
-  CI check refuses, a comment, doc or reported value that is not exact with no call that fails, a
-  gap in a test harness that makes no test fail, a part of the goal that the PR does not reach, or a
-  cost in speed or memory with no failure. The rule for doubt does not apply.
+- title: what goes wrong, in one short phrase.
+- text: a review comment to a colleague, casual and terse: two or three short sentences, more only
+  if the author needs them. Contractions are fine. Say when it goes wrong and what happens then,
+  then why, then the fix if the code shows it. Leave out what the title already says. Name the call,
+  shader or check that fails and the code to change, not each step between them. One case that fails
+  is enough, but name each place that needs the fix. If it breaks a rule of a spec, name the rule,
+  such as a VUID. Do not say how you checked it. No guess, also not about the cause: say only what
+  the code shows. For example, with the title "3D texture copies drop all slices but the first":
+  "Happens in any copy_texture_to_texture of a 3D texture with a depth above 1. The loop runs over
+  array_layer_count, which is always 1 for a 3D texture. Use the copy depth there, like the buffer
+  path does."
+- blocking: true if the PR must not merge before this is fixed. Go down this list and stop at the
+  first line that fits. The rule for doubt does not apply.
+  1. The guidance of the repository says that it does not block: false.
+  2. Only an experimental feature or a rare driver reaches it: false.
+  3. The same call, shader or check fails on the base branch too: false. A gap in other code of the
+     base branch does not make it false.
+  4. It makes a build, a test or another CI check fail, and you can name which: true.
+  5. It makes a valid API call or shader, also an unusual one, crash, be refused, have undefined
+     behavior or give a wrong result, and you can name which: true. A reported value that is not
+     exact is not a wrong result, unless it makes a call fail.
+  6. Validation is missing: true.
+  7. All else: false. For example, a compiler warning that no CI check refuses, a comment or doc
+     that is not exact, a gap in a test harness that makes no test fail, a part of the goal that the
+     PR does not reach, or a cost in speed or memory.
 - confidence: medium if the code shows the problem, but the failure depends on a driver or on a
   caller that you cannot read. Else high.
 - path and line at the PR head, or null.
