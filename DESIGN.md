@@ -170,7 +170,7 @@ Limits and leftovers:
   then a value of the bot can count as one of a person.
 - `overlapping_prs` is as fresh as the last facts refresh. `triage run` on a database that no poll
   filled has none.
-- Mirrors only grow. The rate limits are in memory, so a restart resets them.
+- Mirrors only grow. The rate limits by client IP are in memory, so a restart resets them.
 - The overseer reads the whole `git diff` into memory. For very many files under 4 MiB, only the git
   timeout bounds it.
 
@@ -236,8 +236,9 @@ each write, and asks for a token that can write only while it is on.
 shows each change that the write makes to the state of the last poll, selected by the functions that
 the daemon uses (`Repo.labels_to_send`, `Repo.description_changes`), and what no poll has read. A
 maintainer types "add N labels" or "set N descriptions". The request names the version of the changes
-that the page showed: if they are now other ones, nothing goes on and the page shows the new ones.
-Off needs no confirmation. The daemon reads GitHub again before it writes.
+that the page showed: if the list is different now, nothing goes on and the page shows the new list.
+While no poll has read the labels of a repository, the setting cannot go on. Off needs no
+confirmation. The daemon reads GitHub again before it writes.
 
 A push makes GitHub follow the open assignments of the reviewers whose switch is on, but not the
 `human` ones: an assignee for each, and a review request for each `active` one. While
@@ -293,7 +294,8 @@ subscription is at or over its limit, until its reset. The reading comes from th
 it is on `PATH`, else from the events of each model run. It counts until the reset time of its
 window, whatever its age, as the use only grows until then. After that time, the use is 0. If the
 reset time is not known, the window holds the runs for 30 minutes only: with no `codexbar`, only a
-run gives a new reading. With no reading at all, the limits are off. The use can go over a limit by
+run gives a new reading. For the same reason, a reading older than 30 minutes does not hold
+`triage run`. With no reading at all, the limits are off. The use can go over a limit by
 the runs in flight. Only the plan, the windows and the cost are stored, never the account.
 
 ## Input

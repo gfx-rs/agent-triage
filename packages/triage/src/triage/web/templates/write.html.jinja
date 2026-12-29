@@ -47,7 +47,7 @@
 {% else %}
 {% call empty() %}No change.{% endcall %}
 {% endif %}
-{% if not on %}
+{% if not on and not writes.unread %}
 <form class="card danger" action="/settings/{{ key }}" data-version="{{ writes.version }}" data-text="{{ writes.text }}">
 {% if can_write %}
 <label for="confirm">To confirm, type <b>{{ writes.text }}</b></label>

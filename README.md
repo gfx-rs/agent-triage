@@ -121,7 +121,7 @@ put it in quotes to find it in the text. The URL holds the search, so you can sh
 - **PRs**: `category:`, `author:`, `label:`, `review:`, `reviewer:`, `assignee:`, `repo:`, `pr:` and
   `is:draft`.
 - **Audit**: `id:`, `actor:`, `kind:`, `reviewer:` and `pr:`. The table has the newest 500 rows.
-  For an older one, type its `id:` and press Enter. This also works for **Runs** and **Dispatches**.
+  For an older one, type its ID and press Enter. This also works for **Runs** and **Dispatches**.
 
 ## Your settings
 

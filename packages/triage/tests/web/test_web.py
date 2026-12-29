@@ -1379,6 +1379,14 @@ def test_the_page_of_a_github_write_says_what_no_poll_read(client, github, db):
     add_run(db, 1, labels={"by_model": [], "new": ["crash"], "applied": False, "missing": []})
     page = client.get("/settings/write_labels").text
     assert "Labels of r not read yet" in page and "Removed labels not read yet" in page
+    # With labels that no poll has read, the page cannot show all changes.
+    assert "<form" not in page.split('<section class="write">')[1]
+    client.app.app.state.can_write = True
+    seen = views.write_changes(db, client.app.app.state.cfg, "write_labels")
+    body = {"version": seen["version"], "text": seen["text"]}
+    r = post(client, "/settings/write_labels", body)
+    assert r.status_code == 422 and "are not read yet" in r.json()["errors"]["write"]
+    assert assigner.settings(db)["write_labels"] == 0
     db.execute("INSERT INTO label VALUES (?, 'crash', 'd73a4a', NULL)", (REPO,))
     page = client.get("/settings/write_label_descriptions").text
     assert "Labels of r not read yet" not in page and "Not read yet" in page
@@ -2620,7 +2628,10 @@ def test_the_search_for_an_id_finds_an_old_row(client, github, db, cfg, monkeypa
     for path in ("/runs", "/dispatches", "/audit"):
         first, second = ids(path)
         assert ids(f"{path}?q=id:1") == [first, second, "1"], path
-        assert ids(f"{path}?q=kind:fill+-id:1+pr:1") == ids(f"{path}?q=1") == [first, second], path
+        assert (
+            ids(f"{path}?q=kind:fill+-id:1+pr:1") == ids(f"{path}?q=%221%22") == [first, second]
+        ), path
+        assert ids(f"{path}?q=1") == [first, second, "1"], path
 
 
 def test_live_regions_are_on_maintainer_pages_only(client, github, db):

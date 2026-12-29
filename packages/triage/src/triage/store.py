@@ -29,8 +29,8 @@ CLI_ERROR = "cli: "
 FAILURE_HOURS = 24
 # The setting that limits the used percent of a window of `usage.parse`, by window key.
 USAGE_LIMITS = {"primary": "max_session_percent", "secondary": "max_weekly_percent"}
-# How long after its read a window with no known reset time can hold the runs.
-USAGE_HOLD_MINUTES = 30
+# The age at which a usage read is old.
+USAGE_OLD_MINUTES = 30
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pr (
@@ -627,24 +627,29 @@ def usage_windows(db: sqlite3.Connection, now: datetime) -> list[dict] | None:
     return [w | new if w["resets_at"] and parse(w["resets_at"]) <= now else w for w in windows]
 
 
+def usage_old(db: sqlite3.Connection, now: datetime) -> bool:
+    """True if the last usage read is older than `USAGE_OLD_MINUTES`. There must be one."""
+    read_at = parse(db.execute("SELECT read_at FROM usage").fetchone()["read_at"])
+    return now - read_at > timedelta(minutes=USAGE_OLD_MINUTES)
+
+
 def usage_holds(db: sqlite3.Connection, now: datetime) -> list[dict]:
     """The `usage_windows` that hold all runs, each with its setting as `limit`.
 
     A window of `USAGE_LIMITS` holds the runs if its used percent is at or over its setting, until
-    its reset time. With an unknown reset time, it holds them for `USAGE_HOLD_MINUTES` after the
-    read: with no `codexbar`, only a run gives a new read, so a hold with no end would never end.
+    its reset time. With an unknown reset time, it holds them until the read is old:
+    with no `codexbar`, only a run gives a new read, so a hold with no end would never end.
     """
     windows = usage_windows(db, now)
     if windows is None:
         return []
-    read_at = parse(db.execute("SELECT read_at FROM usage").fetchone()["read_at"])
-    fresh = now - read_at <= timedelta(minutes=USAGE_HOLD_MINUTES)
+    old = usage_old(db, now)
     keys = tuple(USAGE_LIMITS.values())
     query = f"SELECT key, value FROM setting WHERE key IN ({', '.join('?' * len(keys))})"
     limits = {r["key"]: json.loads(r["value"]) for r in db.execute(query, keys)}
     held = []
     for w in windows:
         limit = limits.get(USAGE_LIMITS.get(w.get("key")))
-        if limit is not None and w["used_percent"] >= limit and (w["resets_at"] or fresh):
+        if limit is not None and w["used_percent"] >= limit and (w["resets_at"] or not old):
             held.append(w | {"limit": limit})
     return held

@@ -211,6 +211,7 @@ function filter(target, index) {
     for (const part of parts) {
       const own = items.filter((item) => item.part === part);
       const shown = own.filter(({ row }) => !row.hidden).length;
+      if (terms.length && part.hidden && shown && sections.includes(part)) part.open = true;
       part.hidden = terms.length > 0 && !shown;
       if (sections.includes(part)) mark(part, terms.length ? `${shown} of ${own.length}` : "");
     }

@@ -80,8 +80,8 @@ CHANGES_END = 600
 REFRESH_SECONDS = 60
 # Path ids above this get 404. It is a round number below 2^63 - 1, the largest SQLite integer.
 MAX_ID = 10**18 - 1
-# `id:12` in a search.
-SEARCHED_ID = re.compile(r"(?:^|\s)id:#?([0-9]{1,18})(?:\s|$)", re.I)
+# `id:12` or `12` in a search.
+SEARCHED_ID = re.compile(r"(?:^|\s)(?:id:)?#?([0-9]{1,18})(?:\s|$)", re.I)
 # Unicode categories that `plain` shows as escapes: controls, format (such as bidi controls),
 # private use, surrogates, and line and paragraph separators.
 HIDDEN = {"Cc", "Cf", "Co", "Cs", "Zl", "Zp"}
@@ -1021,7 +1021,7 @@ def settings_post(page: Page) -> Response:
 
 
 def searched_id(page: Page) -> int | None:
-    """The number of `id:` in the search `?q=`. A table shows its row even if it is an old one."""
+    """The id in the search `?q=`. A table shows its row even if it is an old one."""
     found = SEARCHED_ID.search(page.request.query_params.get("q", ""))
     return int(found[1]) if found else None
 
@@ -1043,13 +1043,15 @@ def write_setting(page: Page) -> Response:
 
 def write_on(page: Page) -> Response:
     """Turn on a setting of the GitHub writes, if the body names the changes as they are now
-    (`version`) and has the typed `text` of `views.write_changes`."""
+    (`version`), has the typed `text` of `views.write_changes`, and no repository is `unread`."""
     key = page.request.path_params["key"]
     if key not in config.WRITE_SETTINGS:
         return page.error(404, "Not found.")
     if not page.request.app.state.can_write:
         return answer({"write": "There is no GitHub App"})
     changes = views.write_changes(page.db, page.cfg, key)
+    if changes["unread"]:
+        return answer({"write": "Not turned on: the labels of a repository are not read yet"})
     if page.body.get("version") != changes["version"]:
         return answer({"write": "Not turned on: the list of changes is different now"})
     if page.body.get("text") != changes["text"]:

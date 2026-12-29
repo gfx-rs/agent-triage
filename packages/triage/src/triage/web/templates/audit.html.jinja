@@ -9,7 +9,7 @@
 <thead role="rowgroup"><tr role="row"><th role="columnheader">Id</th><th role="columnheader">At</th><th role="columnheader">Actor</th><th role="columnheader">Kind</th><th role="columnheader">Subject</th>{{ audit_heads(columns) }}</tr></thead>
 <tbody role="rowgroup">
 {% for a in rows %}
-<tr role="row" data-q-id="{{ a.id }}" data-q-actor="{{ a.actor }}" data-q-kind="{{ a.kind }}" data-q-reviewer="{{ a.reviewer or (a.subject if a.kind == "reviewer") }}"{% if a.repo %}{{ pr_q(a.repo, a.number) }}{% endif %}>
+<tr role="row" data-q-id="{{ a.id }}" data-q-actor="{{ a.actor }}" data-q-kind="{{ a.kind }}" data-q-reviewer="{{ a.reviewer or (a.subject if a.kind == "reviewer") }}"{% if a.repo %}{{ pr_q(a.repo, a.number) }}{% elif a.kind == "request" %}{{ pr_q(*a.subject.split("#")) }}{% endif %}>
 <td role="cell" class="head">{{ a.id }}</td>
 <td role="cell" data-label="At" class="nowrap">{{ a.at | when }}</td>
 <td role="cell" data-label="Actor">{{ user(a.actor) }}</td>
