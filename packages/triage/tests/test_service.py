@@ -275,8 +275,9 @@ def test_a_stop_in_a_refresh_answers_the_web_ui_and_ends_the_loop(cfg, db, monke
 
 
 @pytest.fixture
-def watch(cfg, db):
+def watch(cfg, db, monkeypatch):
     """`run_watch` in a thread. Return `wait(wakes)`, which waits until these events are set."""
+    monkeypatch.setattr(service, "WATCH_SECONDS", 0.01)
     assigner.init(db, cfg)
     add_pr(db)
     wakes = {"daemon": threading.Event(), "push": threading.Event()}
@@ -285,14 +286,14 @@ def watch(cfg, db):
 
     def wait(*names):
         """Wait for a look that starts after this call, then compare the wakes."""
-        with activity.loop(f"mark {time.time()}") as _:
-            mark = activity.loops()[-1].name
-            end = time.monotonic() + WAIT
-            while mark not in {x.name for x in activity.stored_loops(db)}:
-                assert time.monotonic() < end
-                time.sleep(0.01)
-        # The wakes come after the write of the activity.
-        time.sleep(0.1)
+        # The wakes come after the write of the activity, so the second mark ends the first look.
+        for _ in range(2):
+            with activity.loop(f"mark {time.monotonic_ns()}"):
+                mark = activity.loops()[-1].name
+                end = time.monotonic() + WAIT
+                while mark not in {x.name for x in activity.stored_loops(db)}:
+                    assert time.monotonic() < end
+                    time.sleep(0.01)
         assert {name for name, wake in wakes.items() if wake.is_set()} == set(names)
         for wake in wakes.values():
             wake.clear()
