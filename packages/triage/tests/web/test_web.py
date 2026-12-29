@@ -1583,7 +1583,7 @@ def test_index_groups(client, github, db, cfg):
     add_pr(db, 1, title="LIGHT", size=5000)
     add_run(db, 1)
     add_pr(db, 2, title="HEAVY")
-    add_run(db, 2)
+    add_run(db, 2, described=True)
     add_pr(db, 3, draft=1, title="DRAFTPR", ready_at="2026-12-15T00:00:00Z")
     add_run(db, 3)
     add_pr(db, 4, title="FAILEDPR", ready_at="2026-12-11T00:00:00Z")
@@ -1600,12 +1600,29 @@ def test_index_groups(client, github, db, cfg):
     top, bottom = body.split("<h2>Not classified</h2>")
     # By category, then by weight: 8 has the highest weight.
     assert re.findall(r"HEAVY|LIGHT|ENHANCEMENT", top) == ["HEAVY", "LIGHT", "ENHANCEMENT"]
-    # Each category with a PR has its own table, with its share and count.
-    groups = re.findall(
-        r'<h2>([^<]+)</h2>\n<div><b>([^<]+)</b> <span class="muted"[^>]*>([^<]+)</span>', top
-    )
-    assert groups == [("WebGPU bug", "17%", "2 PRs"), ("WebGPU enhancement", "8%", "1 PR")]
-    assert top.count("<tbody") == 2
+
+    # Each category with a PR has its own table, closed, with its share and its statistics.
+    def summaries() -> dict[str, str]:
+        found = re.findall(
+            r'<details class="category" id="([^"]+)">\n<summary>(.*?)</summary>',
+            client.get("/").text,
+            re.S,
+        )
+        return {name: " ".join(re.sub("<[^>]+>", "", text).split()) for name, text in found}
+
+    assert summaries() == {
+        "webgpu-bug": "WebGPU bug 17% of picks 2 PRs 2 No reviewer 7 days longest wait",
+        "webgpu-enhancement": "WebGPU enhancement 8% of picks 1 PR 1 No reviewer"
+        " 7 days longest wait",
+        "not-classified": "Not classified 5 PRs 1 draft",
+    }
+    assert top.count("<tbody") == 2 and "AI-written" not in body
+    add_assignment(db, 1, "Bob")
+    # The assignment of a PR with an injection verdict is not in the statistics.
+    add_assignment(db, 6, "Bob")
+    texts = summaries()
+    assert "2 PRs 1 No reviewer 1 Review requested 7 days" in texts["webgpu-bug"]
+    assert texts["not-classified"] == "Not classified 5 PRs 1 draft"
     titles = re.findall(r"[A-Z]+PR\b", bottom)
     assert titles == ["DRAFTPR", "OTHERPR", "NEWPR", "FAILEDPR", "INJECTEDPR"]
     assert "(draft)" in bottom and "CLOSEDPR" not in body
@@ -2193,7 +2210,7 @@ def test_a_review_of_someone_else_on_the_pages(client, github, db, state, word, 
     # The public page shows the login and the status only.
     assert f"<li><b>{user('Bob')}</b> {word}</li>" in page and "Reviewers" in page
     assert "Leave" not in page and "Review requested" not in page
-    assert f'data-state="{phase}"' in client.get("/").text
+    assert f"<b>1</b> {phase}<" in client.get("/").text
     log_in(client, github)
     assert f"<div>{reviewer('Bob')} {word}</div>" in client.get("/").text
     page = client.get(f"/pr/{REPO}/1").text
@@ -2580,10 +2597,9 @@ def test_index_shows_the_phase_and_the_reviewers(client, github, db):
     log_in(client, github)
     assert f"{phase}</span>" in client.get(f"/pr/{REPO}/1").text
     assert cell() == f"<div>{phase}</div><div>{reviewer('Bob')} {commented}</div>"
-    assert (
-        f'<tr role="row" data-key="{REPO}#1" data-state="Waiting for author">'
-        in client.get("/").text
-    )
+    page = client.get("/").text
+    assert f'<tr role="row" data-key="{REPO}#1">' in page
+    assert "<b>1</b> Waiting for author<" in page
 
 
 def test_queue_groups_put_new_commits_first():
@@ -2701,8 +2717,7 @@ def test_a_review_with_no_assignment_shows(client, github, db):
     assert people == f"<li><b>{user('Bob')}</b> {approved}</li>"
     # An author is not a reviewer of the own PR.
     assert shown(2) == ("", "")
-    states = re.findall(r'data-state="([^"]+)"', client.get("/").text)
-    assert sorted(states) == ["Approved", "No reviewer"]
+    assert re.findall("<b>1</b> ([^<]+)<", client.get("/").text) == ["No reviewer", "Approved"]
     log_in(client, github)
     cell, people = shown(1)
     assert people == f"<li><b>{reviewer('Bob')}</b> {approved}</li>"
@@ -2711,7 +2726,7 @@ def test_a_review_with_no_assignment_shows(client, github, db):
     a = add_assignment(db, 1, "alice")
     page = client.get(f"/pr/{REPO}/1").text
     assert f"/assignment/{a}/return" in page and f"{reviewer('Bob')}</b> {approved}" in page
-    assert 'data-state="Review requested"' in client.get("/").text
+    assert "<b>1</b> Review requested<" in client.get("/").text
 
 
 def test_duration():

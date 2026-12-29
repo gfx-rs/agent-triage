@@ -908,13 +908,22 @@ function find(region) {
 }
 
 /**
- * Closes the table of contents of a run on a narrow screen, and opens the section of the URL
- * fragment when it changes.
+ * Closes the table of contents of a run on a narrow screen, opens the section of the URL fragment,
+ * also when it changes, and puts a category that the user opens in the URL.
  */
 function sections() {
   const toc = document.querySelector("details.toc");
-  if (!toc) return;
-  if (matchMedia("(max-width: 900px)").matches) toc.open = false;
+  if (toc && matchMedia("(max-width: 900px)").matches) toc.open = false;
+  for (const summary of document.querySelectorAll(".category > summary")) {
+    const category = summary.parentNode;
+    const hash = `#${category.id}`;
+    summary.addEventListener("click", () => {
+      // At the click, the category still has its old state.
+      if (!category.open) history.replaceState(null, "", hash);
+      else if (location.hash === hash)
+        history.replaceState(null, "", location.pathname + location.search);
+    });
+  }
   const open = () => {
     const target = location.hash && document.getElementById(location.hash.slice(1));
     if (!target) return;

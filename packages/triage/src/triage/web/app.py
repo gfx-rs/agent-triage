@@ -501,11 +501,11 @@ def index(page: Page) -> Response:
     return page.render(
         "index.html.jinja",
         prs=prs,
+        categories=views.categories(prs, views.shares(settings)),
         others=others,
         reasons=reasons,
         requests=requests,
         fresh=views.freshness(page.db, page.cfg, now),
-        shares=views.shares(settings),
     )
 
 

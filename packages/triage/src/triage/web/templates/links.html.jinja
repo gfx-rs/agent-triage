@@ -25,9 +25,9 @@ color. #}
 
 {# The first cells of a PR in a table: the PR with its labels, the author, and the source lines of
 `views.changed_lines`. `chips` holds the arguments of each `chip`. #}
-{% macro pr_cells(repo, number, title, author, author_class, size, added, removed, draft=False, chips=(), authorship=None) -%}
+{% macro pr_cells(repo, number, title, author, author_class, size, added, removed, draft=False, chips=()) -%}
 <td role="cell" class="head title">{{ pr_link(repo, number, title) }}{% if draft %} <span class="muted">(draft)</span>{% endif %}{% if chips %}<div><span class="chips">{% for x in chips %}{{ chip(*x) }}{% endfor %}</span></div>{% endif %}</td>
-<td role="cell" data-label="Author">{{ user(author, author_class) }}{% if authorship %}<div class="muted">{{ authorship }}</div>{% endif %}</td>
+<td role="cell" data-label="Author">{{ user(author, author_class) }}</td>
 {{ source_cell({"size": size, "added": added, "removed": removed}) }}
 {%- endmacro %}
 

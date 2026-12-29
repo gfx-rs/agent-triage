@@ -431,7 +431,7 @@ def public_pr(
     detail: bool = True,
 ) -> dict:
     """The public view of a PR: GitHub facts, fixed values, `public_review`, `public_text` and
-    `public_labels`, in a new dict. With no `detail`, it has the `authorship` in place of these 3.
+    `public_labels`, in a new dict. With no `detail`, it has the facts and the values only.
 
     `text` is None if the run is not `described`. `label_table` is for the PR page. `labels` are the
     free tags and the path labels of the config that the run holds, less the path labels that the
@@ -487,9 +487,6 @@ def public_pr(
             "text": public_text(output) if run["described"] else None,
             "label_table": public_labels(pr, run, cfg),
         }
-    else:
-        told = run["described"]
-        view["authorship"] = AUTHORSHIP.get(output["authorship"]["value"]) if told else None
     return view | priority_view(entry)
 
 
@@ -632,6 +629,25 @@ def index(
     order = list(CATEGORIES.values())
     classified.sort(key=lambda v: (order.index(v["category"]), -v["weight"]))
     return classified, others, left
+
+
+def categories(prs: list[dict], shares: list[dict]) -> list[dict]:
+    """Each of `shares` with its `prs` of the first group of `index`, the count of them in each of
+    its `phases`, and the longest `wait` in days."""
+    out = []
+    for s in shares:
+        found = [p for p in prs if p["category"] == s["name"]]
+        phases = [p["phase"] for p in found]
+        out.append(
+            s
+            | {
+                "id": s["key"].removeprefix("share_").replace("_", "-"),
+                "prs": found,
+                "phases": {x: phases.count(x) for x in ("No reviewer", *PHASES)},
+                "wait": max((p["inputs"]["days"] for p in found), default=None),
+            }
+        )
+    return out
 
 
 def freshness(db, cfg: Config, now: datetime) -> list[dict]:

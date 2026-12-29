@@ -525,6 +525,9 @@ or secondary content is in a closed `<details>`.
 The filter `short_repos` names each repository of the config without its owner, unless two have the
 same name. URLs, `data-key` and the API have the full name.
 
+`/` has a closed `<details>` for each category and for the PRs with no public classification. Its
+summary has statistics of the public view only. `/#webgpu-bug` opens a category.
+
 ### Access
 
 - The login is the web flow of an OAuth App with no scopes, with `state` and PKCE. Its token can only
