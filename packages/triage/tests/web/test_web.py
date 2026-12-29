@@ -1903,12 +1903,13 @@ def test_public_queues(client, github, db):
 
 
 def add_other_review(db, state="APPROVED") -> int:
-    """PR 1 of alice, with a review of Bob that waits for "Transfer" or "Keep"."""
+    """PR 1 of alice and Bob, after a review of Bob."""
     review = {"by": "Bob", "at": "2026-12-17T00:00:00Z", "state": state, "head": "old"}
     add_pr(db, 1, reviews=[review])
     add_run(db, 1)
     a = add_assignment(db, 1, "alice")
     db.execute("UPDATE assignment SET other_reviewer = 'Bob' WHERE id = ?", (a,))
+    add_assignment(db, 1, "Bob", state="reviewed", source="manual")
     return a
 
 
@@ -1925,41 +1926,58 @@ def add_other_review(db, state="APPROVED") -> int:
     ],
 )
 def test_a_review_of_someone_else_on_the_pages(client, github, db, state, word, phase):
-    a = add_other_review(db, state)
+    add_other_review(db, state)
     word += ' <span class="badge info">New commits</span>'
     page = client.get(f"/pr/{REPO}/1").text
     # The public page shows the login and the status only.
     assert f"<li><b>{user('Bob')}</b> {word}</li>" in page and "Reviewers" in page
-    assert "Transfer" not in page and "Review requested" not in page
+    assert "Leave" not in page and "Review requested" not in page
     assert f'data-state="{phase}"' in client.get("/").text
     log_in(client, github)
     assert f"<div>{reviewer('Bob')} {word}</div>" in client.get("/").text
     page = client.get(f"/pr/{REPO}/1").text
-    assert f"<li><b>{reviewer('Bob')}</b> {word}</li>" in page and "<h2>Reviewers</h2>" in page
+    assert f"<li><b>{reviewer('Bob')}</b> {word}" in page and "<h2>Reviewers</h2>" in page
     queue = client.get("/queue").text
     assert '<h2>Reviewed by someone else <span class="count">1</span></h2>' in queue
     assert f"{reviewer('Bob')} {word}" in queue
-    for html in (page, queue):
-        assert f'data-act="/assignment/{a}/move" data-reviewer="Bob">Transfer to Bob<' in html
-        assert f'data-act="/assignment/{a}/keep">Keep<' in html
     alice = re.split(r'<div class="board[ "]', client.get("/queues").text)[1]
     assert alice.count('class="slot free"') == 3 and ">Reviewed by someone else</span>" in alice
 
 
-def test_keep_and_transfer(client, github, db):
+def test_keep_and_leave(client, github, db):
     a = add_other_review(db)
-    log_in(client, github, "dan")
+    [bob] = db.execute("SELECT id FROM assignment WHERE reviewer = 'Bob'").fetchone()
+    log_in(client, github)
     token = csrf(client)
-    row = "SELECT reviewer, state, other_reviewer FROM assignment"
+
+    def buttons(path) -> list[tuple]:
+        html = client.get(path).text
+        return re.findall(r'data-act="/assignment/(\d+)/([a-z-]+)"[^>]*>([^<]*)<', html)
+
+    move = ("move", "Reassign")
+    alice_side = [("keep", "Keep"), ("leave", "Leave to Bob"), move]
+    alice_side = [(str(a), *x) for x in alice_side]
+    bob_side = [(str(bob), "leave", "Leave to alice"), (str(bob), *move)]
+    assert buttons("/queue") == alice_side and buttons("/queue/Bob") == bob_side
+    assert buttons(f"/pr/{REPO}/1") == alice_side + bob_side
+    assert 'value="Bob"' not in client.get("/queue").text
+    # Keep: both have the PR, each for itself.
     assert post(client, f"/assignment/{a}/keep", {}, token).json() == {"ok": True}
-    assert tuple(db.execute(row).fetchone()) == ("alice", "active", None)
     r = post(client, f"/assignment/{a}/keep", {}, token)
     assert r.status_code == 422 and "no review of someone else" in r.json()["errors"]["assignment"]
-    db.execute("UPDATE assignment SET other_reviewer = 'Bob', active_since = created_at")
-    r = post(client, f"/assignment/{a}/move", {"reviewer": "Bob"}, token)
-    assert r.json() == {"ok": True}
-    assert tuple(db.execute(row).fetchone()) == ("Bob", "reviewed", None)
-    assert "<h2>Approved " in client.get("/queue/Bob").text
+    r = post(client, f"/assignment/{bob}/leave", {}, token)
+    assert r.status_code == 422 and "nobody shares" in r.json()["errors"]["assignment"]
+    returns = [(str(a), "give-back", "Return"), (str(a), *move)]
+    assert buttons("/queue") == returns
+    assert buttons("/queue/Bob") == [(str(bob), *x[1:]) for x in returns]
+    db.execute("UPDATE assignment SET other_reviewer = 'Bob' WHERE id = ?", (a,))
+    assert post(client, f"/assignment/{bob}/leave", {}, token).json() == {"ok": True}
+    rows = db.execute("SELECT reviewer, state, end_reason, other_reviewer FROM assignment")
+    assert [tuple(x) for x in rows] == [
+        ("alice", "active", None, None),
+        ("Bob", "ended", "returned", None),
+    ]
+    assert buttons("/queue") == returns and buttons("/queue/Bob") == []
 
 
 def test_review_status(db):

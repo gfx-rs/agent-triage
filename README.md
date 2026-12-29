@@ -64,10 +64,15 @@ the 21 days are defaults: "Days before new commits count" and "Days to take back
   needs a reviewer again.
 - **Unblock**, on the PR page, takes back a **Return**.
 
-If another maintainer with write access reviews a PR in your queue before you do, it goes to
-**Reviewed by someone else**, where it uses no slot and does not expire. **Transfer** gives it to
-them, with their review. **Keep** leaves it with you, and you still have to review it. The 21 days
-then count from their review.
+If another maintainer with write access reviews a PR in your queue before you do, it is in both
+queues. In yours, it is under **Reviewed by someone else**, where it uses no slot and does not
+expire. You both have buttons:
+
+- **Leave to** the other person takes it out of your own queue.
+- **Keep**, for you only, says that you will still review it. It uses a slot again, and the 21 days
+  start again.
+
+If nobody presses a button, it stays in both queues.
 
 ### How a PR gets to you
 

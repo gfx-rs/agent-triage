@@ -269,17 +269,18 @@ def test_keep_makes_no_new_request(cfg, db, hub, go, assign, clock):
     add_pr(db)
     a = assign("eve")
     go()
-    facts(db, reviews=[review("bob", clock())])
+    facts(db, reviews=[review("bob", clock())], seen_at=store.ts(NOW))
     assigner.sync(db, cfg, clock())
     # `eve` reviews, which ends her request, and presses "Keep" before the next facts refresh.
     own = review("eve", clock())
     hub.people[1]["review_request"].clear()
     assigner.keep(db, a, "eve", clock())
-    assert go() == []
+    # The review puts the PR on the queue of `bob` too.
+    assert go() == [(1, "POST", "assignee", "bob")]
     facts(db, reviews=[review("bob", NOW), own])
     assigner.sync(db, cfg, clock())
     assert [r["state"] for r in assigner.queue(db, "eve")] == ["reviewed"]
-    assert go() == [] and rows(db) == [("eve", "assignee", 1)]
+    assert go() == [] and rows(db) == [("bob", "assignee", 1), ("eve", "assignee", 1)]
 
 
 def test_the_progress_of_a_push(cfg, db, hub, go):

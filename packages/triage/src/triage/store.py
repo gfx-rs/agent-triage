@@ -233,9 +233,15 @@ def _step_2(db: sqlite3.Connection) -> None:
             db.execute(f"UPDATE {table} SET {name} = pack({name}) WHERE typeof({name}) = 'text'")
 
 
+def _step_3(db: sqlite3.Connection) -> None:
+    """Clear `other_reviewer`: the next sync sets it again, and gives that reviewer the PR."""
+    if db.execute("PRAGMA table_info(assignment)").fetchone():
+        db.execute("UPDATE assignment SET other_reviewer = NULL")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2]
+STEPS = [_step_1, _step_2, _step_3]
 
 
 def version(db: sqlite3.Connection) -> int:

@@ -545,6 +545,15 @@ def keep(page: Page) -> Response:
     return answer({})
 
 
+def leave(page: Page) -> Response:
+    """End the assignment of the path, whose PR another reviewer has too."""
+    try:
+        assigner.leave(page.db, page.request.path_params["id"], page.maintainer, store.now())
+    except ValueError as e:
+        return answer({"assignment": str(e)})
+    return answer({})
+
+
 def unblock(page: Page) -> Response:
     """End the block of the reviewer of the path from the PR of the path."""
     p = page.request.path_params
@@ -930,6 +939,7 @@ ROUTES = [
     ("GET", "/queue/{login}", queue, MAINTAINER),
     ("POST", "/assignment/{id:int}/give-back", give_back, MAINTAINER),
     ("POST", "/assignment/{id:int}/keep", keep, MAINTAINER),
+    ("POST", "/assignment/{id:int}/leave", leave, MAINTAINER),
     ("POST", "/assignment/{id:int}/move", move, MAINTAINER),
     ("POST", "/pr/{owner}/{name}/{number:int}/assign", assign, MAINTAINER),
     ("POST", "/pr/{owner}/{name}/{number:int}/triage", request_run, MAINTAINER),

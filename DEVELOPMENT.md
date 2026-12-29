@@ -113,7 +113,7 @@ Paths are in `packages/triage/src/triage/`, unless they start with `packages/`.
 | Which PRs are in the pool                         | `assigner/pool.py`                                                            |
 | The picks of a dispatch, and when a refill is due | `assigner/dispatch.py`                                                        |
 | What brings a PR back, expiry                     | `assigner/sync.py`                                                            |
-| Return, Keep, Transfer, Reassign, Assign          | `assigner/manual.py`                                                          |
+| Return, Keep, Leave, Reassign, Assign             | `assigner/manual.py`                                                          |
 | The writes to GitHub                              | `github.Writer`, `push.py`, `assigner/github_changes.py`                      |
 | A page                                            | `web/app.py` (routes), `web/views.py` (data), `web/templates/`, `web/static/` |
 | The tables                                        | `store.SCHEMA`, `assigner/tables.py`                                          |

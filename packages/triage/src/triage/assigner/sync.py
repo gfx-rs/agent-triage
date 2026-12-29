@@ -80,13 +80,12 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
             reason = f"rule 3: new commits after the review of {a['reviewer']} at {after}"
             change(db, a, {"state": state, "active_since": since}, reason, at)
     if state == "active" and a["source"] != "human":
-        other_at, other = _other_review(db, cfg, pr, reviewed, max(since, ask_at))
-        if other != a["other_reviewer"]:
-            if other:
-                reason = f"rule 4: review of {other} at {other_at}, who has no assignment of the PR"
-            else:
-                reason = f"rule 4: the review of {a['other_reviewer']} does not count"
-            change(db, a, {"other_reviewer": other}, reason, at)
+        if a["other_reviewer"] and ask_at > reviewed.get(a["other_reviewer"].lower(), ""):
+            reason = f"rule 4: review request for {a['reviewer']} at {ask_at}"
+            new = {"other_reviewer": None, "active_since": max(since, ask_at)}
+            change(db, a, new, reason, at)
+        _share(db, cfg, pr, a, max(a["active_since"], ask_at), s, now, at)
+        since = a["active_since"]
     days = s["expire_days"]
     since = max(since, pr["ready_at"])
     expired = days > 0 and not pr["draft"] and now - store.parse(since) > timedelta(days=days)
@@ -106,16 +105,76 @@ def _changes_made(pr, cfg, login: str, s: dict, now: datetime) -> bool:
     return new_commits(pr, newest, s, now)
 
 
-def _other_review(db, cfg, pr, reviewed: dict, since: str) -> tuple[str, str | None]:
-    """The newest review after `since` of a write reviewer that did not write the PR and has no open
-    assignment of it: the time and the login, or None as the login. `reviewed` maps each login in
-    lower case to its newest review.
+def newest_review_at(pr, login: str) -> str:
+    """The time of the newest review of `login`, or an empty string."""
+    return max(
+        (x["at"] for x in json.loads(pr["reviews"]) if x["by"].lower() == login.lower()), default=""
+    )
+
+
+def _share(db, cfg, pr, a: dict, since: str, s: dict, now: datetime, at: str) -> None:
+    """Give the PR of `a` also to each write reviewer that reviewed it after `since`, did not write
+    it and has no open assignment of it. The newest of them becomes the `other_reviewer` of `a`, and
+    of each other active assignment of the PR that is not `human` and waits since before the review.
     """
-    held = {a["reviewer"].lower() for a in open_assignments(db, pr["repo"], pr["number"])}
-    writers = {r.login.lower(): r.login for r in cfg.reviewers if r.write}
-    able = writers.keys() - held - {pr["author"].lower()}
-    found = [(reviewed[x], writers[x]) for x in able if x in reviewed]
-    return max((x for x in found if x[0] > since), default=("", None))
+    held = open_assignments(db, pr["repo"], pr["number"])
+    not_new = {pr["author"].lower(), *(h["reviewer"].lower() for h in held)}
+    writers = [r.login for r in cfg.reviewers if r.write and r.login.lower() not in not_new]
+    found = sorted((newest_review_at(pr, x), x) for x in writers if newest_review_at(pr, x) > since)
+    if not found:
+        return
+    asked = {q["reviewer"].lower(): q["at"] for q in human_requests(pr)}
+    new_ids = []
+    for time, login in found:
+        new_id = insert_assignment(db, pr, login, "manual", at, active_since=since)
+        reason = f"rule 4: review of {login} at {time}, who had no assignment of the PR"
+        audit(db, at, ACTOR, "assignment", new_id, None, assignment(db, new_id), reason)
+        new_ids.append(new_id)
+    time, other = found[-1]
+    reason = f"rule 4: review of {other} at {time}, who also has the PR now"
+    for h in (a, *(dict(h) for h in held if h["id"] != a["id"])):
+        waits_since = max(h["active_since"], asked.get(h["reviewer"].lower(), ""))
+        if h["state"] == "active" and h["source"] != "human" and waits_since < time:
+            change(db, h, {"other_reviewer": other}, reason, at)
+    for new_id in new_ids:
+        apply_rules(db, cfg, new_id, s, now, at)
+
+
+def alone(db, a: dict, pr, reason: str, at: str, actor: str = ACTOR) -> None:
+    """Clear the `other_reviewer` of an active assignment, and start its time again.
+
+    `active_since` becomes the time of the PR facts. So the reviews that they have do not count
+    again, and a review that they do not have yet counts.
+    """
+    since = max(a["active_since"], pr["seen_at"], newest_review_at(pr, a["other_reviewer"] or ""))
+    change(db, a, {"other_reviewer": None, "active_since": since}, reason, at, actor)
+
+
+def shared_with(db, a) -> str | None:
+    """The reviewer that has the PR of an open assignment too, after a review by one of the two: its
+    `other_reviewer`, or the reviewer of the assignment whose `other_reviewer` it is."""
+    if a["other_reviewer"]:
+        return a["other_reviewer"]
+    for h in open_assignments(db, a["repo"], a["number"]):
+        if (h["other_reviewer"] or "").lower() == a["reviewer"].lower():
+            return h["reviewer"]
+    return None
+
+
+def release(db, a: dict, reason: str, at: str, actor: str = ACTOR) -> None:
+    """The reviewer of `a` no longer has the PR. If it is open, its reviews that the facts have do
+    not count for the other active assignments, so that sync does not give it the PR again."""
+    pr = find_pr_row(db, a["repo"], a["number"])
+    if pr is None or pr["state"] != "open":
+        return
+    me = a["reviewer"].lower()
+    for h in open_assignments(db, a["repo"], a["number"]):
+        if h["id"] == a["id"] or h["state"] != "active":
+            continue
+        if (h["other_reviewer"] or "").lower() == me:
+            alone(db, dict(h), pr, reason, at, actor)
+        elif newest_review_at(pr, me) > h["active_since"]:
+            change(db, dict(h), {"active_since": newest_review_at(pr, me)}, reason, at, actor)
 
 
 def no_other(a) -> dict:
@@ -133,9 +192,10 @@ def change(db, a: dict, new: dict, reason: str, at: str, actor: str = ACTOR) -> 
 
 
 def end(db, a: dict, end_reason: str, reason: str, at: str, actor: str = ACTOR) -> None:
-    """End an assignment."""
+    """End an assignment, and `release` the PR."""
     new = {"state": "ended", "ended_at": at, "end_reason": end_reason} | no_other(a)
     change(db, a, new, reason, at, actor)
+    release(db, a, f"{a['reviewer']} no longer has the PR", at, actor)
 
 
 def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:

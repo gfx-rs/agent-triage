@@ -678,7 +678,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
         "entry": entry and priority_view(entry),
         "assignments": [
             dict(a)
-            | {"expires": expires(a, pr, days, now)}
+            | {"expires": expires(a, pr, days, now), "shared_with": assigner.shared_with(db, a)}
             | (review_status(pr, a) | {"drawn": drawn_from(db, a)} if a["state"] != "ended" else {})
             for a in assignments
         ],
@@ -1138,8 +1138,9 @@ def _result(entry: dict | None) -> dict | None:
 def queue(db, cfg: Config, login: str, now: datetime) -> list[dict]:
     """The assignments of a reviewer that are not ended, with the title, the author and its class,
     the size and the draft flag of each PR, its `review_status`, the `other_reviews`, `again`: the
-    reviewer has a review of an earlier round, `expires`, the summary, the flags and the number of
-    findings of its newest `ok` run, and `outdated`: the PR has another head than that run.
+    reviewer has a review of an earlier round, `expires`, `shared_with`, the summary, the flags and
+    the number of findings of its newest `ok` run, and `outdated`: the PR has another head than that
+    run.
     """
     days = assigner.settings(db)["expire_days"]
     items = []
@@ -1158,6 +1159,7 @@ def queue(db, cfg: Config, login: str, now: datetime) -> list[dict]:
                 "other_reviews": other_reviews(cfg, pr, [a]) if pr else [],
                 "again": bool(pr) and reviewed_before(pr, a),
                 "expires": expires(a, pr, days, now) if pr else None,
+                "shared_with": assigner.shared_with(db, a),
                 "summary": output.get("summary", ""),
                 "flags": flags(output),
                 "findings": len(output.get("findings", [])),

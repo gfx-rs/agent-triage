@@ -293,6 +293,17 @@ def test_an_old_assignment_table_gets_the_later_column(db, cfg):
         assert (row["reviewer"], row["other_reviewer"]) == ("alice", None)
 
 
+def test_an_other_reviewer_of_an_old_database_goes(db, cfg):
+    """The next sync sets it again, and gives that reviewer the PR."""
+    db.execute(
+        "INSERT INTO assignment (repo, number, reviewer, source, state, created_at, active_since,"
+        " other_reviewer) VALUES ('o/r', 1, 'alice', 'dispatch', 'active', 'x', 'x', 'Bob')"
+    )
+    db.execute("PRAGMA user_version = 2")
+    store.init(db)
+    assert db.execute("SELECT other_reviewer FROM assignment").fetchone()[0] is None
+
+
 def test_theme(db, cfg):
     assigner.set_reviewer(db, cfg, "alice", theme="dark", actor="alice")
     assert [r["theme"] for r in assigner.reviewers(db, cfg)] == ["dark", "system", "system"]

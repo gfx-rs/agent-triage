@@ -1,24 +1,22 @@
-"""The changes that a maintainer makes: give back, keep, move, assign, unblock and clear, and the
-run requests.
+"""The changes that a maintainer makes: give back, keep, leave, move, assign, unblock and clear, and
+the run requests.
 
 Each function runs in one `BEGIN IMMEDIATE` transaction and writes an `audit` row with the login of
 the maintainer for each change. It raises `ValueError` with a message for the user if it refuses,
 and then changes nothing.
 """
 
-import json
 import sqlite3
 from datetime import datetime
 
 from .. import store
-from .sync import apply_rules, change, end, no_other
+from .sync import alone, change, end, no_other, release, shared_with
 from .tables import (
     assignment,
     audit,
     find_pr_row,
     insert_assignment,
     open_assignments,
-    settings,
 )
 
 
@@ -30,21 +28,27 @@ def give_back(db: sqlite3.Connection, assignment_id: int, actor: str, now: datet
 
 
 def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
-    """Keep an assignment that has an `other_reviewer`.
-
-    `active_since` becomes the time of that review, so it does not count and the assignment uses a
-    slot again. A later review of the reviewer counts, also if the PR facts do not have it yet.
+    """Keep an assignment that has an `other_reviewer`: it uses a slot again, and its time starts
+    again. The other reviewer keeps the PR too.
     """
     at = store.ts(now)
     with store.write(db):
         a = _open(db, assignment_id)
         if not a["other_reviewer"]:
             raise ValueError(f"assignment {assignment_id} has no review of someone else")
-        other = a["other_reviewer"]
-        reviews = json.loads(find_pr_row(db, a["repo"], a["number"])["reviews"])
-        since = max(x["at"] for x in reviews if x["by"].lower() == other.lower())
-        reason = f"kept by {actor} after the review of {other}"
-        change(db, a, {"active_since": since, "other_reviewer": None}, reason, at, actor)
+        reason = f"kept by {actor} after the review of {a['other_reviewer']}"
+        alone(db, a, find_pr_row(db, a["repo"], a["number"]), reason, at, actor)
+
+
+def leave(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
+    """End an assignment of a PR that another reviewer has too, with no block for the reviewer."""
+    at = store.ts(now)
+    with store.write(db):
+        a = _open(db, assignment_id)
+        other = shared_with(db, a)
+        if not other:
+            raise ValueError(f"nobody shares assignment {assignment_id}")
+        end(db, a, "returned", f"left to {other} by {actor}", at, actor)
 
 
 def unblock(db: sqlite3.Connection, repo: str, number: int, login: str, actor: str, now) -> None:
@@ -79,10 +83,10 @@ def clear(db: sqlite3.Connection, actor: str, now: datetime) -> int:
     at = store.ts(now)
     with store.write(db):
         rows = db.execute(
-            "SELECT * FROM assignment WHERE state != 'ended' AND source != 'human' ORDER BY id"
+            "SELECT id FROM assignment WHERE state != 'ended' AND source != 'human' ORDER BY id"
         ).fetchall()
         for a in rows:
-            end(db, dict(a), "returned", f"cleared by {actor}", at, actor)
+            end(db, assignment(db, a["id"]), "returned", f"cleared by {actor}", at, actor)
     return len(rows)
 
 
@@ -91,10 +95,8 @@ def move(
 ) -> None:
     """Give an assignment to the reviewer `login`, also over its limit.
 
-    The assignment becomes `active`, and its `active_since` becomes `now`. A move to its
-    `other_reviewer` keeps `active_since` and applies the sync rules, so that the review of `login`
-    counts. A block of `login` from the PR ends. An assignment of a repository that is not in the
-    config does not move.
+    The assignment becomes `active`, and its `active_since` becomes `now`. A block of `login` from
+    the PR ends. An assignment of a repository that is not in the config does not move.
     """
     at = store.ts(now)
     with store.write(db):
@@ -104,14 +106,9 @@ def move(
         pr = find_pr_row(db, a["repo"], a["number"])
         to = _target(db, cfg, pr, login)
         _clear_block(db, pr, to.login, f"block cleared: given to {to.login} by {actor}", at, actor)
-        transfer = to.login == a["other_reviewer"]
-        new = {"reviewer": to.login, "state": "active"} | no_other(a)
-        if not transfer:
-            new["active_since"] = at
-        reason = f"moved by {actor} from {a['reviewer']} to {to.login}"
-        change(db, a, new, reason, at, actor)
-        if transfer:
-            apply_rules(db, cfg, a["id"], settings(db), now, at)
+        release(db, a, f"{a['reviewer']} no longer has the PR", at, actor)
+        new = {"reviewer": to.login, "state": "active", "active_since": at} | no_other(a)
+        change(db, a, new, f"moved by {actor} from {a['reviewer']} to {to.login}", at, actor)
 
 
 def assign(

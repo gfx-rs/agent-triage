@@ -290,29 +290,29 @@ keeps its size at each width. A point shows on hover. #}
 {%- endmacro %}
 
 {# The buttons that return an assignment to the pool or give it to one of `reviewers`, less the
-`author` of the PR. An assignment with an `other_reviewer` can also go to it, or stay. #}
+`author` of the PR. If another reviewer has the PR too, one of the two can leave it to the other. #}
 {% macro assignment_actions(a, reviewers, author) -%}
 {% if a.source == "human" -%}
 <span class="muted">Assigned on GitHub</span>
 {%- else -%}
 {% if a.other_reviewer -%}
 <div class="act">
-<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/move" data-reviewer="{{ a.other_reviewer }}">Transfer to {{ a.other_reviewer }}</button>
-<span class="act-error" role="alert"></span>
-</div>
-<div class="act">
 <button type="button" class="btn small" data-act="/assignment/{{ a.id }}/keep">Keep</button>
 <span class="act-error" role="alert"></span>
 </div>
 {% endif -%}
 <div class="act">
+{% if a.shared_with -%}
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/leave">Leave to {{ a.shared_with }}</button>
+{%- else -%}
 <button type="button" class="btn small" data-act="/assignment/{{ a.id }}/give-back" data-confirm="Confirm">Return</button>
+{%- endif %}
 <span class="act-error" role="alert"></span>
 </div>
 <details class="change">
 <summary class="btn small">Reassign</summary>
 <div class="act">
-<select aria-label="Reassign {{ a.repo }}#{{ a.number }} to">{{ reviewer_options(reviewers, [a.reviewer, author]) }}</select>
+<select aria-label="Reassign {{ a.repo }}#{{ a.number }} to">{{ reviewer_options(reviewers, [a.reviewer, author, a.shared_with or ""]) }}</select>
 <button type="button" class="btn small" data-act="/assignment/{{ a.id }}/move">Reassign</button>
 <span class="act-error" role="alert"></span>
 </div>

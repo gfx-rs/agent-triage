@@ -5,10 +5,10 @@ It reads and writes `var/triage.sqlite` only: no network, no GitHub token, no mo
 
 from .dispatch import dispatch, dispatch_order, due_day, replay, scheduled_dispatches
 from .github_changes import Change, applies_to_github, github_changes, store_change
-from .manual import assign, clear, give_back, keep, move, request_run, unblock
+from .manual import assign, clear, give_back, keep, leave, move, request_run, unblock
 from .pool import needs_look, pool, pool_reason, rank, waits_on_author
 from .priority import author_factor, concurrency_factor, priority, size_factor, wait_factor
-from .sync import BY_A_PERSON, sync
+from .sync import BY_A_PERSON, shared_with, sync
 from .tables import (
     SCHEDULES,
     THEMES,
@@ -43,6 +43,7 @@ __all__ = [
     "give_back",
     "init",
     "keep",
+    "leave",
     "limit",
     "move",
     "needs_look",
@@ -59,6 +60,7 @@ __all__ = [
     "set_reviewer",
     "set_settings",
     "settings",
+    "shared_with",
     "size_factor",
     "store_change",
     "sync",

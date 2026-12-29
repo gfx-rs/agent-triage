@@ -1,13 +1,11 @@
-"""A review by a write reviewer who has no assignment of the PR: sync rule 4, "Keep" and the
-transfer.
-"""
+"""A review by a write reviewer who has no assignment of the PR: sync rule 4, "Keep" and "Leave"."""
 
 import json
 from datetime import timedelta
 
 import pytest
 
-from triage import assigner
+from triage import assigner, store
 from triage.config import Reviewer
 
 SINCE = "2026-12-12T00:00:00Z"
@@ -38,6 +36,10 @@ def rows(db) -> list[tuple]:
     return [tuple(r) for r in db.execute(query)]
 
 
+def open_rows(db) -> list[tuple]:
+    return [r for r in rows(db) if r[1] != "ended"]
+
+
 def since(db) -> list[str]:
     return [r[0] for r in db.execute("SELECT active_since FROM assignment ORDER BY id")]
 
@@ -51,23 +53,27 @@ def active(db, cfg, login="alice") -> int:
 
 
 @pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"])
-def test_a_review_of_someone_else_frees_the_slot(db, cfg, add_pr, add_run, now, state):
+def test_a_review_of_someone_else_puts_the_pr_on_both_queues(db, cfg, add_pr, add_run, now, state):
     add_pr(1, reviews=[review("BOB", state=state)])
     add_run(1)
     assign(db)
     assert active(db, cfg) == 1
     assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "active", "Bob")] and active(db, cfg) == 0
+    assert rows(db) == [("alice", "active", "Bob"), ("Bob", "reviewed", None)]
+    assert active(db, cfg) == 0 and active(db, cfg, "Bob") == 0
+    assert since(db) == [SINCE, SINCE]
     assert assigner.pool(db, cfg, now) == []
-    reason = f"rule 4: review of Bob at {REVIEWED}, who has no assignment of the PR"
-    assert reasons(db) == [reason]
-    old, new = db.execute("SELECT old, new FROM audit ORDER BY id DESC").fetchone()
-    assert (json.loads(old), json.loads(new)) == (
-        {"other_reviewer": None},
-        {"other_reviewer": "Bob"},
-    )
+    want = [
+        f"rule 4: review of Bob at {REVIEWED}, who had no assignment of the PR",
+        f"rule 4: review of Bob at {REVIEWED}, who also has the PR now",
+        f"rule 2: review of Bob at {REVIEWED}",
+    ]
+    assert reasons(db) == want
+    old, new = db.execute("SELECT old, new FROM audit WHERE reason = ?", (want[1],)).fetchone()
+    assert json.loads(old) == {"other_reviewer": None}
+    assert json.loads(new) == {"other_reviewer": "Bob"}
     assigner.sync(db, cfg, now)
-    assert reasons(db) == [reason]
+    assert reasons(db) == want
 
 
 @pytest.mark.parametrize(
@@ -90,39 +96,54 @@ def test_reviews_that_do_not_count(db, cfg, add_pr, now, reviews, over, source):
     assert rows(db) == [("alice", "active", None)] and active(db, cfg) == 1
 
 
-def test_a_reviewer_with_an_open_assignment_is_not_someone_else(db, cfg, add_pr, now):
+def test_a_reviewer_with_an_assignment_is_not_someone_else(db, cfg, add_pr, now):
     add_pr(1, reviews=[review("Bob")])
     assign(db)
     bob = assign(db, "Bob", "manual")
     assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "active", None), ("Bob", "reviewed", None)]
-    db.execute("UPDATE assignment SET state = 'ended' WHERE id = ?", (bob,))
+    want = ("alice", "active", None)
+    assert rows(db) == [want, ("Bob", "reviewed", None)]
+    # Bob returns the PR: the review does not give it back.
+    assigner.give_back(db, bob, "Bob", now)
     assigner.sync(db, cfg, now)
-    assert rows(db)[0] == ("alice", "active", "Bob")
+    assert rows(db) == [want, ("Bob", "ended", None)] and since(db)[0] == REVIEWED
 
 
-def test_an_assignee_on_github_is_no_longer_someone_else(db, cfg, add_pr, add_run, now):
+def test_each_reviewer_gets_the_pr_and_the_newest_shows(db, cfg, add_pr, now):
+    late = "2026-12-14T00:00:00Z"
+    add_pr(1, reviews=[review("Bob"), review("eve", late, "COMMENTED")])
+    assign(db)
+    # Its request is not before the reviews.
+    asked = assign(db, "dan", "manual")
+    db.execute("UPDATE assignment SET active_since = ? WHERE id = ?", (late, asked))
+    assigner.sync(db, cfg, now)
+    assert rows(db) == [
+        ("alice", "active", "eve"),
+        ("dan", "active", None),
+        ("Bob", "reviewed", None),
+        ("eve", "reviewed", None),
+    ]
+
+
+def test_all_active_assignments_share(db, cfg, add_pr, now):
     add_pr(1, reviews=[review("Bob")])
-    add_run(1)
     assign(db)
+    assign(db, "eve", "manual")
     assigner.sync(db, cfg, now)
-    assigner.set_reviewer(db, cfg, "Bob", inherit_assignments=True, actor="a")
-    assignee = {"login": "Bob", "by": "carol", "at": SINCE, "human": True}
-    add_pr(1, reviews=[review("Bob")], assignees=[assignee])
-    assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "active", None), ("Bob", "reviewed", None)]
-    assert "rule 4: the review of Bob does not count" in reasons(db)
+    assert rows(db) == [
+        ("alice", "active", "Bob"),
+        ("eve", "active", "Bob"),
+        ("Bob", "reviewed", None),
+    ]
 
 
-def test_the_newest_review_counts(db, cfg, add_pr, now):
-    reviews = [review("Bob"), review("eve", "2026-12-14T00:00:00Z", "COMMENTED")]
-    add_pr(1, reviews=reviews)
+def test_the_other_reviewer_gets_a_later_request(db, cfg, add_pr, now):
+    ask = {"by": "carol", "reviewer": "Bob", "at": "2026-12-14T00:00:00Z"}
+    add_pr(1, reviews=[review("Bob")], requests=[ask])
     assign(db)
     assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "active", "eve")]
-    add_pr(1, reviews=[*reviews, review("Bob", "2026-12-15T00:00:00Z")])
-    assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "active", "Bob")]
+    assert rows(db) == [("alice", "active", "Bob"), ("Bob", "active", None)]
+    assert active(db, cfg) == 0 and active(db, cfg, "Bob") == 1
 
 
 @pytest.mark.parametrize("at", ["2026-12-12T12:00:00Z", "2026-12-14T00:00:00Z"])
@@ -132,7 +153,7 @@ def test_the_review_of_the_reviewer_wins(db, cfg, add_pr, now, at):
     assigner.sync(db, cfg, now)
     add_pr(1, reviews=sorted([review("Bob"), review("alice", at)], key=lambda x: x["at"]))
     assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "reviewed", None)]
+    assert rows(db) == [("alice", "reviewed", None), ("Bob", "reviewed", None)]
 
 
 def test_it_does_not_expire(db, cfg, add_pr, now):
@@ -142,10 +163,10 @@ def test_it_does_not_expire(db, cfg, add_pr, now):
     assign(db)
     assign(db, number=2)
     assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "active", "Bob"), ("alice", "ended", None)]
+    assert open_rows(db) == [("alice", "active", "Bob"), ("Bob", "reviewed", None)]
 
 
-@pytest.mark.parametrize("how", ["merged", "return", "clear", "move"])
+@pytest.mark.parametrize("how", ["merged", "return", "leave", "clear", "move"])
 def test_the_end_and_a_move_clear_it(db, cfg, add_pr, add_run, now, how):
     add_pr(1, reviews=[review("Bob")])
     add_run(1)
@@ -156,60 +177,102 @@ def test_the_end_and_a_move_clear_it(db, cfg, add_pr, add_run, now, how):
         assigner.sync(db, cfg, now)
     elif how == "return":
         assigner.give_back(db, a, "alice", now)
+    elif how == "leave":
+        assigner.leave(db, a, "alice", now)
+        assert reasons(db)[-1] == "left to Bob by alice"
     elif how == "clear":
         assigner.clear(db, "alice", now)
     else:
         assigner.move(db, cfg, a, "eve", "alice", now)
-    want = ("eve", "active", None) if how == "move" else ("alice", "ended", None)
-    assert rows(db) == [want]
+    bob = "ended" if how in ("merged", "clear") else "reviewed"
+    alice = ("eve", "active", None) if how == "move" else ("alice", "ended", None)
+    want = [alice, ("Bob", bob, None)]
+    assert rows(db) == want
     assigner.sync(db, cfg, now)
-    assert rows(db) == [want]
+    assert rows(db) == want
+
+
+@pytest.mark.parametrize("how", ["return", "leave", "move", "removed"])
+def test_the_reviewer_has_the_pr_alone_when_the_other_goes(db, cfg, add_pr, now, how):
+    """It uses a slot again, and its days start again."""
+    assigner.set_settings(db, {"expire_days": 2}, "a")
+    seen = store.ts(now)
+    add_pr(1, reviews=[review("Bob")], seen_at=seen)
+    assign(db)
+    assigner.sync(db, cfg, now)
+    [bob] = db.execute("SELECT id FROM assignment WHERE reviewer = 'Bob'").fetchone()
+    if how == "return":
+        assigner.give_back(db, bob, "Bob", now)
+    elif how == "leave":
+        assigner.leave(db, bob, "Bob", now)
+        assert "left to alice by Bob" in reasons(db)
+    elif how == "move":
+        assigner.move(db, cfg, bob, "eve", "Bob", now)
+    else:
+        cfg.reviewers = [r for r in cfg.reviewers if r.login != "Bob"]
+        assigner.sync(db, cfg, now)
+    want = [("alice", "active", None), *([("eve", "active", None)] if how == "move" else [])]
+    for _ in range(2):
+        assert open_rows(db) == want and since(db)[0] == seen
+        assert active(db, cfg) == 1
+        assigner.sync(db, cfg, now)
+
+
+def test_leave_is_for_a_shared_pr(db, cfg, add_pr, now):
+    add_pr(1)
+    a, bob = assign(db), assign(db, "Bob", "manual")
+    for x in (a, bob):
+        with pytest.raises(ValueError, match=f"nobody shares assignment {x}"):
+            assigner.leave(db, x, "dan", now)
+
+
+def test_leave_is_no_block(db, cfg, add_pr, add_run, now):
+    add_pr(1, reviews=[review("Bob")])
+    add_run(1)
+    a = assign(db)
+    assigner.sync(db, cfg, now)
+    assigner.leave(db, a, "alice", now)
+    reason = db.execute("SELECT end_reason FROM assignment WHERE id = ?", (a,)).fetchone()[0]
+    assert reason == "returned"
 
 
 def test_keep(db, cfg, add_pr, now):
-    add_pr(1, reviews=[review("Bob")])
+    assigner.set_settings(db, {"expire_days": 2}, "a")
+    seen = store.ts(now)
+    add_pr(1, reviews=[review("Bob")], seen_at=seen)
     a = assign(db)
     with pytest.raises(ValueError, match=f"assignment {a} has no review of someone else"):
         assigner.keep(db, a, "dan", now)
     assigner.sync(db, cfg, now)
     assigner.keep(db, a, "dan", now)
-    assert rows(db) == [("alice", "active", None)] and active(db, cfg) == 1
-    # The time of the review of Bob: a later review of alice counts.
-    assert since(db) == [review("Bob")["at"]]
+    want = [("alice", "active", None), ("Bob", "reviewed", None)]
+    assert rows(db) == want and active(db, cfg) == 1
+    # The days start again: the assignment does not expire although the review of Bob is old.
+    assert since(db) == [seen, SINCE]
     assert reasons(db)[-1] == "kept by dan after the review of Bob"
     assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "active", None)]
-    # A later review of someone else shows again.
-    add_pr(1, reviews=[review("Bob"), review("Bob", "2026-12-18T00:00:00Z")])
-    assigner.sync(db, cfg, now + timedelta(days=1))
-    assert rows(db) == [("alice", "active", "Bob")]
+    assert rows(db) == want
+    # Both have the PR, so a later review of Bob changes nothing for alice.
+    later = store.ts(now + timedelta(hours=1))
+    add_pr(1, reviews=[review("Bob"), review("Bob", later)])
+    assigner.sync(db, cfg, now + timedelta(hours=2))
+    assert rows(db) == want
+    # A review of a third person shows.
+    add_pr(1, reviews=[review("Bob"), review("eve", later)])
+    assigner.sync(db, cfg, now + timedelta(hours=2))
+    assert rows(db) == [("alice", "active", "eve"), want[1], ("eve", "reviewed", None)]
 
 
-def test_a_transfer_keeps_the_review(db, cfg, add_pr, now):
-    add_pr(1, reviews=[review("Bob")])
+def test_a_review_that_the_facts_do_not_have_yet_counts_after_keep(db, cfg, add_pr, now):
+    seen = store.ts(now)
+    add_pr(1, reviews=[review("Bob")], seen_at=seen)
     a = assign(db)
     assigner.sync(db, cfg, now)
-    assigner.move(db, cfg, a, "bob", "alice", now)
-    assert rows(db) == [("Bob", "reviewed", None)] and since(db) == [SINCE]
-    assert active(db, cfg, "Bob") == 0
-    assert reasons(db)[-2:] == [
-        "moved by alice from alice to Bob",
-        f"rule 2: review of Bob at {REVIEWED}",
-    ]
-    # Another request for Bob brings the PR back to him.
-    ask = {"by": "carol", "reviewer": "Bob", "at": "2026-12-14T00:00:00Z"}
-    add_pr(1, reviews=[review("Bob")], requests=[ask])
-    assigner.sync(db, cfg, now)
-    assert rows(db) == [("Bob", "active", None)]
-
-
-def test_a_transfer_after_a_new_request_is_active(db, cfg, add_pr, now):
-    ask = {"by": "carol", "reviewer": "Bob", "at": "2026-12-14T00:00:00Z"}
-    add_pr(1, reviews=[review("Bob")], requests=[ask])
-    a = assign(db)
-    assigner.sync(db, cfg, now)
-    assigner.move(db, cfg, a, "Bob", "alice", now)
-    assert rows(db) == [("Bob", "active", None)] and since(db) == [ask["at"]]
+    assigner.keep(db, a, "alice", now + timedelta(hours=1))
+    at = store.ts(now + timedelta(minutes=1))
+    add_pr(1, reviews=[review("Bob"), review("alice", at)])
+    assigner.sync(db, cfg, now + timedelta(hours=1))
+    assert rows(db)[0] == ("alice", "reviewed", None)
 
 
 def test_a_later_request_for_the_reviewer_ends_the_choice(db, cfg, add_pr, now):
@@ -225,9 +288,9 @@ def test_a_later_request_for_the_reviewer_ends_the_choice(db, cfg, add_pr, now):
     ):
         add_pr(1, reviews=[review("Bob")], requests=requests)
         assigner.sync(db, cfg, now)
-        assert rows(db) == [("alice", "active", other)], requests
-    assert since(db) == [SINCE] and active(db, cfg) == 1
-    # A review after the request counts.
-    add_pr(1, reviews=[review("Bob", "2026-12-15T00:00:00Z")], requests=[ask])
+        assert rows(db) == [("alice", "active", other), ("Bob", "reviewed", None)], requests
+    assert since(db) == [ask["at"], SINCE] and active(db, cfg) == 1
+    # A review of a third person after the request counts.
+    add_pr(1, reviews=[review("Bob"), review("eve", "2026-12-15T00:00:00Z")], requests=[ask])
     assigner.sync(db, cfg, now)
-    assert rows(db) == [("alice", "active", "Bob")]
+    assert rows(db)[0] == ("alice", "active", "eve")
