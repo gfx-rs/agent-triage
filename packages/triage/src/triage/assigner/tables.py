@@ -83,15 +83,26 @@ CREATE TABLE IF NOT EXISTS api_token (
   sha256 TEXT NOT NULL              -- of the token, in hex
 );
 
+CREATE TABLE IF NOT EXISTS pr_order (
+  repo TEXT NOT NULL,
+  author TEXT NOT NULL COLLATE NOCASE,
+  numbers TEXT NOT NULL,           -- [number], first rank first: the PRs open at `at`
+  actor TEXT NOT NULL,             -- the login that set the order
+  at TEXT NOT NULL,
+  PRIMARY KEY (repo, author)
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY,
   at TEXT NOT NULL,
   actor TEXT NOT NULL,             -- a login, 'daemon' or 'config'
-  kind TEXT NOT NULL CHECK (kind IN ('setting', 'reviewer', 'assignment', 'request')),
-  subject TEXT NOT NULL,           -- setting key, reviewer login, assignment id, or owner/name#n
+  kind TEXT NOT NULL CHECK (kind IN ('setting', 'reviewer', 'assignment', 'request', 'order')),
+  subject TEXT NOT NULL,           -- setting key, reviewer login, assignment id, owner/name#n, or
+                                   -- `owner/name author` of an order
   old TEXT,                        -- JSON
   new TEXT,                        -- JSON
-  reason TEXT                      -- for an assignment: the rule and the fact
+  reason TEXT                      -- for an assignment: the rule and the fact; for an order of
+                                   -- its author: the account id
 );
 """
 

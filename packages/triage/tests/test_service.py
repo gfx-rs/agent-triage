@@ -315,6 +315,10 @@ def test_the_changes_of_a_maintainer_wake_the_loops(cfg, db, watch, monkeypatch)
     watch("daemon", "push")
     assigner.set_reviewer(db, cfg, "eve", actor="eve", apply_to_github=True)
     watch("push")
+    add_pr(db, 2)
+    who = {"user_id": None, "maintainer": True}
+    assigner.set_order(db, SLUG, "alice", [2, 1], "eve", store.now(), **who)
+    assert db.execute("SELECT count(*) FROM audit WHERE kind = 'order'").fetchone()[0] == 1
     watch()
 
 

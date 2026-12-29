@@ -151,7 +151,7 @@ def test_ranks_gives_the_rank_of_each_pr(db, cfg, add_pr):
     ):
         add_pr(n, author=author, ready_at=f"2026-12-0{day}T00:00:00Z", draft=draft)
     prs = store.open_prs(db, cfg)
-    ranks = assigner.ranks(prs)
+    ranks = assigner.ranks(prs, {})
     assert ranks == {(p["repo"], p["number"]): assigner.rank(db, p) for p in prs}
     assert list(ranks.values()).count(1) == 2
 

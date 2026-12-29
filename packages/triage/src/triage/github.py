@@ -116,7 +116,7 @@ UNLABELED = """
 FACT_FIELDS = (
     """
     id number title url state isDraft createdAt updatedAt
-    author { login __typename }
+    author { login __typename ... on User { databaseId } }
     headRefOid baseRefName
     commits(last: 1) { nodes { commit { committedDate } } }
     labels(first: 100) { nodes { name } }

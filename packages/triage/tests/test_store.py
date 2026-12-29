@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from conftest import NOW, SLUG, add_pr, add_run
-from triage import store
+from triage import assigner, store
 
 
 def pr_row(db, number=1):
@@ -246,3 +246,21 @@ def test_another_process_does_not_delete_the_log_of_an_open_database(tmp_path):
                 assert int(run.stdout) == rows
                 assert path.with_name("triage.sqlite-wal").exists()
                 db.execute("INSERT INTO t VALUES (1)")
+
+
+def test_an_old_audit_table_takes_the_kind_order(cfg, db):
+    assigner.init(db, cfg)
+    new = db.execute("SELECT sql FROM sqlite_master WHERE name = 'audit'").fetchone()[0]
+    rows = [tuple(r) for r in db.execute("SELECT * FROM audit")]
+    assert rows
+    db.execute("ALTER TABLE audit RENAME TO current")
+    db.execute(new.replace(", 'order'", ""))
+    db.execute("INSERT INTO audit SELECT * FROM current")
+    db.execute("DROP TABLE current")
+    db.execute("ALTER TABLE pr DROP COLUMN author_id")
+    db.execute("PRAGMA user_version = 8")
+    store.init(db)
+    assert [tuple(r) for r in db.execute("SELECT * FROM audit")] == rows
+    db.execute("INSERT INTO audit (at, actor, kind, subject) VALUES ('x', 'x', 'order', 'x')")
+    add_pr(db)
+    assert pr_row(db)["author_id"] is None

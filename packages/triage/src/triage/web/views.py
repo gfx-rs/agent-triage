@@ -79,7 +79,7 @@ LABELS = {
     "size_floor": "Smallest size factor",
     "author_floor": "First-PR weight",
     "author_half": "Merged PRs for halfway",
-    "concurrency_half": "Older PRs for half weight",
+    "concurrency_half": "Earlier PRs for half weight",
     "wait_days": "Days for +1",
     "wait_cap": "Highest wait factor",
     "queue_limit": "Queue limit",
@@ -678,7 +678,7 @@ def index(
     classified, others, left = [], [], []
     prs = store.open_prs(db, cfg)
     runs, assignments = store.classifications(db), assigner.all_open(db)
-    ranks = assigner.ranks(prs)
+    ranks = assigner.ranks(prs, assigner.orders(db))
     for pr in sorted(prs, key=lambda p: p["ready_at"], reverse=True):
         key = pr["repo"], pr["number"]
         if only is not None and key not in only:

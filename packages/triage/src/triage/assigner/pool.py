@@ -5,6 +5,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from .. import store
+from .order import author_prs, in_order, orders
 from .priority import priority
 from .tables import all_open, find_pr_row, find_reviewer_row, open_assignments, settings
 
@@ -16,20 +17,16 @@ REQUEST_AGE = timedelta(days=21)
 def rank(db: sqlite3.Connection, pr) -> int:
     """The rank of a PR among the open non-draft PRs of its author in its repository, from 1.
 
-    The order is by `ready_at`, oldest first, then by number.
+    The order is of `in_order`.
     """
-    (before,) = db.execute(
-        "SELECT count(*) FROM pr WHERE repo = ? AND lower(author) = lower(?) AND state = 'open'"
-        " AND draft = 0 AND (ready_at < ? OR (ready_at = ? AND number < ?))",
-        (pr["repo"], pr["author"], pr["ready_at"], pr["ready_at"], pr["number"]),
-    ).fetchone()
-    return before + 1
+    others = [p for p in author_prs(db, pr["repo"], pr["author"]) if p["number"] != pr["number"]]
+    return ranks([*others, pr], orders(db))[pr["repo"], pr["number"]]
 
 
-def ranks(prs) -> dict[tuple[str, int], int]:
-    """The `rank` of each of `prs`, all the open PRs, by `(repo, number)`."""
+def ranks(prs, orders: dict) -> dict[tuple[str, int], int]:
+    """The `rank` of each of `prs`, all the open PRs, by `(repo, number)`. `orders`: of `orders`."""
     before, out = Counter(), {}
-    for pr in sorted(prs, key=lambda p: (p["ready_at"], p["number"])):
+    for pr in in_order(prs, orders):
         author = pr["repo"], pr["author"].lower()
         out[pr["repo"], pr["number"]] = before[author] + 1
         before[author] += not pr["draft"]
@@ -140,7 +137,7 @@ def scan(db: sqlite3.Connection, cfg, now: datetime, reviewer: str | None = None
     write = reviewer is None or cfg.reviewer(reviewer).write
     entries, excluded = [], []
     prs = store.open_prs(db, cfg)
-    runs, assignments, rank_of = store.classifications(db), all_open(db), ranks(prs)
+    runs, assignments, rank_of = store.classifications(db), all_open(db), ranks(prs, orders(db))
     for pr in (p for p in prs if not p["draft"]):
         key = pr["repo"], pr["number"]
         reason, entry = check(db, cfg, pr, runs.get(key), assignments[key], rank_of[key], s, now)

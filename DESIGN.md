@@ -408,6 +408,7 @@ The `pr` table follows GitHub. Each refresh lists the open PRs, reads those that
 of those that closed, the merged count of their authors, and the labels. The daemon reads each open
 PR again at its start, so that a change of the config applies.
 
+- `author_id`: the account ID of the author. A login can change hands after a rename.
 - `author_class`: `maintainer` if the author is in `[[reviewer]]`, else `bot`, else `contributor`.
 - `size`: the changed lines of the source files, with no `test_paths` or `generated_paths`.
 - `ready_at`: the last time that the PR left draft, or its creation.
@@ -427,7 +428,7 @@ One file, `var/triage.sqlite`, in WAL mode. The SQL comments of `store.SCHEMA` a
 - A `run`, `attempt`, `dispatch` or `audit` row does not change after it ends, and nothing deletes
   it. The one exception is `labels.applied` and `labels.missing`, when a later poll sends the
   labels.
-- Each change of a setting, a reviewer or an assignment writes an `audit` row in its transaction.
+- Each change of a setting, a reviewer, an assignment or an order writes an `audit` row in its transaction.
 - `sync`, each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so two
   dispatches cannot take the same PR.
 - The long texts are zstd BLOBs, which `store.pack` makes and `store.Row` reads. The `sqlite3` shell
@@ -457,11 +458,15 @@ a person set wins, then `impact` of the config, then the classification.
 | ----------- | ---------------------------------------------------------------------------------------------------- |
 | size        | `size_floor + (1 - size_floor) / (1 + size / size_half)`                                             |
 | author      | `author_floor + (1 - author_floor) × m / (m + author_half)`, `m` = merged PRs of the author in the repository |
-| concurrency | `1 / (1 + (r - 1) / concurrency_half)`, `r` = rank among the open non-draft PRs of the author in the repository, oldest first |
+| concurrency | `1 / (1 + (r - 1) / concurrency_half)`, `r` = rank among the open non-draft PRs of the author in the repository, in the order below |
 | wait        | `min(wait_cap, 1 + d / wait_days)`, `d` = days since `ready_at`                                      |
 
 `author` and `concurrency` are 1 for a maintainer or a bot. `trivial` and `serious_fix` do not
 change the weight.
+
+The order is by `ready_at`, oldest first, until the author or a maintainer stores one (`pr_order`,
+one row for each author and repository). A PR that became ready after the save is not in the stored
+order: it goes after the others, by `ready_at`. A reset deletes the row.
 
 ## Pool
 

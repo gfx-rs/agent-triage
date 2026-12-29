@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS pr (
   title TEXT NOT NULL,
   url TEXT NOT NULL,
   author TEXT NOT NULL,
+  author_id INTEGER,               -- account ID of the author on GitHub; NULL for a bot, a deleted
+                                   -- account and until a facts read
   author_class TEXT NOT NULL CHECK (author_class IN ('maintainer', 'contributor', 'bot')),
   author_merged INTEGER,           -- merged PRs of the author in repo; NULL for a bot
   size INTEGER NOT NULL,           -- changed lines of the source files
@@ -318,9 +320,34 @@ def _step_8(db: sqlite3.Connection) -> None:
             db.execute(f"ALTER TABLE {table} ADD COLUMN {name} TEXT")
 
 
+def _step_9(db: sqlite3.Connection) -> None:
+    """Add `pr.author_id`, and let `audit.kind` be 'order'. SQLite cannot change a CHECK, so copy
+    the table."""
+    if "author_id" not in {c["name"] for c in db.execute("PRAGMA table_info(pr)")}:
+        db.execute("ALTER TABLE pr ADD COLUMN author_id INTEGER")
+    # A new database has no assigner table here.
+    if not db.execute("PRAGMA table_info(audit)").fetchone():
+        return
+    db.execute("""CREATE TABLE audit_new (
+      id INTEGER PRIMARY KEY,
+      at TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK
+        (kind IN ('setting', 'reviewer', 'assignment', 'request', 'order')),
+      subject TEXT NOT NULL,
+      old TEXT,
+      new TEXT,
+      reason TEXT
+    )""")
+    names = "id, at, actor, kind, subject, old, new, reason"
+    db.execute(f"INSERT INTO audit_new ({names}) SELECT {names} FROM audit")
+    db.execute("DROP TABLE audit")
+    db.execute("ALTER TABLE audit_new RENAME TO audit")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6, _step_7, _step_8]
+STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6, _step_7, _step_8, _step_9]
 
 
 def version(db: sqlite3.Connection) -> int:

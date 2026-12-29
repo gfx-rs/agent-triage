@@ -150,8 +150,9 @@ def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) ->
     """Connect the loops with the web UI, which can be another process, through the database. Return
     when `claude.STOP` is set.
 
-    Publish the activity. Each change of a maintainer has an `audit` row: set `wake_push` for a new
-    row, and `wake` for a request of a run and for a change of one of `RUN_SETTINGS`.
+    Publish the activity. Each change in the web UI has an `audit` row: set `wake_push` for a new
+    row, but not for an order, which changes no assignment, and `wake` for a request of a run and
+    for a change of one of `RUN_SETTINGS`.
     """
     with contextlib.closing(store.connect(store.path(cfg))) as db:
         last = db.execute("SELECT coalesce(max(id), 0) FROM audit").fetchone()[0]
@@ -162,7 +163,8 @@ def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) ->
                 query = "SELECT id, kind, subject FROM audit WHERE id > ? ORDER BY id"
                 for row in db.execute(query, (last,)).fetchall():
                     last = row["id"]
-                    wake_push.set()
+                    if row["kind"] != "order":
+                        wake_push.set()
                     if row["kind"] == "request" or row["subject"] in RUN_SETTINGS:
                         wake.set()
                 wait = WATCH_SECONDS

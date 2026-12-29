@@ -146,7 +146,10 @@ def test_row(cfg):
     plain = facts.row(cfg, make_repo(), facts_node(author=user("eve"), files=None), VIEWER, NOW)
     assert plain["ready_at"] == "2026-12-16T01:00:00Z"
     assert plain["size"] == 0 and plain["author_class"] == "maintainer" and plain["files"] == "[]"
-    assert plain["seen_at"] == "2026-12-17T12:00:00Z"
+    assert plain["seen_at"] == "2026-12-17T12:00:00Z" and plain["author_id"] is None
+    known = facts.row(cfg, make_repo(), facts_node(author=user("a") | {"databaseId": 7}), "x", NOW)
+    assert known["author_id"] == 7
+    assert facts.row(cfg, make_repo(), facts_node(author=None), "x", NOW)["author_id"] is None
     assert plain["committed_at"] == "2026-12-16T00:30:00Z"
     empty = facts.row(cfg, make_repo(), facts_node(commits=connection()), VIEWER, NOW)
     assert empty["committed_at"] == "2026-12-16T01:00:00Z"
