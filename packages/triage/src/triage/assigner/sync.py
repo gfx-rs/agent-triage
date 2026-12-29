@@ -32,7 +32,7 @@ def sync(db: sqlite3.Connection, cfg, now: datetime) -> None:
         for repo, number in db.execute(query).fetchall():
             _apply_rules(db, cfg, repo, number, s, now, at)
         _human_assignees(db, cfg, s, now, at)
-        _unassigned(db, at)
+        _unassigned(db, cfg, at)
 
 
 def _apply_rules(db, cfg, repo: str, number: int, s: dict, now: datetime, at: str) -> None:
@@ -53,21 +53,28 @@ def _apply_rules(db, cfg, repo: str, number: int, s: dict, now: datetime, at: st
         expired = days > 0 and not pr["draft"] and now - store.parse(since) > timedelta(days=days)
         waits = a["state"] == "active" and not a["other_reviewer"]
         if waits and a["source"] not in BY_A_PERSON and expired:
-            end(db, a, "expired", f"rule 5: active and ready since {since}, over {days} days", at)
+            end(
+                db,
+                cfg,
+                a,
+                "expired",
+                f"rule 5: active and ready since {since}, over {days} days",
+                at,
+            )
 
 
 def _review_rules(db, cfg, pr, a: dict, s: dict, now: datetime, at: str) -> None:
     """The `removed` rule and rules 1 to 3 for one open assignment. `pr` can be None."""
     if cfg.reviewer(a["reviewer"]) is None:
-        end(db, a, "removed", f"removed: {a['reviewer']} is not in [[reviewer]]", at)
+        end(db, cfg, a, "removed", f"removed: {a['reviewer']} is not in [[reviewer]]", at)
         return
     if a["repo"] not in {r.slug for r in cfg.repos}:
-        end(db, a, "removed", f"removed: {a['repo']} is not in [[repo]]", at)
+        end(db, cfg, a, "removed", f"removed: {a['repo']} is not in [[repo]]", at)
         return
     if pr is None:
         return
     if pr["state"] in ("closed", "merged"):
-        end(db, a, pr["state"], f"rule 1: PR is {pr['state']}", at)
+        end(db, cfg, a, pr["state"], f"rule 1: PR is {pr['state']}", at)
         return
     me = a["reviewer"].lower()
     review_at, ask_at = _newest_review_at(pr, me), _asked_at(pr, me)
@@ -152,47 +159,49 @@ def _ended_at(db, pr, login: str) -> str:
     return db.execute(query, (pr["repo"], pr["number"], login)).fetchone()[0] or ""
 
 
-def alone(db, a: dict, pr, login: str, reason: str, at: str, actor: str = ACTOR) -> None:
-    """Start the time of an active assignment again, so that the known review of `login` does not
-    count for it. If `login` is its `other_reviewer`, clear that.
+def alone(db, a: dict, pr, reason: str, at: str, actor: str = ACTOR) -> None:
+    """Clear the `other_reviewer` of an active assignment, and start its time again.
 
     `active_since` becomes the time of the PR facts, so a review of the reviewer that they do not
     have yet counts. It stays if they have one that sync did not see.
     """
-    new = {"other_reviewer": None} if a["other_reviewer"] == login else {}
+    new = {"other_reviewer": None}
     if _newest_review_at(pr, a["reviewer"]) <= a["active_since"]:
-        since = max(a["active_since"], pr["seen_at"], _newest_review_at(pr, login))
-        new["active_since"] = since
-    if new:
-        change(db, a, new, reason, at, actor)
+        new["active_since"] = max(a["active_since"], pr["seen_at"])
+    change(db, a, new, reason, at, actor)
 
 
-def shared_with(db, a) -> str | None:
-    """Another reviewer that has the PR of an open assignment: its `other_reviewer`, else one whose
-    assignment is `active`, else any."""
+def _other_writers(db, cfg, a) -> list[dict]:
+    """The open assignments of the other write reviewers of the PR of `a`."""
     held = open_assignments(db, a["repo"], a["number"])
-    others = [h for h in held if h["id"] != a["id"]]
+    writers = {r.login for r in cfg.reviewers if r.write}
+    return [dict(h) for h in held if h["id"] != a["id"] and h["reviewer"] in writers]
+
+
+def shared_with(db, cfg, a) -> str | None:
+    """Another write reviewer that has the PR of an open assignment: its `other_reviewer`, else one
+    whose assignment is `active`, else any."""
+    others = _other_writers(db, cfg, a)
     others.sort(key=lambda h: (h["reviewer"] != a["other_reviewer"], h["state"] != "active"))
     return others[0]["reviewer"] if others else None
 
 
-def release(db, a: dict, at: str, actor: str = ACTOR) -> None:
-    """The reviewer of `a` no longer has the PR. An active assignment that has it as the
-    `other_reviewer` gets the next one whose review counts, or is `alone`."""
+def _release(db, cfg, a: dict, at: str, actor: str) -> None:
+    """The reviewer of `a` no longer has the PR. An assignment that has it as the `other_reviewer`
+    gets the next one whose review counts, or is `alone`."""
     pr = find_pr_row(db, a["repo"], a["number"])
     if pr is None or pr["state"] != "open":
         return
-    login, reason = a["reviewer"], f"{a['reviewer']} no longer has the PR"
-    held = [dict(h) for h in open_assignments(db, a["repo"], a["number"]) if h["id"] != a["id"]]
-    for h in (h for h in held if h["state"] == "active" and h["source"] != "human"):
-        time, other = max(
-            ((_newest_review_at(pr, x["reviewer"]), x["reviewer"]) for x in held if x != h),
-            default=("", ""),
-        )
-        if h["other_reviewer"] == login and time > h["active_since"]:
+    reason = f"{a['reviewer']} no longer has the PR"
+    for h in map(dict, open_assignments(db, a["repo"], a["number"])):
+        if h["other_reviewer"] != a["reviewer"]:
+            continue
+        others = [x["reviewer"] for x in _other_writers(db, cfg, h)]
+        other = max(others, key=lambda x: _newest_review_at(pr, x), default="")
+        if _newest_review_at(pr, other) > h["active_since"]:
             change(db, h, {"other_reviewer": other}, reason, at, actor)
-        elif h["other_reviewer"] == login or _newest_review_at(pr, login) > h["active_since"]:
-            alone(db, h, pr, login, reason, at, actor)
+        else:
+            alone(db, h, pr, reason, at, actor)
 
 
 def clear_block(db, pr, login: str, reason: str, at: str, actor: str) -> int:
@@ -221,11 +230,11 @@ def change(db, a: dict, new: dict, reason: str, at: str, actor: str = ACTOR) -> 
     a.update(new)
 
 
-def end(db, a: dict, end_reason: str, reason: str, at: str, actor: str = ACTOR) -> None:
-    """End an assignment, and `release` the PR."""
+def end(db, cfg, a: dict, end_reason: str, reason: str, at: str, actor: str = ACTOR) -> None:
+    """End an assignment, and `_release` the PR."""
     new = {"state": "ended", "ended_at": at, "end_reason": end_reason} | no_other(a)
     change(db, a, new, reason, at, actor)
-    release(db, a, at, actor)
+    _release(db, cfg, a, at, actor)
 
 
 def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
@@ -252,7 +261,7 @@ def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
             _apply_rules(db, cfg, pr["repo"], pr["number"], s, now, at)
 
 
-def _unassigned(db, at: str) -> None:
+def _unassigned(db, cfg, at: str) -> None:
     """Rule 7: end each `human` assignment whose reviewer is no longer an assignee of the PR, or no
     longer inherits assignments."""
     rows = db.execute(
@@ -261,7 +270,7 @@ def _unassigned(db, at: str) -> None:
     for a in rows:
         if not find_reviewer_row(db, a["reviewer"])["inherit_assignments"]:
             reason = f"rule 7: {a['reviewer']} does not inherit assignments"
-            end(db, dict(a), "unassigned", reason, at)
+            end(db, cfg, dict(a), "unassigned", reason, at)
             continue
         pr = find_pr_row(db, a["repo"], a["number"])
         if pr is None:
@@ -269,4 +278,4 @@ def _unassigned(db, at: str) -> None:
         logins = {x["login"].lower() for x in json.loads(pr["assignees"])}
         if a["reviewer"].lower() not in logins:
             reason = f"rule 7: {a['reviewer']} is not an assignee of the PR"
-            end(db, dict(a), "unassigned", reason, at)
+            end(db, cfg, dict(a), "unassigned", reason, at)

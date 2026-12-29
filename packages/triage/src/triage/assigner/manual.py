@@ -10,7 +10,7 @@ import sqlite3
 from datetime import datetime
 
 from .. import store
-from .sync import alone, change, clear_block, end, no_other, release, shared_with
+from .sync import alone, clear_block, end, shared_with
 from .tables import (
     assignment,
     audit,
@@ -20,11 +20,11 @@ from .tables import (
 )
 
 
-def give_back(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
+def give_back(db: sqlite3.Connection, cfg, assignment_id: int, actor: str, now: datetime) -> None:
     """End an assignment as `given_back`, which blocks the reviewer from the PR until `unblock`."""
     at = store.ts(now)
     with store.write(db):
-        end(db, _open(db, assignment_id), "given_back", f"given back by {actor}", at, actor)
+        end(db, cfg, _open(db, assignment_id), "given_back", f"given back by {actor}", at, actor)
 
 
 def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
@@ -38,18 +38,18 @@ def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) 
             raise ValueError(f"assignment {assignment_id} has no review of someone else")
         reason = f"kept by {actor} after the review of {a['other_reviewer']}"
         pr = find_pr_row(db, a["repo"], a["number"])
-        alone(db, a, pr, a["other_reviewer"], reason, at, actor)
+        alone(db, a, pr, reason, at, actor)
 
 
-def leave(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
+def leave(db: sqlite3.Connection, cfg, assignment_id: int, actor: str, now: datetime) -> None:
     """End an assignment of a PR that another reviewer has too, with no block for the reviewer."""
     at = store.ts(now)
     with store.write(db):
         a = _open(db, assignment_id)
-        other = shared_with(db, a)
+        other = shared_with(db, cfg, a)
         if not other:
             raise ValueError(f"nobody else has the PR of assignment {assignment_id}")
-        end(db, a, "returned", f"left to {other} by {actor}", at, actor)
+        end(db, cfg, a, "returned", f"left to {other} by {actor}", at, actor)
 
 
 def unblock(db: sqlite3.Connection, repo: str, number: int, login: str, actor: str, now) -> None:
@@ -63,7 +63,7 @@ def unblock(db: sqlite3.Connection, repo: str, number: int, login: str, actor: s
             raise ValueError(f"{login} is not blocked from {repo}#{number}")
 
 
-def clear(db: sqlite3.Connection, actor: str, now: datetime) -> int:
+def clear(db: sqlite3.Connection, cfg, actor: str, now: datetime) -> int:
     """End each assignment that is not ended and not `human` as `returned`. Returns the count.
 
     The PRs go back to the pool, with no block for a reviewer. A `human` assignment stays, because
@@ -75,17 +75,18 @@ def clear(db: sqlite3.Connection, actor: str, now: datetime) -> int:
             "SELECT id FROM assignment WHERE state != 'ended' AND source != 'human' ORDER BY id"
         ).fetchall()
         for a in rows:
-            end(db, assignment(db, a["id"]), "returned", f"cleared by {actor}", at, actor)
+            end(db, cfg, assignment(db, a["id"]), "returned", f"cleared by {actor}", at, actor)
     return len(rows)
 
 
 def move(
     db: sqlite3.Connection, cfg, assignment_id: int, login: str, actor: str, now: datetime
-) -> None:
-    """Give an assignment to the reviewer `login`, also over its limit.
+) -> int:
+    """End an assignment, and give one of the same source to the reviewer `login`, also over its
+    limit. Returns the id of the new one.
 
-    The assignment becomes `active`, and its `active_since` becomes `now`. A block of `login` from
-    the PR ends. An assignment of a repository that is not in the config does not move.
+    A block of `login` from the PR ends. An assignment of a repository that is not in the config
+    does not move.
     """
     at = store.ts(now)
     with store.write(db):
@@ -95,9 +96,12 @@ def move(
         pr = find_pr_row(db, a["repo"], a["number"])
         to = _target(db, cfg, pr, login)
         clear_block(db, pr, to.login, f"block cleared: given to {to.login} by {actor}", at, actor)
-        release(db, a, at, actor)
-        new = {"reviewer": to.login, "state": "active", "active_since": at} | no_other(a)
-        change(db, a, new, f"moved by {actor} from {a['reviewer']} to {to.login}", at, actor)
+        reason = f"moved by {actor} from {a['reviewer']} to {to.login}"
+        end(db, cfg, a, "returned", reason, at, actor)
+        cols = {"dispatch_id": a["dispatch_id"], "weight": a["weight"]}
+        new_id = insert_assignment(db, pr, to.login, a["source"], at, **cols)
+        audit(db, at, actor, "assignment", new_id, None, assignment(db, new_id), reason)
+    return new_id
 
 
 def assign(

@@ -69,7 +69,7 @@ queues. In yours, it is under **Reviewed by someone else**, where it uses no slo
 expire. If nobody presses a button, it stays in both queues.
 
 - **Leave to**, in both queues, takes the PR out of that queue only. It replaces **Return** while
-  another reviewer has the PR too.
+  another maintainer with write access has the PR too.
 - **Keep**, in your queue, is for a PR that you still want to review. It uses a slot again, and the
   21 days start again.
 

@@ -36,7 +36,7 @@ def pool_of(db, cfg, now, login):
 def test_give_back_blocks_until_unblock(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1])
     a = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
-    assigner.give_back(db, a, "alice", now)
+    assigner.give_back(db, cfg, a, "alice", now)
     assert rows(db) == [(1, "alice", "manual", "ended", "given_back")]
     assert audits(db)[-1] == (a, "alice", "given back by alice")
     # Back in the pool, but not for alice.
@@ -58,7 +58,7 @@ def test_clear_ends_all_but_human(db, cfg, add_pr, add_run, now):
     with db:
         human = insert_assignment(db, {"repo": "o/r", "number": 3}, "Bob", "human", "t")
     assigner.dispatch(db, cfg, "dan", "one_more", "dan", now, seed=1)
-    assert assigner.clear(db, "alice", now) == 2
+    assert assigner.clear(db, cfg, "alice", now) == 2
     assert rows(db) == [
         (2, "alice", "manual", "ended", "returned"),
         (3, "Bob", "human", "active", None),
@@ -73,16 +73,16 @@ def test_clear_ends_all_but_human(db, cfg, add_pr, add_run, now):
 def test_giving_a_pr_to_a_blocked_reviewer_clears_the_block(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1])
     a = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
-    assigner.give_back(db, a, "alice", now)
+    assigner.give_back(db, cfg, a, "alice", now)
     b = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
     assert rows(db)[0][4] == "returned"
     assert audits(db)[-2] == (a, "Bob", "block cleared: assigned by Bob")
-    assigner.move(db, cfg, b, "Bob", "Bob", now)
-    assigner.give_back(db, b, "Bob", now)
+    b = assigner.move(db, cfg, b, "Bob", "Bob", now)
+    assigner.give_back(db, cfg, b, "Bob", now)
     c = assigner.assign(db, cfg, "o/r", 1, "alice", "alice", now)
     assigner.move(db, cfg, c, "Bob", "alice", now)
-    assert audits(db)[-2] == (b, "alice", "block cleared: given to Bob by alice")
-    assert [r[4] for r in rows(db)] == ["returned", "returned", None]
+    assert audits(db)[-3] == (b, "alice", "block cleared: given to Bob by alice")
+    assert [r[4] for r in rows(db)] == ["returned", "returned", "returned", "returned", None]
 
 
 def test_refusals(db, cfg, add_pr, add_run, now):
@@ -92,7 +92,7 @@ def test_refusals(db, cfg, add_pr, add_run, now):
     add_pr(5, author="Bob")
     a = assigner.assign(db, cfg, "o/r", 1, "alice", "alice", now)
     cases = [
-        (lambda: assigner.give_back(db, 99, "alice", now), "no assignment 99"),
+        (lambda: assigner.give_back(db, cfg, 99, "alice", now), "no assignment 99"),
         (lambda: assigner.assign(db, cfg, "o/r", 2, "eve", "alice", now), "eve is not a reviewer"),
         (lambda: assigner.assign(db, cfg, "o/r", 3, "alice", "a", now), "the PR is closed"),
         (lambda: assigner.assign(db, cfg, "o/r", 4, "alice", "a", now), "the PR is a draft"),
@@ -105,9 +105,9 @@ def test_refusals(db, cfg, add_pr, add_run, now):
     for call, message in cases:
         with pytest.raises(ValueError, match=message):
             call()
-    assigner.give_back(db, a, "alice", now)
+    assigner.give_back(db, cfg, a, "alice", now)
     with pytest.raises(ValueError, match=f"assignment {a} is ended"):
-        assigner.give_back(db, a, "alice", now)
+        assigner.give_back(db, cfg, a, "alice", now)
     assert len(audits(db)) == 2
 
 
@@ -118,26 +118,26 @@ def test_human_assignments_change_only_on_github(db, cfg, add_pr, now):
         " VALUES ('o/r', 1, 'alice', 'human', 'active', 'x', 'x')"
     )
     for call in (
-        lambda: assigner.give_back(db, 1, "alice", now),
+        lambda: assigner.give_back(db, cfg, 1, "alice", now),
         lambda: assigner.move(db, cfg, 1, "Bob", "alice", now),
     ):
         with pytest.raises(ValueError, match="GitHub assignee"):
             call()
 
 
-def test_move_keeps_the_row_and_resets_active_since(db, cfg, add_pr, add_run, now):
+def test_a_move_ends_the_row_and_makes_another(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1])
     assigner.dispatch(db, cfg, "alice", "one_more", "alice", now)
     assigner.move(db, cfg, 1, "bob", "alice", now)
-    a = db.execute("SELECT * FROM assignment").fetchone()
-    assert (a["reviewer"], a["source"], a["active_since"]) == (
-        "Bob",
-        "dispatch",
-        "2026-12-17T12:00:00Z",
-    )
-    old, new = db.execute("SELECT old, new FROM audit ORDER BY id DESC").fetchone()
-    assert json.loads(new)["reviewer"] == "Bob" and json.loads(old)["reviewer"] == "alice"
-    assert audits(db)[-1] == (1, "alice", "moved by alice from alice to Bob")
+    assert rows(db) == [
+        (1, "alice", "dispatch", "ended", "returned"),
+        (1, "Bob", "dispatch", "active", None),
+    ]
+    old, new = db.execute("SELECT * FROM assignment ORDER BY id").fetchall()
+    assert new["active_since"] == "2026-12-17T12:00:00Z"
+    assert (new["dispatch_id"], new["weight"]) == (old["dispatch_id"], old["weight"])
+    reason = "moved by alice from alice to Bob"
+    assert audits(db)[-2:] == [(1, "alice", reason), (2, "alice", reason)]
 
 
 def test_a_reviewed_assignment_can_change(db, cfg, add_pr, add_run, now):
@@ -151,12 +151,13 @@ def test_a_reviewed_assignment_can_change(db, cfg, add_pr, add_run, now):
     assigner.sync(db, cfg, later)
     assert [r[3] for r in rows(db)] == ["reviewed", "reviewed"]
     assigner.move(db, cfg, 1, "Bob", "a", later)
-    assigner.give_back(db, 2, "a", later)
+    assigner.give_back(db, cfg, 2, "a", later)
     # The review of alice is before the move, so it does not count for Bob.
     assigner.sync(db, cfg, later)
     assert rows(db) == [
-        (1, "Bob", "manual", "active", None),
+        (1, "alice", "manual", "ended", "returned"),
         (2, "alice", "manual", "ended", "given_back"),
+        (1, "Bob", "manual", "active", None),
     ]
     assert [e["number"] for e in assigner.pool(db, cfg, later)] == [2]
 
@@ -165,7 +166,7 @@ def test_sync_keeps_manual_changes(db, cfg, add_pr, add_run, now):
     request = {"by": "carol", "reviewer": "alice", "at": "2026-12-17T13:00:00Z"}
     prs(add_pr, add_run, [1, 2, 3], requests=[request])
     gone = assigner.assign(db, cfg, "o/r", 1, "alice", "alice", now)
-    assigner.give_back(db, gone, "alice", now)
+    assigner.give_back(db, cfg, gone, "alice", now)
     assigner.assign(db, cfg, "o/r", 2, "Bob", "alice", now)
     assigner.sync(db, cfg, now)
     # A review request does not bring back a PR that the reviewer gave back.

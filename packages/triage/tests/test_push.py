@@ -160,7 +160,7 @@ def test_an_assignment_gets_both_and_a_give_back_takes_them_away(cfg, db, hub, g
     # Nothing to do: no read and no token.
     done = len(hub.reads), hub.tokens
     assert go() == [] and (len(hub.reads), hub.tokens) == done
-    assigner.give_back(db, a, "eve", clock())
+    assigner.give_back(db, cfg, a, "eve", clock())
     assert go() == both("DELETE", "eve") and rows(db) == []
 
 
@@ -177,11 +177,11 @@ def test_a_switch_that_is_off_writes_nothing(cfg, db, hub, go, assign, clock):
     add_pr(db)
     a = assign("Dan")
     assert go() == [] and hub.reads == []
-    assigner.move(db, cfg, a, "bob", "eve", clock())
+    a = assigner.move(db, cfg, a, "bob", "eve", clock())
     assert go() == both("POST", "bob")
     assigner.set_reviewer(db, cfg, "bob", apply_to_github=False, actor="eve")
     done = len(hub.reads), hub.tokens
-    assigner.give_back(db, a, "eve", clock())
+    assigner.give_back(db, cfg, a, "eve", clock())
     # Also no removal. The rows stay, and the switch takes the values away later.
     assert go() == [] and len(rows(db)) == 2 and (len(hub.reads), hub.tokens) == done
     assigner.set_reviewer(db, cfg, "bob", apply_to_github=True, actor="eve")
@@ -202,7 +202,7 @@ def test_the_bot_removes_only_what_it_added(cfg, db, hub, go, assign, clock):
     a = assign("eve")
     assert go() == [(1, "POST", "review_request", "eve")]
     assert rows(db) == [("eve", "assignee", 0), ("eve", "review_request", 1)]
-    assigner.give_back(db, a, "eve", clock())
+    assigner.give_back(db, cfg, a, "eve", clock())
     assert go() == [(1, "DELETE", "review_request", "eve")] and rows(db) == []
     assert hub.people[1] == {"assignee": {"EVE"}, "review_request": {"zed"}}
 
@@ -214,7 +214,7 @@ def test_a_human_removal_is_not_undone(cfg, db, hub, go, assign, clock):
     hub.people.clear()
     assert go() == [] and len(rows(db)) == 2
     # There is nothing to remove later.
-    assigner.give_back(db, a, "eve", clock())
+    assigner.give_back(db, cfg, a, "eve", clock())
     assert go() == [] and rows(db) == []
 
 
@@ -224,7 +224,7 @@ def test_a_person_who_sets_it_again_owns_it(cfg, db, hub, go, assign, clock):
     go()
     # Only GitHub knows it: the facts of the database can be older.
     hub.by_person = {"assignee": {"Eve"}, "review_request": {"Eve"}}
-    assigner.give_back(db, a, "eve", clock())
+    assigner.give_back(db, cfg, a, "eve", clock())
     assert go() == [] and rows(db) == []
     assert hub.people[1] == {"assignee": {"eve"}, "review_request": {"eve"}}
 
@@ -301,7 +301,7 @@ def test_a_change_during_a_push_counts(cfg, db, hub, go, assign, clock):
 
     def run(query, **variables):
         if variables["number"] == 1:
-            assigner.give_back(db, b, "eve", clock())
+            assigner.give_back(db, cfg, b, "eve", clock())
         return read(query, **variables)
 
     hub.run = run
@@ -340,7 +340,7 @@ def test_a_draft_gets_no_addition(cfg, db, hub, go, assign, clock):
         facts(db, n, draft=1)
     reads = len(hub.reads)
     assert go() == [] and len(hub.reads) == reads
-    assigner.give_back(db, a, "eve", clock())
+    assigner.give_back(db, cfg, a, "eve", clock())
     assert go() == both("DELETE", "eve")
     hub.draft = False
     facts(db, 2, draft=0)
@@ -369,7 +369,7 @@ def test_a_refusal_is_logged_once(cfg, db, hub, go, assign, clock, caplog, how):
     assert rows(db) == [("eve", "assignee", 0), ("eve", "review_request", 0)]
     assert caplog.text.count("GitHub refused to add") == 2
     assert go() == []
-    assigner.give_back(db, a, "eve", clock())
+    assigner.give_back(db, cfg, a, "eve", clock())
     assert go() == [] and rows(db) == []
 
 

@@ -2623,9 +2623,12 @@ def test_assignment_changes(client, github, db):
     r = post(client, f"/assignment/{a}/move", {"reviewer": "bob"}, token)
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert f"Reassign {REPO}#1 to" in client.get("/queue").text
+    query = "SELECT id FROM assignment WHERE number = 1 AND state != 'ended'"
+    [a] = db.execute(query).fetchone()
     post(client, f"/assignment/{a}/move", {"reviewer": "dan"}, token)
-    rows = db.execute("SELECT reviewer, source FROM assignment ORDER BY id").fetchall()
-    assert [tuple(x) for x in rows] == [("dan", "dispatch"), ("Bob", "human")]
+    [a] = db.execute(query).fetchone()
+    rows = db.execute("SELECT reviewer, source FROM assignment WHERE state != 'ended' ORDER BY id")
+    assert [tuple(x) for x in rows] == [("Bob", "human"), ("dan", "dispatch")]
     r = post(client, f"/assignment/{a}/give-back", {}, token)
     assert r.json() == {"ok": True}
     actors = db.execute("SELECT DISTINCT actor FROM audit WHERE kind = 'assignment'").fetchall()

@@ -448,9 +448,10 @@ PRs with an injection verdict and those with `max_failures` failed runs.
   did not. "Keep" clears it.
 - `reviewed`: the reviewer reviewed after `active_since`. It uses no slot and keeps the PR out of
   the pool.
-- `ended`, with its reason. `given_back` ("Return") blocks the reviewer from the PR until a
-  maintainer clears the block or assigns it again, or the reviewer reviews it as in rule 4.
-  "Leave" replaces "Return" while another reviewer has the PR too, and does not block.
+- `ended`, with its reason. "Reassign" ends an assignment and makes one for the other reviewer.
+  `given_back` ("Return") blocks the reviewer from the PR until a maintainer clears the block or
+  assigns it again, or the reviewer reviews it as in rule 4. "Leave" replaces "Return" while another
+  write reviewer has the PR too, and does not block.
 - The `source` is `dispatch`, `manual` or `human` (from GitHub, "Inherit assignments").
 
 ### Dispatch

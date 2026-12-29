@@ -104,9 +104,9 @@ def test_a_reviewer_with_an_assignment_is_not_someone_else(db, cfg, add_pr, now)
     want = ("alice", "active", None)
     assert rows(db) == [want, ("Bob", "reviewed", None)]
     # Bob returns the PR: the review does not give it back.
-    assigner.give_back(db, bob, "Bob", now)
+    assigner.give_back(db, cfg, bob, "Bob", now)
     assigner.sync(db, cfg, now)
-    assert rows(db) == [want, ("Bob", "ended", None)] and since(db)[0] == REVIEWED
+    assert rows(db) == [want, ("Bob", "ended", None)] and since(db)[0] == SINCE
 
 
 def test_each_reviewer_gets_the_pr_and_the_newest_shows(db, cfg, add_pr, now):
@@ -176,17 +176,17 @@ def test_the_end_and_a_move_clear_it(db, cfg, add_pr, add_run, now, how):
         add_pr(1, state="merged", reviews=[review("Bob")])
         assigner.sync(db, cfg, now)
     elif how == "return":
-        assigner.give_back(db, a, "alice", now)
+        assigner.give_back(db, cfg, a, "alice", now)
     elif how == "leave":
-        assigner.leave(db, a, "alice", now)
+        assigner.leave(db, cfg, a, "alice", now)
         assert reasons(db)[-1] == "left to Bob by alice"
     elif how == "clear":
-        assigner.clear(db, "alice", now)
+        assigner.clear(db, cfg, "alice", now)
     else:
         assigner.move(db, cfg, a, "eve", "alice", now)
     bob = "ended" if how in ("merged", "clear") else "reviewed"
-    alice = ("eve", "active", None) if how == "move" else ("alice", "ended", None)
-    want = [alice, ("Bob", bob, None)]
+    want = [("alice", "ended", None), ("Bob", bob, None)]
+    want += [("eve", "active", None)] if how == "move" else []
     assert rows(db) == want
     assigner.sync(db, cfg, now)
     assert rows(db) == want
@@ -202,9 +202,9 @@ def test_the_reviewer_has_the_pr_alone_when_the_other_goes(db, cfg, add_pr, now,
     assigner.sync(db, cfg, now)
     [bob] = db.execute("SELECT id FROM assignment WHERE reviewer = 'Bob'").fetchone()
     if how == "return":
-        assigner.give_back(db, bob, "Bob", now)
+        assigner.give_back(db, cfg, bob, "Bob", now)
     elif how == "leave":
-        assigner.leave(db, bob, "Bob", now)
+        assigner.leave(db, cfg, bob, "Bob", now)
         assert "left to alice by Bob" in reasons(db)
     elif how == "move":
         assigner.move(db, cfg, bob, "eve", "Bob", now)
@@ -221,13 +221,13 @@ def test_the_reviewer_has_the_pr_alone_when_the_other_goes(db, cfg, add_pr, now,
 def test_leave_is_for_a_pr_that_another_reviewer_has(db, cfg, add_pr, now):
     add_pr(1)
     a, bob = assign(db), assign(db, "Bob", "manual")
-    assigner.leave(db, bob, "Bob", now)
+    assigner.leave(db, cfg, bob, "Bob", now)
     with pytest.raises(ValueError, match=f"nobody else has the PR of assignment {a}"):
-        assigner.leave(db, a, "alice", now)
+        assigner.leave(db, cfg, a, "alice", now)
     assert rows(db) == [("alice", "active", None), ("Bob", "ended", None)]
 
 
-@pytest.mark.parametrize("how", ["give_back", "leave"])
+@pytest.mark.parametrize("how", ["give_back", "leave", "move"])
 def test_a_review_before_the_end_does_not_bring_the_pr_back(db, cfg, add_pr, now, how):
     """Bob reviews again and leaves, before the facts have the second review."""
     add_pr(1, reviews=[review("Bob")])
@@ -235,14 +235,16 @@ def test_a_review_before_the_end_does_not_bring_the_pr_back(db, cfg, add_pr, now
     assigner.sync(db, cfg, now)
     [bob] = db.execute("SELECT id FROM assignment WHERE reviewer = 'Bob'").fetchone()
     second = review("Bob", store.ts(now + timedelta(minutes=1)))
-    getattr(assigner, how)(db, bob, "Bob", now + timedelta(minutes=2))
+    to = ["eve"] if how == "move" else []
+    getattr(assigner, how)(db, cfg, bob, *to, "Bob", now + timedelta(minutes=2))
     add_pr(1, reviews=[review("Bob"), second])
     assigner.sync(db, cfg, now + timedelta(minutes=3))
-    assert open_rows(db) == [("alice", "active", None)]
+    assert open_rows(db) == [("alice", "active", None), *((x, "active", None) for x in to)]
     # A review after the end does, and ends the block of a return.
     add_pr(1, reviews=[second, review("Bob", store.ts(now + timedelta(minutes=4)))])
     assigner.sync(db, cfg, now + timedelta(minutes=5))
-    assert open_rows(db) == [("alice", "active", "Bob"), ("Bob", "reviewed", None)]
+    others = [(x, "active", "Bob") for x in ("alice", *to)]
+    assert open_rows(db) == [*others, ("Bob", "reviewed", None)]
     ended = "SELECT end_reason FROM assignment WHERE state = 'ended'"
     assert db.execute(ended).fetchone()[0] == "returned"
 
@@ -257,7 +259,7 @@ def test_a_known_review_of_the_reviewer_still_counts(db, cfg, add_pr, now, how):
     if how == "keep":
         assigner.keep(db, a, "alice", now)
     else:
-        assigner.leave(db, a + 1, "Bob", now)
+        assigner.leave(db, cfg, a + 1, "Bob", now)
     assigner.sync(db, cfg, now)
     assert rows(db)[0] == ("alice", "reviewed", None)
 
@@ -269,15 +271,45 @@ def test_the_next_reviewer_takes_the_place_of_one_that_leaves(db, cfg, add_pr, n
     assigner.sync(db, cfg, now)
     assert rows(db)[0] == ("alice", "active", "eve")
     ids = {r["reviewer"]: r["id"] for r in db.execute("SELECT * FROM assignment")}
-    assert [assigner.shared_with(db, r) for r in db.execute("SELECT * FROM assignment")] == [
+    assert [assigner.shared_with(db, cfg, r) for r in db.execute("SELECT * FROM assignment")] == [
         "eve",
         "alice",
         "alice",
     ]
-    assigner.leave(db, ids["eve"], "eve", now)
+    assigner.leave(db, cfg, ids["eve"], "eve", now)
     for _ in range(2):
         assert open_rows(db) == [("alice", "active", "Bob"), ("Bob", "reviewed", None)]
         assigner.sync(db, cfg, now)
+
+
+def test_a_reviewer_with_no_write_access_does_not_take_the_place(db, cfg, add_pr, now):
+    """Nobody can leave the PR to dan, and his review does not free the slot of alice."""
+    add_pr(1, reviews=[review("dan"), review("Bob", "2026-12-14T00:00:00Z")])
+    a = assign(db)
+    assign(db, "dan", state="reviewed")
+    assigner.sync(db, cfg, now)
+    [bob] = db.execute("SELECT id FROM assignment WHERE reviewer = 'Bob'").fetchone()
+    assigner.leave(db, cfg, bob, "Bob", now)
+    assert open_rows(db) == [("alice", "active", None), ("dan", "reviewed", None)]
+    with pytest.raises(ValueError, match="nobody else"):
+        assigner.leave(db, cfg, a, "alice", now)
+
+
+def test_the_last_of_three_keeps_the_pr_shared(db, cfg, add_pr, now):
+    """The reviewers leave in another order than their reviews."""
+    cfg.reviewers.append(Reviewer("fay", 5))
+    assigner.init(db, cfg)
+    times = {"eve": "2026-12-13T00:00:00Z", "Bob": "2026-12-14T00:00:00Z"}
+    times["fay"] = "2026-12-15T00:00:00Z"
+    add_pr(1, reviews=[review(x, at) for x, at in times.items()], seen_at=store.ts(now))
+    assign(db)
+    assigner.sync(db, cfg, now)
+    ids = {r["reviewer"]: r["id"] for r in db.execute("SELECT * FROM assignment")}
+    assert rows(db)[0] == ("alice", "active", "fay")
+    assigner.leave(db, cfg, ids["Bob"], "Bob", now)
+    assert rows(db)[0] == ("alice", "active", "fay") and since(db)[0] == SINCE
+    assigner.leave(db, cfg, ids["fay"], "fay", now)
+    assert rows(db)[0] == ("alice", "active", "eve")
 
 
 @pytest.mark.parametrize("first", ["alice", "Bob"])
@@ -301,7 +333,7 @@ def test_leave_is_no_block(db, cfg, add_pr, add_run, now):
     add_run(1)
     a = assign(db)
     assigner.sync(db, cfg, now)
-    assigner.leave(db, a, "alice", now)
+    assigner.leave(db, cfg, a, "alice", now)
     reason = db.execute("SELECT end_reason FROM assignment WHERE id = ?", (a,)).fetchone()[0]
     assert reason == "returned"
 

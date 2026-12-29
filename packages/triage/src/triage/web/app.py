@@ -530,7 +530,9 @@ def queue(page: Page) -> Response:
 def give_back(page: Page) -> Response:
     """Return the PR of the assignment of the path."""
     try:
-        assigner.give_back(page.db, page.request.path_params["id"], page.maintainer, store.now())
+        assigner.give_back(
+            page.db, page.cfg, page.request.path_params["id"], page.maintainer, store.now()
+        )
     except ValueError as e:
         return answer({"assignment": str(e)})
     return answer({})
@@ -548,7 +550,9 @@ def keep(page: Page) -> Response:
 def leave(page: Page) -> Response:
     """End the assignment of the path, whose PR another reviewer has too."""
     try:
-        assigner.leave(page.db, page.request.path_params["id"], page.maintainer, store.now())
+        assigner.leave(
+            page.db, page.cfg, page.request.path_params["id"], page.maintainer, store.now()
+        )
     except ValueError as e:
         return answer({"assignment": str(e)})
     return answer({})
@@ -649,7 +653,7 @@ def fill_all(page: Page) -> Response:
 
 def clear_all(page: Page) -> Response:
     """End all assignments except the `human` ones, by the logged-in maintainer."""
-    return answer({}, cleared=assigner.clear(page.db, page.maintainer, store.now()))
+    return answer({}, cleared=assigner.clear(page.db, page.cfg, page.maintainer, store.now()))
 
 
 def reviewers_post(page: Page) -> Response:

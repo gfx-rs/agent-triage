@@ -678,7 +678,10 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
         "entry": entry and priority_view(entry),
         "assignments": [
             dict(a)
-            | {"expires": expires(a, pr, days, now), "shared_with": assigner.shared_with(db, a)}
+            | {
+                "expires": expires(a, pr, days, now),
+                "shared_with": assigner.shared_with(db, cfg, a),
+            }
             | (review_status(pr, a) | {"drawn": drawn_from(db, a)} if a["state"] != "ended" else {})
             for a in assignments
         ],
@@ -1159,7 +1162,7 @@ def queue(db, cfg: Config, login: str, now: datetime) -> list[dict]:
                 "other_reviews": other_reviews(cfg, pr, [a]) if pr else [],
                 "again": bool(pr) and reviewed_before(pr, a),
                 "expires": expires(a, pr, days, now) if pr else None,
-                "shared_with": assigner.shared_with(db, a),
+                "shared_with": assigner.shared_with(db, cfg, a),
                 "summary": output.get("summary", ""),
                 "flags": flags(output),
                 "findings": len(output.get("findings", [])),
