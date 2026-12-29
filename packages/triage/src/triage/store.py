@@ -5,9 +5,11 @@ column with the comment "zstd" holds a BLOB of `pack`, which a `Row` gives as te
 """
 
 import contextlib
+import functools
 import json
 import os
 import sqlite3
+from collections import defaultdict
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -146,7 +148,9 @@ CREATE TABLE IF NOT EXISTS daemon (
   due TEXT,                        -- when the next check-in is due; NULL if the daemon stopped
   failed TEXT NOT NULL,            -- {"step": time}, the first error of each failing step
   docs_at TEXT,                    -- the last refresh of the docs
-  login_ends TEXT                  -- the end of the Claude login; NULL if it is not known
+  login_ends TEXT,                 -- the end of the Claude login; NULL if it is not known
+  git_bytes INTEGER,               -- size of `var/git`; NULL until the first read of the PRs
+  docs_bytes INTEGER               -- and of `var/docs`
 );
 
 CREATE TABLE IF NOT EXISTS activity (
@@ -180,6 +184,8 @@ def connect(path: Path) -> sqlite3.Connection:
     db.execute("PRAGMA journal_mode = WAL")
     db.execute("PRAGMA busy_timeout = 5000")
     db.execute("PRAGMA foreign_keys = ON")
+    # A new connection has an empty cache. With a map, it reads the file with no system calls.
+    db.execute(f"PRAGMA mmap_size = {2**30}")
     return db
 
 
@@ -191,6 +197,19 @@ class Row(sqlite3.Row):
     def __getitem__(self, key):
         value = super().__getitem__(key)
         return zstd.decompress(value).decode() if isinstance(value, bytes) else value
+
+
+def texts(db: sqlite3.Connection, query: str, args: Sequence = ()) -> sqlite3.Cursor:
+    """Run a query that reads no BLOB of `pack`. Its rows are faster to read than a `Row`."""
+    cursor = db.cursor()
+    cursor.row_factory = sqlite3.Row
+    return cursor.execute(query, args)
+
+
+@functools.lru_cache(maxsize=4096)
+def loads(text: str):
+    """Return the value of a JSON text. The callers share it, so do not change it."""
+    return json.loads(text)
 
 
 def pack(text: str) -> bytes:
@@ -259,9 +278,17 @@ def _step_5(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE daemon ADD COLUMN login_ends TEXT")
 
 
+def _step_6(db: sqlite3.Connection) -> None:
+    """Add `daemon.git_bytes` and `daemon.docs_bytes`."""
+    have = {c["name"] for c in db.execute("PRAGMA table_info(daemon)")}
+    for name in ("git_bytes", "docs_bytes"):
+        if name not in have:
+            db.execute(f"ALTER TABLE daemon ADD COLUMN {name} INTEGER")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5]
+STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6]
 
 
 def version(db: sqlite3.Connection) -> int:
@@ -312,8 +339,11 @@ def ts(dt: datetime) -> str:
 
 
 def parse(text: str) -> datetime:
-    """Return the UTC time of a text of the form of `ts`."""
-    return datetime.strptime(text, TIME_FORMAT).replace(tzinfo=UTC)
+    """Return the UTC time of a text of the form of `ts`. Raise `ValueError` for another form."""
+    # `fromisoformat` is much faster than `strptime`, but takes other forms too.
+    if len(text) != 20 or text[10] != "T" or text[19] != "Z":
+        raise ValueError(f"{text!r} is not a time")
+    return datetime.fromisoformat(text)
 
 
 def count(n: int, noun: str) -> str:
@@ -342,9 +372,27 @@ def runs(db: sqlite3.Connection, repo: str, number: int) -> list[sqlite3.Row]:
     return db.execute(query, (repo, number)).fetchall()
 
 
+# The columns of a run that `run_state` and `is_outage` read. SQLite reads the large texts before
+# `error` in a row to get to it, so only for a failed run.
+STATE = """run.id, run.repo, run.number, run.head_sha, run.status, run.started_at,
+  CASE run.status WHEN 'failed' THEN run.error END AS error,
+  CASE run.status WHEN 'failed' THEN run.system_prompt END AS system_prompt"""
+
+
+def open_runs(db: sqlite3.Connection, where: str = "1") -> dict[tuple[str, int], list[sqlite3.Row]]:
+    """Return the runs of the open PRs with the columns of `STATE`, oldest first, by
+    `(repo, number)`. A PR with no run has an empty list. `where` is an SQL condition on `run` and
+    `pr`."""
+    out = defaultdict(list)
+    query = f"SELECT {STATE} FROM run JOIN pr USING (repo, number) WHERE pr.state = 'open'"
+    for r in db.execute(f"{query} AND {where} ORDER BY run.id"):
+        out[r["repo"], r["number"]].append(r)
+    return out
+
+
 def open_prs(db: sqlite3.Connection, cfg: Config) -> list[sqlite3.Row]:
     """Return the open `pr` rows of the repositories of the config, by repository and number."""
-    rows = db.execute("SELECT * FROM pr WHERE state = 'open' ORDER BY repo, number")
+    rows = texts(db, "SELECT * FROM pr WHERE state = 'open' ORDER BY repo, number")
     slugs = {r.slug for r in cfg.repos}
     return [r for r in rows if r["repo"] in slugs]
 
@@ -378,20 +426,26 @@ PUBLIC = (
 )
 
 
-def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Row | None:
-    """Return the classification of a PR: its newest `ok` run on the current head, else on any head.
+_NEWEST = """SELECT max(id) FROM run AS r
+    WHERE r.repo = pr.repo AND r.number = pr.number AND r.status = 'ok'"""
+# The classification of each PR: its newest `ok` run on the current head, else on any head. A row
+# has the columns that the readers of a classification use, not the large texts, with `PUBLIC`.
+CLASSIFICATION = f"""SELECT run.id, run.repo, run.number, run.head_sha, run.status, run.started_at,
+  run.model, run.output, run.labels, {PUBLIC}
+  FROM pr JOIN run ON run.id = coalesce(({_NEWEST} AND r.head_sha = pr.head_sha), ({_NEWEST}))"""
 
-    The row has the columns that the readers of a classification use, not the large texts, with
-    `PUBLIC`.
-    """
-    query = (
-        "SELECT id, repo, number, head_sha, status, started_at, model, output, labels,"
-        f" {PUBLIC} FROM run"
-        " WHERE repo = ? AND number = ? AND status = 'ok'"
-        " ORDER BY head_sha = (SELECT head_sha FROM pr"
-        " WHERE pr.repo = run.repo AND pr.number = run.number) DESC, id DESC"
-    )
+
+def classification(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Row | None:
+    """Return the `CLASSIFICATION` of a PR."""
+    query = f"{CLASSIFICATION} WHERE pr.repo = ? AND pr.number = ?"
     return db.execute(query, (repo, number)).fetchone()
+
+
+def classifications(db: sqlite3.Connection, where: str = "1") -> dict[tuple[str, int], sqlite3.Row]:
+    """Return the `CLASSIFICATION` of each open PR that has one, by `(repo, number)`. `where` is an
+    SQL condition on `run` and `pr`."""
+    rows = texts(db, f"{CLASSIFICATION} WHERE pr.state = 'open' AND {where}")
+    return {(r["repo"], r["number"]): r for r in rows}
 
 
 # The most findings of a run that the next run gets. The schema grows with each. `claude` gets the
@@ -483,13 +537,7 @@ def day_runs(
     yet. The rows with an id over `last_id` are of these runs, so they do not count again.
     """
     start = ts(now - timedelta(days=1))
-    # SQLite reads the large texts before `error` in a row to get to it, so only for a failed run.
-    rows = db.execute(
-        "SELECT id, status, started_at, CASE status WHEN 'failed' THEN error END AS error,"
-        " CASE status WHEN 'failed' THEN system_prompt END AS system_prompt FROM run"
-        " WHERE started_at > ?",
-        (start,),
-    )
+    rows = db.execute(f"SELECT {STATE} FROM run WHERE started_at > ?", (start,))
     old = [r for r in rows if last_id is None or r["id"] <= last_id]
     starts = [r["started_at"] for r in old if not is_outage(r)]
     starts = sorted(starts + [t for t in handed if t > start])

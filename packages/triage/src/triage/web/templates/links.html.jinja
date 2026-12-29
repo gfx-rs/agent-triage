@@ -1,0 +1,23 @@
+{# The macros of `app.LINKS`: each uses its arguments only. #}
+
+{# The logo of GitHub (style.css) as the link to an issue or a PR there. #}
+{% macro github_link(repo, number, url=None) -%}
+<a class="github" href="{{ url or github_url(repo, number) }}" target="_blank" rel="noopener" title="GitHub" aria-label="{{ repo }}#{{ number }} on GitHub"></a>
+{%- endmacro %}
+
+{# A PR: its number and its title go to its page here, the logo to GitHub. #}
+{% macro pr_link(repo, number, title="") -%}
+<a class="pr-link" href="/pr/{{ repo }}/{{ number }}"><span class="pr-ref">{{ repo }}#{{ number }}</span>{% if title %} <span class="pr-title">{{ title }}</span>{% endif %}</a>&nbsp;{{ github_link(repo, number) }}
+{%- endmacro %}
+
+{# A GitHub user, with its avatar. A bot has none: its login can be the login of another user. The
+actors `daemon` and `config` of the audit log are not users. #}
+{% macro user(login, author_class="") -%}
+{% if author_class == "bot" or login in ("daemon", "config") %}{{ login }}{% elif login %}<span class="login"><img src="https://avatars.githubusercontent.com/{{ login | urlencode }}?s=64" alt="">{{ login }}</span>{% endif %}
+{%- endmacro %}
+
+{# A label in its `color` on GitHub, if not None, struck through if `dropped`. app.js shows the
+color. #}
+{% macro chip(label, color, dropped=False) -%}
+<span class="chip{{ ' dropped' if dropped }}"{% if color %} data-color="{{ color }}"{% endif %}>{{ label }}</span>
+{%- endmacro %}

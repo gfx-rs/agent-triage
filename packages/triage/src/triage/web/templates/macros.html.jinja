@@ -1,24 +1,8 @@
 {# Shared parts of pages. #}
 
-{# The logo of GitHub (style.css) as the link to an issue or a PR there. #}
-{% macro github_link(repo, number, url=None) -%}
-<a class="github" href="{{ url or github_url(repo, number) }}" target="_blank" rel="noopener" title="GitHub" aria-label="{{ repo }}#{{ number }} on GitHub"></a>
-{%- endmacro %}
-
-{# A PR: its number and its title go to its page here, the logo to GitHub. #}
-{% macro pr_link(repo, number, title="") -%}
-<a class="pr-link" href="/pr/{{ repo }}/{{ number }}"><span class="pr-ref">{{ repo }}#{{ number }}</span>{% if title %} <span class="pr-title">{{ title }}</span>{% endif %}</a>&nbsp;{{ github_link(repo, number) }}
-{%- endmacro %}
-
 {# An issue or a PR with the `href` of `views.pr_href`: its page here, its page on GitHub or None. #}
 {% macro item_link(x) -%}
 {% if x.href and x.href.startswith("/") %}{{ pr_link(x.repo, x.number) }}{% else %}<span class="pr-ref">{{ x.repo }}#{{ x.number }}</span>{% if x.href %}&nbsp;{{ github_link(x.repo, x.number, x.href) }}{% endif %}{% endif %}
-{%- endmacro %}
-
-{# A GitHub user, with its avatar. A bot has none: its login can be the login of another user. The
-actors `daemon` and `config` of the audit log are not users. #}
-{% macro user(login, author_class="") -%}
-{% if author_class == "bot" or login in ("daemon", "config") %}{{ login }}{% elif login %}<span class="login"><img src="https://avatars.githubusercontent.com/{{ login | urlencode }}?s=64" alt="">{{ login }}</span>{% endif %}
 {%- endmacro %}
 
 {# A reviewer of the config, with a link to its queue for a maintainer. Import it `with context`. #}
@@ -394,15 +378,8 @@ Next: {% if r.next_dispatch is none %}none{% if r.paused %}, paused{% endif %}{%
 {# The fixed text of each label origin. #}
 {% set ORIGIN = {"path": "path", "model": "model", "both": "path + model", "human": "human", "not_human": "not human"} %}
 
-{# A label in its color on GitHub, struck through if `dropped`. `colors` maps a label to its color;
-app.js shows it. #}
-{% macro chip(label, colors, dropped=False) -%}
-{%- set color = colors.get(label_key(label)) -%}
-<span class="chip{{ ' dropped' if dropped }}"{% if color %} data-color="{{ color }}"{% endif %}>{{ label }}</span>
-{%- endmacro %}
-
 {% macro chips(labels, colors) -%}
-<span class="chips">{% for x in labels %}{{ chip(x, colors) }}{% endfor %}</span>
+<span class="chips">{% for x in labels %}{{ chip(x, colors.get(label_key(x))) }}{% endfor %}</span>
 {%- endmacro %}
 
 {# The findings of a run. The place of a finding links to `anchor`, its file in the input of the
@@ -474,7 +451,7 @@ reason. #}
 <tbody role="rowgroup">
 {% for x in rl.labels %}
 <tr role="row">
-<td role="cell" class="head">{{ chip(x.label, colors, dropped=x.dropped) }}{{ sure(x.confidence) }}</td>
+<td role="cell" class="head">{{ chip(x.label, colors.get(label_key(x.label)), dropped=x.dropped) }}{{ sure(x.confidence) }}</td>
 <td role="cell" data-label="Origin">{{ ORIGIN[x.origin] }}</td>
 <td role="cell" data-label="Status">{{ x.status | join(", ") }}</td>
 <td role="cell" data-label="Reason">{{ x.reason or "" }}</td>

@@ -15,7 +15,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from conftest import WRITES
-from triage import activity, assigner, claude, facts, service, store
+from triage import activity, assigner, claude, daemon, facts, service, store
 from triage.config import Config, PathLabel, Repo, Reviewer, Tag, Web
 from triage.web import app as web
 from triage.web import auth, views
@@ -1574,6 +1574,37 @@ def test_header(client, github, db):
         assert f'href="{path}"' in service and client.get(path).status_code == 200, path
 
 
+def test_the_queries_of_a_page_do_not_grow_with_the_prs(client, github, db, monkeypatch):
+    queries = []
+    connect = store.connect
+
+    def traced(path):
+        found = connect(path)
+        found.set_trace_callback(queries.append)
+        return found
+
+    monkeypatch.setattr(store, "connect", traced)
+
+    def count(path: str) -> int:
+        queries.clear()
+        assert client.get(path).status_code == 200
+        return len(queries)
+
+    def counts() -> list[int]:
+        public = [count(p) for p in ("/", "/queues")]
+        log_in(client, github)
+        private = [count(p) for p in ("/status", "/security", "/needs-look", "/activity")]
+        client.cookies.clear()
+        return public + private
+
+    for n in range(1, 13):
+        add_pr(db, n)
+        add_run(db, n)
+        if n == 2:
+            few = counts()
+    assert counts() == few
+
+
 def test_curves(db):
     s = assigner.settings(db) | {"author_floor": 0.5, "author_half": 3, "wait_days": 100}
     for title in ("Size", "Author", "Concurrency", "Wait"):
@@ -2290,8 +2321,11 @@ def test_the_phase_of_a_pr(db, cfg, now):
     add_pr(db, 2, reviews=[by_alice])
     add_pr(db, 3, reviews=[by_alice | {"by": "dan", "state": "APPROVED"}])
     add_assignment(db, 3, "dan", state="reviewed")
-    s = assigner.settings(db)
-    got = [views.review(db, cfg, views.find_pr(db, REPO, n), s, now)["phase"] for n in (1, 2, 3)]
+    s, held = assigner.settings(db), assigner.all_open(db)
+    got = [
+        views.review(cfg, views.find_pr(db, REPO, n), held[REPO, n], s, now)["phase"]
+        for n in (1, 2, 3)
+    ]
     # An approval with no write access does not approve the PR.
     assert got == ["No reviewer", "Waiting for author", "Review requested"]
 
@@ -2827,17 +2861,20 @@ def test_status_shows_the_storage(client, github, db, cfg):
         file.parent.mkdir(parents=True)
         file.write_bytes(b"x" * size)
     log_in(client, github)
+    assert "<b>–</b><span>Git mirrors</span>" in client.get("/status").text
+    add_daemon(db, "2026-12-17T08:00:00Z")
+    daemon.measure(db, cfg)
     page = client.get("/status").text
     assert "<b>3.0 MB</b><span>Git mirrors</span>" in page
     assert "<b>5.0 kB</b><span>docs</span>" in page
-    assert views.storage(cfg)["database"] >= store.path(cfg).stat().st_size > 0
+    assert views.storage(db, cfg)["database"] >= store.path(cfg).stat().st_size > 0
 
 
 def test_only_users_have_an_avatar(client, github, db):
     log_in(client, github)
     page = client.get("/audit").text
     assert user("alice") in page and 'data-label="Actor">config<' in page
-    macro = client.app.app.state.templates.get_template("macros.html.jinja").module.user
+    macro = client.app.app.state.templates.globals["user"]
     assert 'src="https://avatars.githubusercontent.com/a%22%3Eb?s=64"' in macro('a">b')
     assert macro(None) == "" and macro("renovate", "bot") == "renovate"
 

@@ -6,6 +6,7 @@ the two OAuth calls.
 """
 
 import contextlib
+import functools
 import ipaddress
 import json
 import re
@@ -69,6 +70,9 @@ HIDDEN = {"Cc", "Cf", "Co", "Cs", "Zl", "Zp"}
 # A setting value of the form: at most 9 digits before and after the point.
 NUMBER = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9})?")
 NOT_NUMBER = "The value must be a number such as 3 or 0.5"
+
+# The macros of `links.html.jinja`. A page has hundreds of each.
+LINKS = ("github_link", "pr_link", "user", "chip")
 
 # The access of a route. Names, not strings, in `ROUTES`: a typo fails at import, not open.
 ALL = "all"
@@ -164,9 +168,13 @@ def plain(value):
         return ""
     if isinstance(value, Markup):
         return value
+    text = str(value)
+    # No character of `HIDDEN` is printable.
+    if text.isprintable():
+        return text
     return "".join(
         f"\\u{{{ord(c):04x}}}" if c not in "\n\t" and unicodedata.category(c) in HIDDEN else c
-        for c in str(value)
+        for c in text
     )
 
 
@@ -313,6 +321,9 @@ def templates() -> jinja2.Environment:
     env.filters["until"] = until
     env.globals["label_key"] = config.label_key
     env.globals["plural"] = views.plural
+    links = env.get_template("links.html.jinja").module
+    for name in LINKS:
+        env.globals[name] = functools.lru_cache(maxsize=4096)(getattr(links, name))
     return env
 
 
@@ -459,7 +470,8 @@ def pr_views(page: Page, row, run, now: datetime) -> tuple[dict, dict | None]:
     classification."""
     settings = assigner.settings(page.db)
     entry = views.weigh(page.db, page.cfg, row, run, settings, now)
-    review = views.review(page.db, page.cfg, row, settings, now)
+    held = assigner.open_assignments(page.db, row["repo"], row["number"])
+    review = views.review(page.cfg, row, held, settings, now)
     public = views.public_pr(row, run, entry, page.cfg, review)
     private = None
     if page.maintainer:
@@ -772,7 +784,7 @@ def status(page: Page) -> Response:
         "status.html.jinja",
         system=system,
         jobs=views.daemon_jobs(page.db, page.cfg, daemon, system, boards, now),
-        storage=views.storage(page.cfg),
+        storage=views.storage(page.db, page.cfg),
     )
 
 

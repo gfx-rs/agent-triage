@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import empty, assignment_actions, review_badges, refresh, reviewer, lines, pr_link, soon, in_hours, user with context %}
+{% from "macros.html.jinja" import empty, assignment_actions, review_badges, refresh, reviewer, lines, soon, in_hours with context %}
 {% block title %}{{ "My queue" if me.login == maintainer else me.login ~ "'s queue" }}{% endblock %}
 {% block fresh %}<p class="fresh">{{ refresh(fresh) }}</p>{% endblock %}
 {% block main %}

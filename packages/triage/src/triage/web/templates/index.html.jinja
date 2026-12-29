@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import pr_link, run_link, error_text, run_request, empty, chips, phase_badge, review_badges, rounded, share, source_cell, freshness, reviewer, user with context %}
+{% from "macros.html.jinja" import run_link, error_text, run_request, empty, chips, phase_badge, review_badges, rounded, share, source_cell, freshness, reviewer with context %}
 {% block fresh %}<p class="fresh">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</p>{% endblock %}
 {% block main %}
 <h1>Open PRs</h1>
@@ -23,7 +23,7 @@
 {% for p in items %}
 <tr role="row" data-state="{{ p.phase }}">
 <td role="cell" class="head title">{{ pr_link(p.repo, p.number, p.title) }}{% if p.labels %}<div>{{ chips(p.labels, colors.get(p.repo, {})) }}</div>{% endif %}</td>
-<td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}{% if p.text and p.text.authorship %}<div class="muted">{{ p.text.authorship }}</div>{% endif %}</td>
+<td role="cell" data-label="Author">{{ user(p.author, p.author_class) }}{% if p.authorship %}<div class="muted">{{ p.authorship }}</div>{% endif %}</td>
 {{ source_cell(p.lines.Source) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
 <td role="cell" data-label="Review">{% set phase = phase_badge(p.phase, p.reviewers) %}{% if phase %}<div>{{ phase }}</div>{% endif %}{% for a in p.reviewers %}<div>{{ reviewer(a.login) }} {{ review_badges(a) }}</div>{% endfor %}{% for x in p.assignees if x | lower not in p.reviewers | map(attribute="login") | map("lower") | list %}<div>{{ user(x) }} <span class="badge">Assignee</span></div>{% endfor %}</td>

@@ -1,5 +1,6 @@
 """Loading of `config/triage.toml`. See DESIGN.md, "Config"."""
 
+import functools
 import tomllib
 import zoneinfo
 from dataclasses import dataclass, field
@@ -59,6 +60,7 @@ FORBIDDEN_LABELS = (
 DESCRIPTION_CHARS = 100
 
 
+@functools.lru_cache(maxsize=4096)
 def label_key(label: str) -> str:
     """Return the form of a label for a compare: casefolded, with each run of spaces as one."""
     return " ".join(label.split()).casefold()

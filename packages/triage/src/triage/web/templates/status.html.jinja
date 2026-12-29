@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import JOB, ago, soon, login_warning, run_link, pr_link, day_runs_bar with context %}
+{% from "macros.html.jinja" import JOB, ago, soon, login_warning, run_link, day_runs_bar with context %}
 {% block title %}Service{% endblock %}
 {% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block main %}
@@ -90,8 +90,8 @@
 <h2>Storage</h2>
 <div class="stats">
 <div class="stat"><b>{{ storage.database | filesizeformat }}</b><span>database</span></div>
-<div class="stat"><b>{{ storage.git | filesizeformat }}</b><span>Git mirrors</span></div>
-<div class="stat"><b>{{ storage.docs | filesizeformat }}</b><span>docs</span></div>
+<div class="stat"><b>{{ storage.git | filesizeformat if storage.git is not none else "–" }}</b><span>Git mirrors</span></div>
+<div class="stat"><b>{{ storage.docs | filesizeformat if storage.docs is not none else "–" }}</b><span>docs</span></div>
 <div class="stat"><b>{{ storage.free | filesizeformat }}</b><span>free on the disk</span></div>
 </div>
 </section>

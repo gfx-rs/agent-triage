@@ -1,12 +1,12 @@
 """The pool of PRs that a dispatch can give, and the "needs a human look" list."""
 
-import json
 import sqlite3
+from collections import Counter
 from datetime import datetime, timedelta
 
 from .. import store
 from .priority import priority
-from .tables import find_pr_row, find_reviewer_row, open_assignments, settings
+from .tables import all_open, find_pr_row, find_reviewer_row, open_assignments, settings
 
 # How long an open review request of a person keeps a PR out of the pool, if the reviewer inherits
 # assignments.
@@ -26,16 +26,26 @@ def rank(db: sqlite3.Connection, pr) -> int:
     return before + 1
 
 
+def ranks(prs) -> dict[tuple[str, int], int]:
+    """The `rank` of each of `prs`, all the open PRs, by `(repo, number)`."""
+    before, out = Counter(), {}
+    for pr in sorted(prs, key=lambda p: (p["ready_at"], p["number"])):
+        author = pr["repo"], pr["author"].lower()
+        out[pr["repo"], pr["number"]] = before[author] + 1
+        before[author] += not pr["draft"]
+    return out
+
+
 def human_requests(pr) -> list[dict]:
     """The review requests of the PR that a person made, oldest first. An entry with no `human` flag
     is of a person."""
-    return [q for q in json.loads(pr["requests"]) if q.get("human", True)]
+    return [q for q in store.loads(pr["requests"]) if q.get("human", True)]
 
 
 def decisions(pr, cfg) -> list[tuple]:
     """Each reviewer of the config, less the author, that has a review of the PR other than a
     `COMMENTED` one, with the newest such review."""
-    newest = {x["by"].lower(): x for x in json.loads(pr["reviews"]) if x["state"] != "COMMENTED"}
+    newest = {x["by"].lower(): x for x in store.loads(pr["reviews"]) if x["state"] != "COMMENTED"}
     newest.pop(pr["author"].lower(), None)
     return [(r, newest[r.login.lower()]) for r in cfg.reviewers if r.login.lower() in newest]
 
@@ -73,20 +83,20 @@ def waits_on_author(pr, cfg, s: dict, now: datetime) -> str | None:
     return None
 
 
-def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
-    """`(reason, None)` for the first pool rule that the PR fails, else `(None, entry)`."""
+def check(db, cfg, pr, run, assignments, rank: int, s: dict, now: datetime) -> tuple:
+    """`(reason, None)` for the first pool rule that the PR fails, else `(None, entry)`.
+
+    `run` is its classification, and `assignments` its open ones.
+    """
     if pr["state"] != "open":
         return f"PR is {pr['state']}", None
     if pr["draft"]:
         return "PR is a draft", None
-    run = store.classification(db, pr["repo"], pr["number"])
     if run is None:
         return "no ok run", None
     approved = approvals(pr, cfg)
     held = [
-        a
-        for a in open_assignments(db, pr["repo"], pr["number"])
-        if a["state"] != "reviewed" or a["reviewer"].lower() not in approved
+        a for a in assignments if a["state"] != "reviewed" or a["reviewer"].lower() not in approved
     ]
     if held:
         return f"{held[0]['state']} assignment of {held[0]['reviewer']}", None
@@ -101,7 +111,7 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
         r = cfg.is_reviewer(q["reviewer"]) and find_reviewer_row(db, q["reviewer"])
         if r and r["inherit_assignments"] and new and q.get("open", True):
             return f"review requested from {q['reviewer']} at {q['at']}", None
-    entry = priority(pr, run, s, now, rank(db, pr), cfg)
+    entry = priority(pr, run, s, now, rank, cfg)
     if s[f"share_{entry['category']}"] <= 0:
         return "the share of its category is 0", None
     if approved:
@@ -129,8 +139,11 @@ def scan(db: sqlite3.Connection, cfg, now: datetime, reviewer: str | None = None
     s = settings(db)
     write = reviewer is None or cfg.reviewer(reviewer).write
     entries, excluded = [], []
-    for pr in (p for p in store.open_prs(db, cfg) if not p["draft"]):
-        reason, entry = check(db, cfg, pr, s, now)
+    prs = store.open_prs(db, cfg)
+    runs, assignments, rank_of = store.classifications(db), all_open(db), ranks(prs)
+    for pr in (p for p in prs if not p["draft"]):
+        key = pr["repo"], pr["number"]
+        reason, entry = check(db, cfg, pr, runs.get(key), assignments[key], rank_of[key], s, now)
         if reason is None and reviewer is not None and pr["author"].lower() == reviewer.lower():
             reason = "own PR"
         if reason is None and reviewer is not None and is_blocked(db, pr, reviewer):
@@ -154,7 +167,8 @@ def pool_reason(db: sqlite3.Connection, cfg, repo: str, number: int, now: dateti
     pr = find_pr_row(db, repo, number)
     if pr is None:
         return "no PR facts"
-    return check(db, cfg, pr, settings(db), now)[0]
+    run, held = store.classification(db, repo, number), open_assignments(db, repo, number)
+    return check(db, cfg, pr, run, held, rank(db, pr), settings(db), now)[0]
 
 
 def needs_look(db: sqlite3.Connection, cfg, now: datetime) -> list[dict]:
@@ -164,20 +178,23 @@ def needs_look(db: sqlite3.Connection, cfg, now: datetime) -> list[dict]:
     and `text`: the quote, or the error of the last failed run. A failed run counts if
     `triage.store.is_failure` counts it at `now`.
     """
+    on_head = "run.head_sha = pr.head_sha"
+    hostile = store.classifications(
+        db, f"{on_head} AND json_extract(run.output, '$.injection.verdict')"
+    )
+    runs = store.open_runs(db, on_head)
+    failed = {}
+    for key, found in runs.items():
+        counted = [r for r in found if store.is_failure(r, now)]
+        if len(counted) >= cfg.max_failures and not any(r["status"] == "ok" for r in found):
+            failed[key] = counted[-1]
     out = []
-    for pr in store.open_prs(db, cfg):
+    for pr in store.open_prs(db, cfg) if hostile or failed else ():
+        key = pr["repo"], pr["number"]
         item = {"repo": pr["repo"], "number": pr["number"], "title": pr["title"], "url": pr["url"]}
-        run = store.classification(db, pr["repo"], pr["number"])
-        if run is not None and run["head_sha"] == pr["head_sha"]:
-            injection = json.loads(run["output"])["injection"]
-            if injection["verdict"]:
-                text = injection["quote"]
-                out.append(item | {"kind": "injection", "run_id": run["id"], "text": text})
-                continue
-        runs = store.runs(db, pr["repo"], pr["number"])
-        on_head = [r for r in runs if r["head_sha"] == pr["head_sha"]]
-        failed = [r for r in on_head if store.is_failure(r, now)]
-        if len(failed) >= cfg.max_failures and not any(r["status"] == "ok" for r in on_head):
-            last = failed[-1]
-            out.append(item | {"kind": "failures", "run_id": last["id"], "text": last["error"]})
+        if run := hostile.get(key):
+            text = store.loads(run["output"])["injection"]["quote"]
+            out.append(item | {"kind": "injection", "run_id": run["id"], "text": text})
+        elif run := failed.get(key):
+            out.append(item | {"kind": "failures", "run_id": run["id"], "text": run["error"]})
     return out

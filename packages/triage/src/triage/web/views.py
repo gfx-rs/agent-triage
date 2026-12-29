@@ -6,16 +6,14 @@ The result of another function can hold private model text. The functions read `
 `run.labels` with defaults, as rows from older code can lack newer keys.
 """
 
-import contextlib
 import functools
 import json
-import os
 import re
 import shutil
 import sqlite3
 import zoneinfo
+from collections.abc import Container
 from datetime import datetime, time, timedelta
-from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -244,28 +242,24 @@ def label_colors(db) -> dict[str, dict[str, str]]:
     return out
 
 
-def review(db, cfg: Config, pr, settings: dict, now: datetime) -> dict:
+def review(cfg: Config, pr, assignments, settings: dict, now: datetime) -> dict:
     """The `reviewers` of a PR and its `phase`.
 
-    The `reviewers` are those of the open assignments, each with its `review_status`, then the
-    `other_reviews`. The `phase` is the first of `PHASES` that an open assignment is in. With no
+    The `reviewers` are those of `assignments`, the open ones, each with its `review_status`, then
+    the `other_reviews`. The `phase` is the first of `PHASES` that an open assignment is in. With no
     assignment, it is "Waiting for author", "Approved" or "No reviewer". An approval with no write
     access alone does not make a PR "Approved".
     """
-    rows = db.execute(
-        "SELECT * FROM assignment WHERE repo = ? AND number = ? AND state != 'ended' ORDER BY id",
-        (pr["repo"], pr["number"]),
-    ).fetchall()
-    found = [{"login": a["reviewer"]} | review_status(pr, a) for a in rows]
-    others = other_reviews(cfg, pr, rows)
+    found = [{"login": a["reviewer"]} | review_status(pr, a) for a in assignments]
+    others = other_reviews(cfg, pr, assignments)
 
     def write(logins) -> bool:
         return any(getattr(cfg.reviewer(x), "write", False) for x in logins if x)
 
-    if rows:
+    if assignments:
         phase = min((r["phase"] for r in found), key=PHASES.index)
         if phase == "Approved" and not write(
-            x for a in rows for x in (a["reviewer"], a["other_reviewer"])
+            x for a in assignments for x in (a["reviewer"], a["other_reviewer"])
         ):
             phase = PHASES[0]
     elif assigner.waits_on_author(pr, cfg, settings, now):
@@ -303,7 +297,7 @@ def newest_review(pr, login: str) -> dict:
     GitHub, a comment does not replace an approval or a request for changes. `new_commits`: the PR
     has commits after the review. `phase` is the phase that the review gives the PR.
     """
-    own = [x for x in json.loads(pr["reviews"]) if x["by"].lower() == login.lower()]
+    own = [x for x in store.loads(pr["reviews"]) if x["by"].lower() == login.lower()]
     states = [x["state"] for x in own if x["state"] != "COMMENTED"]
     status = REVIEW_STATES.get(states[-1] if states else "COMMENTED", "Commented") if own else None
     head = own[-1].get("head") if own else None
@@ -331,7 +325,7 @@ def other_reviews(cfg: Config, pr, assignments) -> list[dict]:
     """The login and the `newest_review` of each reviewer of the config that reviewed the PR and has
     none of `assignments`, its open ones. The author of the PR is not in it.
     """
-    by = {x["by"].lower() for x in json.loads(pr["reviews"])}
+    by = {x["by"].lower() for x in store.loads(pr["reviews"])}
     by -= {pr["author"].lower(), *(a["reviewer"].lower() for a in assignments)}
     return [
         {"login": r.login} | newest_review(pr, r.login)
@@ -420,9 +414,10 @@ def public_pr(
     entry: dict | None,
     cfg: Config,
     review: dict | None = None,
+    detail: bool = True,
 ) -> dict:
     """The public view of a PR: GitHub facts, fixed values, `public_review`, `public_text` and
-    `public_labels`, in a new dict.
+    `public_labels`, in a new dict. With no `detail`, it has the `authorship` in place of these 3.
 
     `text` is None if the run is not `described`. `label_table` is for the PR page. `labels` are the
     free tags and the path labels of the config that the run holds, less the path labels that the
@@ -443,12 +438,12 @@ def public_pr(
         "lines": changed_lines(pr),
         "ready_at": str(pr["ready_at"]),
         "updated_at": str(pr["updated_at"]),
-        "assignees": [str(x["login"]) for x in json.loads(pr["assignees"])],
+        "assignees": [str(x["login"]) for x in store.loads(pr["assignees"])],
         "reviewers": [],
         "phase": None,
         "classified": False,
     }
-    output = json.loads(run["output"]) if run is not None and entry is not None else None
+    output = store.loads(run["output"]) if run is not None and entry is not None else None
     hidden = output is None or output["injection"]["verdict"] is not False
     if view["draft"] or not hidden:
         view["reviewers"] = [
@@ -463,18 +458,24 @@ def public_pr(
         return view
     free, paths = _config_labels(cfg, view["repo"])
     tags = {t.get("label") for t in output.get("tags", []) if isinstance(t, dict)}
-    found = json.loads(run["labels"] or "{}")
+    found = store.loads(run["labels"] or "{}")
     by_path = [x for x in found.get("by_path", []) if x not in found.get("dropped", [])]
     view.update(
         {
             "classified": True,
             "phase": review and str(review["phase"]),
-            "review": public_review(cfg, pr, run, output["findings"]),
-            "text": public_text(output) if run["described"] else None,
             "labels": sorted({x for x in by_path if x in paths} | {x for x in tags if x in free}),
-            "label_table": public_labels(pr, run, cfg),
         }
     )
+    if detail:
+        view |= {
+            "review": public_review(cfg, pr, run, output["findings"]),
+            "text": public_text(output) if run["described"] else None,
+            "label_table": public_labels(pr, run, cfg),
+        }
+    else:
+        told = run["described"]
+        view["authorship"] = AUTHORSHIP.get(output["authorship"]["value"]) if told else None
     return view | priority_view(entry)
 
 
@@ -586,18 +587,28 @@ def find_pr(db, repo: str, number: int) -> sqlite3.Row | None:
     return db.execute("SELECT * FROM pr WHERE repo = ? AND number = ?", (repo, number)).fetchone()
 
 
-def index(db, cfg: Config, settings: dict, now: datetime) -> tuple[list[dict], list[dict]]:
-    """The public view of each open PR of the config, in two groups.
+def index(
+    db, cfg: Config, settings: dict, now: datetime, only: Container | None = None
+) -> tuple[list[dict], list[dict]]:
+    """The public view with no detail of each open PR of the config, in two groups. With `only`, of
+    the PRs of these `(repo, number)`.
 
     The first group holds each PR that `public_pr` classifies, by category in the order of
     `CATEGORIES`, then highest weight first. The second group holds each other open PR, newest
     `ready_at` first.
     """
     classified, others = [], []
-    for pr in sorted(store.open_prs(db, cfg), key=lambda p: p["ready_at"], reverse=True):
-        run = store.classification(db, pr["repo"], pr["number"])
-        entry = weigh(db, cfg, pr, run, settings, now)
-        view = public_pr(pr, run, entry, cfg, review(db, cfg, pr, settings, now))
+    prs = store.open_prs(db, cfg)
+    runs, assignments = store.classifications(db), assigner.all_open(db)
+    ranks = assigner.ranks(prs)
+    for pr in sorted(prs, key=lambda p: p["ready_at"], reverse=True):
+        key = pr["repo"], pr["number"]
+        if only is not None and key not in only:
+            continue
+        run = runs.get(key)
+        entry = run and assigner.priority(pr, run, settings, now, ranks[key], cfg)
+        reviews = review(cfg, pr, assignments[key], settings, now)
+        view = public_pr(pr, run, entry, cfg, reviews, detail=False)
         (classified if view["classified"] else others).append(view)
     order = list(CATEGORIES.values())
     classified.sort(key=lambda v: (order.index(v["category"]), -v["weight"]))
@@ -1281,7 +1292,7 @@ def public_boards(db, cfg: Config, now: datetime) -> list[dict]:
 
     A PR whose `public_pr` names no reviewer is not in them, and no count includes it.
     """
-    classified, others = index(db, cfg, assigner.settings(db), now)
+    classified, others = index(db, cfg, assigner.settings(db), now, only=assigner.all_open(db))
     shown = {(v["repo"], v["number"]) for v in classified + others if v["reviewers"]}
     out = []
     for r in assigner.reviewers(db, cfg):
@@ -1307,8 +1318,9 @@ def system(db, cfg: Config, now: datetime) -> dict:
     requests = store.requests(db)
     hours = assigner.settings(db)["retriage_hours"]
     due = 0
+    runs = store.open_runs(db)
     for pr in store.open_prs(db, cfg):
-        found = store.runs(db, pr["repo"], pr["number"])
+        found = runs[pr["repo"], pr["number"]]
         trigger, _ = store.run_state(pr, found, cfg, hours, now)
         asked = (pr["repo"], pr["number"]) in requests
         due += bool(trigger or (asked and not any(r["status"] == "running" for r in found)))
@@ -1423,25 +1435,17 @@ def daemon_jobs(db, cfg: Config, status: dict, system: dict, boards: list[dict],
     return jobs
 
 
-def storage(cfg: Config) -> dict[str, int]:
-    """The bytes of the database, the Git mirrors and the docs in `var`, and of its free disk."""
-
-    def size(path: Path) -> int:
-        total = 0
-        for folder, _, names in os.walk(path):
-            for name in names:
-                # The daemon can delete a file during the walk.
-                with contextlib.suppress(FileNotFoundError):
-                    total += os.lstat(os.path.join(folder, name)).st_size
-        return total
-
+def storage(db, cfg: Config) -> dict[str, int | None]:
+    """The bytes of the database, of the Git mirrors and the docs as `daemon.measure` stored them,
+    and of the free disk."""
+    row = db.execute("SELECT git_bytes, docs_bytes FROM daemon").fetchone()
     # On a server, the path is a link to a file in another directory.
     db = store.path(cfg).resolve()
     return {
         # Also the WAL files of SQLite.
         "database": sum(p.stat().st_size for p in db.parent.glob(f"{db.name}*")),
-        "git": size(cfg.var / "git"),
-        "docs": size(cfg.var / "docs"),
+        "git": row and row["git_bytes"],
+        "docs": row and row["docs_bytes"],
         "free": shutil.disk_usage(cfg.var).free,
     }
 
@@ -1549,14 +1553,14 @@ def security(db, cfg: Config) -> list[dict]:
     """Open PRs whose classification has a security verdict, with the reason and the reach. The
     ones that web content can reach go first."""
     out = []
+    runs = store.classifications(db, "json_extract(run.output, '$.security.verdict')")
     for pr in store.open_prs(db, cfg):
-        run = store.classification(db, pr["repo"], pr["number"])
+        run = runs.get((pr["repo"], pr["number"]))
         if run is None:
             continue
-        found = json.loads(run["output"])["security"]
-        if found["verdict"]:
-            item = {"run_id": run["id"], "reason": found["reason"], "reach": found.get("reach")}
-            out.append(_item(pr) | item)
+        found = store.loads(run["output"])["security"]
+        item = {"run_id": run["id"], "reason": found["reason"], "reach": found.get("reach")}
+        out.append(_item(pr) | item)
     return sorted(out, key=lambda i: i["reach"] != "web")
 
 

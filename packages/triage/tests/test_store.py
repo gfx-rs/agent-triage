@@ -34,11 +34,16 @@ def test_an_old_database_gets_the_later_columns_and_the_version(db):
     add_pr(db)
     for name in ("size_test", "additions", "committed_at"):
         db.execute(f"ALTER TABLE pr DROP COLUMN {name}")
-    db.execute("INSERT INTO daemon VALUES (1, 'x', 'x', 'sleep', NULL, '[\"docs\"]', NULL, NULL)")
-    db.execute("ALTER TABLE daemon DROP COLUMN login_ends")
+    db.execute(
+        "INSERT INTO daemon (id, started_at, at, step, failed)"
+        " VALUES (1, 'x', 'x', 'sleep', '[\"docs\"]')"
+    )
+    late = {"login_ends", "git_bytes", "docs_bytes"}
+    for name in late:
+        db.execute(f"ALTER TABLE daemon DROP COLUMN {name}")
     db.execute("PRAGMA user_version = 0")
     store.init(db)
-    assert "login_ends" in {c["name"] for c in db.execute("PRAGMA table_info(daemon)")}
+    assert late <= {c["name"] for c in db.execute("PRAGMA table_info(daemon)")}
     assert db.execute("SELECT * FROM daemon").fetchone() is None
     row = pr_row(db)
     assert row["size_test"] is None and row["additions"] is None and row["committed_at"] is None
@@ -93,6 +98,9 @@ def test_times():
     assert store.ts(NOW) == "2026-12-17T12:00:00Z"
     assert store.ts(NOW.astimezone(ZoneInfo("Asia/Tokyo"))) == "2026-12-17T12:00:00Z"
     assert store.parse("2026-12-17T12:00:00Z") == NOW
+    for text in ("2026-12-17", "2026-12-17T12:00:00", "2026-12-17T12:00+00:00Z", "x" * 20):
+        with pytest.raises(ValueError):
+            store.parse(text)
     with pytest.raises(ValueError):
         store.parse("2026-12-17T12:00:00+01:00")
 

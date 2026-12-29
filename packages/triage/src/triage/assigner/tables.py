@@ -4,6 +4,7 @@ import json
 import math
 import sqlite3
 import zoneinfo
+from collections import defaultdict
 from dataclasses import dataclass
 
 from .. import store
@@ -382,6 +383,14 @@ def open_assignments(db: sqlite3.Connection, repo: str, number: int) -> list[sql
         "SELECT * FROM assignment WHERE repo = ? AND number = ? AND state != 'ended' ORDER BY id",
         (repo, number),
     ).fetchall()
+
+
+def all_open(db: sqlite3.Connection) -> dict[tuple[str, int], list[sqlite3.Row]]:
+    """The `open_assignments` of each PR, by `(repo, number)`. A PR with none has an empty list."""
+    out = defaultdict(list)
+    for a in db.execute("SELECT * FROM assignment WHERE state != 'ended' ORDER BY id"):
+        out[a["repo"], a["number"]].append(a)
+    return out
 
 
 def find_pr_row(db: sqlite3.Connection, repo: str, number: int) -> sqlite3.Row | None:

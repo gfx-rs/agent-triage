@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from triage import assigner
+from triage import assigner, store
 
 
 def reason(db, cfg, number, now):
@@ -143,6 +143,17 @@ def test_new_commits_after_changes_requested(db, cfg, add_pr, add_run, now):
     assert reason(db, cfg, 1, now) == waits + late["at"]
     assigner.set_settings(db, {"new_commits_days": 0}, "alice")
     assert reason(db, cfg, 1, now) is None
+
+
+def test_ranks_gives_the_rank_of_each_pr(db, cfg, add_pr):
+    for n, (author, day, draft) in enumerate(
+        [("bob", 3, 0), ("Bob", 1, 0), ("bob", 2, 1), ("bob", 3, 0), ("ann", 2, 0)], 1
+    ):
+        add_pr(n, author=author, ready_at=f"2026-12-0{day}T00:00:00Z", draft=draft)
+    prs = store.open_prs(db, cfg)
+    ranks = assigner.ranks(prs)
+    assert ranks == {(p["repo"], p["number"]): assigner.rank(db, p) for p in prs}
+    assert list(ranks.values()).count(1) == 2
 
 
 def test_needs_look(db, cfg, add_pr, add_run, now):

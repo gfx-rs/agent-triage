@@ -1,6 +1,5 @@
 """The priority weight of a PR, with each factor and its inputs."""
 
-import json
 from datetime import datetime
 
 from .. import store
@@ -27,7 +26,7 @@ def human_values(pr, cfg) -> dict[str, str]:
     """
     repo = _repo(pr, cfg)
     fields = {label_key(t.label): t.field for t in (repo.tags if repo else []) if t.field}
-    keys = [label_key(x["name"]) for x in json.loads(pr["labels"]) if x["human"]]
+    keys = [label_key(x["name"]) for x in store.loads(pr["labels"]) if x["human"]]
     found = {fields[k] for k in keys if k in fields}
     out = {}
     for field in ("type.enhancement", "type.bug", "webgpu.false", "webgpu.true"):
@@ -66,7 +65,7 @@ def priority(pr, run, settings: dict, now: datetime, rank: int, cfg) -> dict:
     no impact from a human label, the config or the model, a PR that is not of a maintainer gets a
     WebGPU category.
     """
-    output = json.loads(run["output"])
+    output = store.loads(run["output"])
     model = {"type": output["type"]["value"]}
     repo = _repo(pr, cfg)
     if repo and repo.impact:

@@ -525,6 +525,10 @@ or secondary content is in a closed `<details>`.
   and only its SHA-256 is stored. `GET /api/pr/{owner}/{name}/{number}` gives the public view and,
   for a maintainer, `private`. Its texts are hostile: the reader must escape them.
 - Rate limits are by client IP, for the login and for visitors, not for maintainers.
+- The server has one slow CPU, so a page must stay cheap. It reads the open PRs, their runs and their
+  assignments with one query each, never one query a PR. It does no work that grows with `var/`: the
+  daemon stores the sizes of the folders. The macros of `app.LINKS` and the parsed JSON of
+  `store.loads` are kept in memory, by their arguments only.
 
 ### Public view
 

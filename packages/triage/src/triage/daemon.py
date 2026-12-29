@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import math
+import os
 import sqlite3
 import threading
 import time
@@ -11,6 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from . import activity, assigner, classify, claude, docs, facts, github, store, usage
 from .config import MAX_CONCURRENT_RUNS, Config
@@ -441,6 +443,24 @@ def read_login(db: sqlite3.Connection) -> None:
         log.warning("the end of the Claude login is not known: %s", type(e).__name__)
 
 
+def folder_size(path: Path) -> int:
+    """The bytes of the files in a folder; 0 if it does not exist."""
+    total = 0
+    for folder, _, names in os.walk(path):
+        for name in names:
+            # git can delete a file during the walk.
+            with contextlib.suppress(FileNotFoundError):
+                total += os.lstat(os.path.join(folder, name)).st_size
+    return total
+
+
+def measure(db: sqlite3.Connection, cfg: Config) -> None:
+    """Store the sizes of the folders that `/status` shows. The walk is too slow for a request."""
+    sizes = folder_size(cfg.var / "git"), folder_size(cfg.var / "docs")
+    with store.write(db):
+        db.execute("UPDATE daemon SET git_bytes = ?, docs_bytes = ?", sizes)
+
+
 def daemon(
     db: sqlite3.Connection,
     cfg: Config,
@@ -502,6 +522,7 @@ def daemon(
                 activity.step("Read the Claude usage")
                 read_usage(False)
                 read_login(db)
+                measure(db, cfg)
                 # No run is in flight here. A run can stay `running` if the write of its end failed.
                 interrupt(db)
                 facts.refresh(db, cfg, client, store.now())
