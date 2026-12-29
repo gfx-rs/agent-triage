@@ -305,20 +305,21 @@ function live() {
     known = page.body.dataset.changes;
     let all = updateRows(page);
     for (const [region, fresh] of pairs) {
-      if (inUse(region)) {
-        all = false;
-        continue;
-      }
-      swap(region, fresh);
       localTimes(fresh);
       labelColors(fresh);
+      for (const block of fresh.querySelectorAll("details.block")) {
+        block.open = document.getElementById(block.id)?.open ?? block.open;
+      }
+      if (region.isEqualNode(fresh)) continue;
+      if (inUse(region)) all = false;
+      else swap(region, fresh);
     }
     if (all) updated = clock();
     show();
   }
 }
 
-/** Puts `fresh` in place of `old`. A link or button that both have keeps the focus. */
+/** Puts `fresh` in place of `old`. A link, button or `<summary>` that both have keeps the focus. */
 function swap(old, fresh) {
   const focus = old.contains(document.activeElement) ? document.activeElement : null;
   old.replaceWith(fresh);
@@ -327,7 +328,8 @@ function swap(old, fresh) {
     x.href === focus.href &&
     x.dataset.act === focus.dataset.act &&
     x.dataset.dispatch === focus.dataset.dispatch &&
-    (x.href || x.textContent === focus.textContent);
+    x.parentNode.id === focus.parentNode.id &&
+    (x.href || x.matches("summary") || x.textContent === focus.textContent);
   const twin = [...fresh.querySelectorAll(focus.localName)].find(same);
   twin?.focus({ preventScroll: true });
 }
@@ -448,19 +450,19 @@ function logFilter(log) {
   return hide;
 }
 
-/** True if the user works in `region`: it has the focus in a field, a pressed button, an open
-    `<details>`, a choice that is not sent, selected text, or a change that waits for its second click
-    or its answer, or that failed. The focus stays on a link after a click on it, so it does not
-    count. */
+/** True if the user works in `region`: it has the focus in a field, a pressed button, an open menu
+    or text that is cut, a choice that is not sent, selected text, or a change that waits for its
+    second click or its answer, or that failed. The focus stays on a link, a button or the `<summary>`
+    of a block after a click on it, so it does not count. */
 function inUse(region) {
   const selection = getSelection();
   const focus = document.activeElement;
   const chosen = (x) => x.value !== (x.querySelector("[selected]") ?? x.options[0])?.value;
   return (
-    (region.contains(focus) && !focus.matches("a, button")) ||
+    (region.contains(focus) && !focus.matches("a, button, .block > summary")) ||
     [...region.querySelectorAll("select:not(details select)")].some(chosen) ||
     region.querySelector(
-      "details[open], a:active, button:active, button.confirm, [data-act]:disabled, .act-error:not(:empty)",
+      "details[open]:not(.block), a:active, button:active, button.confirm, [data-act]:disabled, .act-error:not(:empty)",
     ) !== null ||
     (!selection.isCollapsed && selection.containsNode(region, true))
   );

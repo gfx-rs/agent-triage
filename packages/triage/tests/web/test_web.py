@@ -2375,7 +2375,9 @@ def test_live_regions_are_on_maintainer_pages_only(client, github, db):
         "/queue": ["read", "count", "fill", "next", "assignments"],
     }
     live["/queue/Bob"] = live["/queue"]
-    live[f"/pr/{REPO}/1"] = ["read", "meta", "reviewers", "run-state", "runs"]
+    live[f"/pr/{REPO}/1"] = [
+        *("read", "title", "meta", "summary", "reviewers", "review", "run-state", "runs", "history")
+    ]
     for path, names in live.items():
         assert re.findall(r'data-live="([^"]+)"', client.get(path).text) == names, path
 
@@ -2823,7 +2825,7 @@ def test_maintainer_pr_page(client, github, db):
     heads = [h.strip() for h in re.findall(r"<h2>([^<]+)<", page)]
     assert heads == ["Reviewer", "Priority", "Runs"]
     parts = (
-        r'<h2>(\w+)|<details class="block"(?: id="findings")?( open)?>\s*<summary>([A-Za-z ]+)'
+        r'<h2>(\w+)|<details class="block"(?: id="\w+")?( open)?>\s*<summary>([A-Za-z ]+)'
         r'|<p class="(meta|summary)"'
     )
     mine = re.findall(parts, page)

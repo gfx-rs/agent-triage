@@ -3,16 +3,19 @@
 {% block title %}{{ pr.repo }}#{{ pr.number }}{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh([fresh]) }}{% else %}{{ freshness(fresh) }}{% endif %}</p>{% endblock %}
 {% block main %}
+{% macro live(name) %}{% if private %} data-live="{{ name }}"{% endif %}{% endmacro %}
 <p class="muted pr-ref">{{ pr.repo }}#{{ pr.number }}</p>
-<h1>{{ pr.title }}&nbsp;{{ github_link(pr.repo, pr.number) }}</h1>
+<h1{{ live("title") }}>{{ pr.title }}&nbsp;{{ github_link(pr.repo, pr.number) }}</h1>
 {% set said = private.said if private else pr.text %}
 {% set review = private.review if private else pr.review %}
 {% set labels = private.labels if private else pr.label_table %}
 {% set entry = private.entry if private else pr if pr.classified %}
 {% set phase = phase_badge(pr.phase, pr.reviewers) %}
-<p class="meta"{% if private %} data-live="meta"{% endif %}>{{ user(pr.author, pr.author_class) }} <span class="muted">({{ pr.author_class }}{% if pr.author_merged is not none %}, {{ pr.author_merged }} merged{% endif %})</span> · {{ "draft" if pr.draft else pr.state }} · {{ lines(pr.lines) }}{% if not pr.draft %} · ready {{ pr.ready_at | age }} ago{% endif %} · updated {{ pr.updated_at | age }} ago{% for x in pr.assignees %}{{ " · assigned to " if loop.first else ", " }}{{ user(x) }}{% endfor %}{% if entry %} · {{ entry.impact }} {{ entry.type }}{% endif %}{% if pr.text and pr.text.authorship %} · {{ pr.text.authorship }}{% endif %}{% if phase %} · {{ phase }}{% endif %}</p>
+<p class="meta"{{ live("meta") }}>{{ user(pr.author, pr.author_class) }} <span class="muted">({{ pr.author_class }}{% if pr.author_merged is not none %}, {{ pr.author_merged }} merged{% endif %})</span> · {{ "draft" if pr.draft else pr.state }} · {{ lines(pr.lines) }}{% if not pr.draft %} · ready {{ pr.ready_at | age }} ago{% endif %} · updated {{ pr.updated_at | age }} ago{% for x in pr.assignees %}{{ " · assigned to " if loop.first else ", " }}{{ user(x) }}{% endfor %}{% if entry %} · {{ entry.impact }} {{ entry.type }}{% endif %}{% if pr.text and pr.text.authorship %} · {{ pr.text.authorship }}{% endif %}{% if phase %} · {{ phase }}{% endif %}</p>
+<div{{ live("summary") }}>
 {% if said %}<p class="summary">{{ said.summary }}</p>{% endif %}
 {% if review %}<p>{% if review.outdated %}<span class="badge">Outdated</span> {% endif %}<code>{{ review.head[:10] }}</code></p>{% endif %}
+</div>
 
 {% if private %}
 <div data-live="reviewers">
@@ -48,6 +51,9 @@
 </div>
 {% endfor %}
 </div>
+{% endif %}
+<div{{ live("review") }}>
+{% if private %}
 {% if said and said.flags %}
 <div class="card">
 <ul class="flags">
@@ -77,19 +83,19 @@
 </details>
 {% endif %}
 {% if said and said.related %}
-<details class="block" open>
+<details class="block" id="related" open>
 <summary>Related <span class="muted">{{ said.related | length }}</span></summary>
 {{ related_list(said.related) }}
 </details>
 {% endif %}
 {% if said %}
-<details class="block">
+<details class="block" id="classification">
 <summary>Classification</summary>
 {{ verdict_rows(said.verdicts) }}
 </details>
 {% endif %}
 {% if labels and labels.labels %}
-<details class="block">
+<details class="block" id="labels">
 <summary>Labels {{ chips(labels.labels | rejectattr("dropped") | map(attribute="label"), colors) }}</summary>
 {{ label_table(labels, colors) }}
 </details>
@@ -99,6 +105,7 @@
 <h2>Priority <span class="count">{{ entry.category }}</span></h2>
 {{ factor_tiles(tiles(entry.factors, entry.inputs, settings), entry.weight) }}
 {% endif %}
+</div>
 
 {% if private %}
 <h2>Runs</h2>
@@ -132,8 +139,9 @@
 {% endif %}
 </div>
 
+<div data-live="history">
 {% if ended or private.audit %}
-<details class="block">
+<details class="block" id="history">
 <summary>History <span class="muted">{{ ended | length }} ended {{ "assignment" if ended | length == 1 else "assignments" }}, {{ private.audit | length }} audit {{ "row" if private.audit | length == 1 else "rows" }}</span></summary>
 {% if ended %}
 <div class="scroll">
@@ -174,5 +182,6 @@
 {% endif %}
 </details>
 {% endif %}
+</div>
 {% endif %}
 {% endblock %}
