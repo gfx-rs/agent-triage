@@ -159,6 +159,25 @@ def pool(db: sqlite3.Connection, cfg, now: datetime) -> list[dict]:
     return scan(db, cfg, now)[0]
 
 
+def first_for_prompt(db: sqlite3.Connection, cfg, prs: list, now: datetime):
+    """The one of `prs`, open PRs with a classification, that gets the next `prompt` run.
+
+    A security or serious-fix verdict goes first, then the highest weight in the pool. A PR that is
+    not in the pool has no weight.
+    """
+    weights = {(e["repo"], e["number"]): e["weight"] for e in pool(db, cfg, now)}
+    runs = store.classifications(db)
+
+    def key(pr) -> tuple[bool, float]:
+        at = pr["repo"], pr["number"]
+        # The refresh loop can close a PR after the caller read it.
+        output = store.loads(runs[at]["output"]) if at in runs else {}
+        serious = any(output.get(k, {}).get("verdict") for k in ("security", "serious_fix"))
+        return serious, weights.get(at, 0)
+
+    return max(prs, key=key)
+
+
 def pool_reason(db: sqlite3.Connection, cfg, repo: str, number: int, now: datetime) -> str | None:
     """The first pool rule that the PR fails, as a short text, or None if it is in the pool."""
     pr = find_pr_row(db, repo, number)

@@ -1,5 +1,6 @@
 import contextlib
 import json
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -8,8 +9,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from conftest import NOW, SLUG, add_pr, add_run
+from conftest import NOW, SLUG, add_pr, add_run, add_usage
 from triage import assigner, store
+
+FAILED = {"status": "failed", "trigger": "prompt"}
 
 
 def pr_row(db, number=1):
@@ -56,6 +59,58 @@ def test_an_old_database_gets_the_later_columns_and_the_version(db):
     row = pr_row(db)
     assert row["size_test"] is None and row["additions"] is None and row["committed_at"] is None
     assert store.version(db) == len(store.STEPS)
+
+
+# The table `run` of schema version 8.
+OLD_RUN = """CREATE TABLE run (
+  id INTEGER PRIMARY KEY,
+  repo TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  head_sha TEXT NOT NULL,
+  base_sha TEXT,
+  trigger TEXT NOT NULL CHECK (trigger IN ('first', 'retry', 'head', 'manual')),
+  status TEXT NOT NULL CHECK (status IN ('running', 'ok', 'failed')),
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  model TEXT NOT NULL,             -- the model that the CLI reports, else the config value
+  effort TEXT NOT NULL,
+  prompt_sha TEXT,                 -- first 12 hex digits of the SHA-256 of system_prompt
+  system_prompt TEXT,              -- zstd; exact text; NULL if the run failed before it had one
+  input TEXT, schema TEXT, trees TEXT, docs TEXT, output TEXT, cuts TEXT, labels TEXT,
+  cost_usd REAL,                   -- sum of the attempts
+  error TEXT,                      -- at most 1,000 characters
+  FOREIGN KEY (repo, number) REFERENCES pr (repo, number)
+)"""
+
+
+def test_step_10_keeps_each_run_and_what_refers_to_it(db):
+    db.execute("DROP TABLE run")
+    db.execute(OLD_RUN)
+    db.execute("CREATE INDEX run_pr ON run (repo, number, id)")
+    add_pr(db)
+    row = {"repo": SLUG, "number": 1, "head_sha": "h", "trigger": "head", "status": "ok"}
+    row |= {"started_at": store.ts(NOW), "model": "m", "effort": "e", "cost_usd": 0.5}
+    ids = [store.insert(db, "run", row | {"input": store.pack(text)}) for text in ("a", "b")]
+    old = [dict(r) for r in db.execute("SELECT * FROM run")]
+    attempt = (
+        "INSERT INTO attempt (run_id, n, errors, transcript, tool_calls) VALUES (?, 1, 1, 1, 1)"
+    )
+    db.execute(attempt, (ids[1],))
+    db.execute("PRAGMA user_version = 9")
+    store.init(db)
+    new = {"prompt_version": None}
+    assert [dict(r) for r in db.execute("SELECT * FROM run")] == [r | new for r in old]
+    assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    # The attempt still refers to the table, which takes the new trigger and still refuses others.
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        db.execute("DELETE FROM run")
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        db.execute(attempt, (99,))
+    add_run(db, trigger="prompt")
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        add_run(db, trigger="other")
+    names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert {"run_pr", "run_started"} <= names
 
 
 def test_the_long_texts_are_compressed(db):
@@ -184,6 +239,37 @@ def test_classification_prefers_the_current_head(db):
         ),
         ({}, [{"status": "running"}], (None, "run 1 is running")),
         ({}, [{}], (None, "run 1 classified the current head")),
+        # A review from an older prompt, or from a run with no version.
+        ({}, [{"prompt_version": 0}], ("prompt", "run 1 is from an older prompt")),
+        ({}, [{"prompt_version": None}], ("prompt", "run 1 is from an older prompt")),
+        ({}, [{"prompt_version": 2}], (None, "run 1 classified the current head")),
+        ({}, [{"prompt_version": None}, {}], (None, "run 2 classified the current head")),
+        ({}, [{"prompt_version": None}, {"status": "running"}], (None, "run 2 is running")),
+        ({"draft": 1}, [{"prompt_version": None}], (None, "the PR is a draft")),
+        # After a failed `prompt` run, no `retry` is due, and `max_failures` holds.
+        ({}, [{"prompt_version": None}, *[FAILED] * 2], ("prompt", "run 1")),
+        ({}, [{"prompt_version": None}, *[FAILED] * 3], (None, "run 1 classified the current")),
+        # Failures of an older prompt do not count for the current one.
+        (
+            {},
+            [{"prompt_version": None}, *[FAILED | {"prompt_version": 0}] * 3],
+            ("prompt", "run 1"),
+        ),
+        # A new head: only the `head` run is due, at the same time as with no `prompt` run.
+        (
+            {},
+            [{"head": "o" * 40, "prompt_version": None, "started": NOW - timedelta(hours=23)}],
+            (None, "run 1 classified another head; a run is due at 2026-12-17T13:00:00Z"),
+        ),
+        (
+            {},
+            [
+                {"head": "o" * 40, "started": NOW - timedelta(days=2)},
+                {"head": "o" * 40, "trigger": "prompt"},
+            ],
+            ("head", "run 1 classified another head"),
+        ),
+        ({}, [{"head": "o" * 40, "trigger": "prompt"}], (None, "run 1 classified another head;")),
         # A new head: a run is due `retriage_hours` after the start of the newest ok run.
         ({}, [{"head": "o" * 40, "started": NOW - timedelta(hours=24)}], ("head", "run 1")),
         (
@@ -205,6 +291,67 @@ def test_run_state(cfg, db, pr, runs, state):
         add_run(db, **r)
     trigger, reason = store.run_state(pr_row(db), store.runs(db, SLUG, 1), cfg, 24, NOW)
     assert trigger == state[0] and reason.startswith(state[1]), reason
+
+
+# The time is 12:00. Then 60 of the 100 hours of the weekly window are over.
+WEEK = {"resets_at": "2026-12-19T04:00:00Z", "window_minutes": 6000}
+
+
+@pytest.mark.parametrize(
+    "session,week,read,settings,reason",
+    [
+        ({"used_percent": 49.9}, {"used_percent": 59.9}, NOW, {}, None),
+        ({"used_percent": 50}, {}, NOW, {}, "The session use is 50%, not under 50%"),
+        (
+            {},
+            {"used_percent": 60},
+            NOW,
+            {},
+            "The weekly use is 60%, and only 60% of the week is over",
+        ),
+        # An old read counts until the reset time. After it, the use is 0.
+        ({}, {}, NOW - timedelta(hours=4), {}, None),
+        (
+            {"used_percent": 90, "resets_at": store.ts(NOW)},
+            {},
+            NOW - timedelta(hours=9),
+            {},
+            None,
+        ),
+        ({}, {"used_percent": 70, "resets_at": store.ts(NOW)}, NOW, {}, None),
+        # A session with no known reset time counts until the read is old.
+        ({"resets_at": None}, {}, NOW - timedelta(minutes=30), {}, None),
+        (
+            {"resets_at": None},
+            {},
+            NOW - timedelta(minutes=31),
+            {},
+            "The session use is not known",
+        ),
+        ({}, {"resets_at": None}, NOW, {}, "The weekly use is not known"),
+        ({}, {"window_minutes": None}, NOW, {}, "The weekly use is not known"),
+        ({"key": None}, {}, NOW, {}, "The session use is not known"),
+        ({}, {"key": None}, NOW, {}, "The weekly use is not known"),
+        ({}, {}, None, {}, "The session use is not known"),
+        # The limits of all runs, and the pause, which is before each other reason.
+        ({}, {}, NOW, {"max_session_percent": 10}, "All runs are held"),
+        ({}, {}, NOW, {"max_runs_per_day": 0}, "All runs are held"),
+        (
+            {},
+            {},
+            NOW,
+            {"prompt_runs_per_day": 0},
+            "The runs of the last 24 hours are at their limit",
+        ),
+        ({}, {}, NOW, {"prompt_paused": 1, "max_runs_per_day": 0}, "Paused"),
+    ],
+)
+def test_prompt_hold(cfg, db, session, week, read, settings, reason):
+    assigner.init(db, cfg)
+    assigner.set_settings(db, settings, "test")
+    if read:
+        add_usage(db, read_at=read, more=(session, WEEK | week))
+    assert store.prompt_hold(db, NOW) == reason
 
 
 def test_is_failure(db):

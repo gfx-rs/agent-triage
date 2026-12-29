@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 
 # The run order of the triggers. A `manual` run of the daemon comes from a `request` row.
-TRIGGER_RANK = {"manual": 0, "first": 1, "retry": 2, "head": 3}
+TRIGGER_RANK = {"manual": 0, "first": 1, "retry": 2, "head": 3, "prompt": 4}
 # The age of the last usage read at which the daemon reads it again before a run.
 USAGE_REREAD = timedelta(seconds=30)
 # The longest time in seconds that `make_runs` blocks. Python runs the handler of a SIGINT that a
@@ -104,23 +104,32 @@ def usage_reader(db: sqlite3.Connection) -> Callable[[bool], None]:
     return read
 
 
-def due(db: sqlite3.Connection, cfg: Config, now: datetime) -> list[tuple[sqlite3.Row, str]]:
+def due(
+    db: sqlite3.Connection, cfg: Config, now: datetime, prompt: bool = True
+) -> list[tuple[sqlite3.Row, str]]:
     """Return each PR that is due for a run, with the trigger, in run order.
 
     A PR with a `request` row and no `running` run is due for a `manual` run. The order is by
     trigger (`TRIGGER_RANK`), then by request time for `manual` and by ready time for the others,
-    oldest first.
+    oldest first. If nothing else is due and nothing holds them (`store.prompt_hold`), the result is
+    the next one of the `prompt` runs, or nothing if `prompt` is false.
     """
     requests = store.requests(db)
     hours = assigner.settings(db)["retriage_hours"]
-    out = []
+    all_runs = store.open_runs(db)
+    out, old = [], []
     for pr in store.open_prs(db, cfg):
         key = (pr["repo"], pr["number"])
-        runs = store.runs(db, *key)
+        runs = all_runs[key]
+        trigger = store.run_state(pr, runs, cfg, hours, now)[0]
         if key in requests and not any(r["status"] == "running" for r in runs):
             out.append((pr, "manual", requests[key]["at"]))
-        elif trigger := store.run_state(pr, runs, cfg, hours, now)[0]:
+        elif trigger == "prompt":
+            old.append(pr)
+        elif trigger:
             out.append((pr, trigger, pr["ready_at"]))
+    if prompt and old and not out and not store.prompt_hold(db, now):
+        return [(assigner.first_for_prompt(db, cfg, old, now), "prompt")]
     out.sort(key=lambda d: (TRIGGER_RANK[d[1]], d[2], d[0]["repo"], d[0]["number"]))
     return [(pr, trigger) for pr, trigger, _ in out]
 
@@ -211,10 +220,11 @@ def make_runs(
     """The poll after the facts refresh: the label writes that are on, then the due runs.
 
     Read the due runs again before each hand-out, so that a new request goes next. A PR gets one
-    run, and one more for each request. Hand out at most `max_runs` runs, or no limit if None, with
-    at most the `max_concurrent_runs` setting in flight, or `parallel` if given. A change of the
-    setting applies at the next hand-out. First delete the `request` rows of PRs that are not open:
-    they never run. No run starts while the usage limits (`usage_hold`) or the runs a day
+    run, and one more for each request. At most one run is a `prompt` run: before another one, the
+    next poll reads the PRs and the usage again. Hand out at most `max_runs` runs, or no limit if
+    None, with at most the `max_concurrent_runs` setting in flight, or `parallel` if given. A change
+    of the setting applies at the next hand-out. First delete the `request` rows of PRs that are not
+    open: they never run. No run starts while the usage limits (`usage_hold`) or the runs a day
     (`store.day_runs`) hold the runs. Before each run, call `read_usage(False)` if given (see
     `usage_reader`). After an error that is not `classify.Failed`, hand out no more runs, wait for
     the runs in flight, and raise the error of this thread, else the first error of a run in
@@ -237,7 +247,7 @@ def make_runs(
     _log_header(db, cfg, todo, max_runs)
     activity.step("Model runs", len(todo))
     start = time.monotonic()
-    # The PR and the start time of each run handed out, for `progress`.
+    # The PR, the start time and the trigger of each run handed out.
     handed = {}
     shown = [start]
 
@@ -252,7 +262,7 @@ def make_runs(
         ids = {(r["repo"], r["number"]): r["id"] for r in db.execute(query, (last_id,))}
         text = ", ".join(
             f"{classify.tag(slug, n, ids.get((slug, n)))[:-1]} ({store.span(clock - t)})"
-            for slug, n, t in busy
+            for slug, n, t, _ in busy
         )
         log.info("%s in progress: %s", store.count(len(busy), "run"), text)
 
@@ -261,7 +271,8 @@ def make_runs(
         poll, and a request waits for the run of its PR in flight."""
         had_run = {v[:2] for v in handed.values()}
         busy = {handed[f][:2] for f in running}
-        for pr, trigger in due(db, cfg, store.now()):
+        prompt = all(v[3] != "prompt" for v in handed.values())
+        for pr, trigger in due(db, cfg, store.now(), prompt):
             if (pr["repo"], pr["number"]) not in (busy if trigger == "manual" else had_run):
                 return pr, trigger
         return None
@@ -297,12 +308,15 @@ def make_runs(
                     break
                 if max_runs is not None and len(started) >= max_runs:
                     break
+                # The new usage read, or a pause during it.
+                if trigger == "prompt" and store.prompt_hold(db, now):
+                    continue
                 started.append(store.ts(now))
                 slug, number = pr["repo"], pr["number"]
                 args = (cfg, client, read_token, writer, slug, number, trigger)
                 future = pool.submit(_run_one, *args)
                 order[future] = len(started)
-                handed[future] = (slug, number, time.monotonic())
+                handed[future] = (slug, number, time.monotonic(), trigger)
                 running.add(future)
             errors += _collect(running, 0, order, progress)[0]
         except BaseException as e:

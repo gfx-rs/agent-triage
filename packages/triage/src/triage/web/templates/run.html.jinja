@@ -67,6 +67,7 @@
 <dl class="kv">
 <dt>Head</dt><dd><code>{{ run.head_sha }}</code></dd>
 <dt>Base</dt><dd><code>{{ run.base_sha }}</code></dd>
+<dt>Prompt version</dt><dd>{{ run.prompt_version if run.prompt_version is not none else "–" }}</dd>
 <dt>Prompt SHA-256</dt><dd><code>{{ run.prompt_sha }}</code></dd>
 <dt>Trees</dt><dd class="fields">{{ run.trees | fields }}</dd>
 <dt>Docs</dt><dd class="fields">{{ run.docs | fields }}</dd>

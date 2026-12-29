@@ -53,6 +53,8 @@ DEFAULTS = {
     "max_session_percent": 80,
     "max_weekly_percent": 90,
     "max_runs_per_day": 100,
+    "prompt_runs_per_day": 50,
+    "prompt_paused": 0,
     "max_concurrent_runs": 5,
     "retriage_hours": 24,
     "write_labels": 0,
@@ -268,10 +270,10 @@ def add_run(
     fields = {"blocking": reviewed, "authorship": described}
     run_id = db.execute(
         "INSERT INTO run (repo, number, head_sha, base_sha, trigger, status, started_at,"
-        " finished_at, model, effort, prompt_sha, system_prompt, input, schema, trees, docs,"
-        " output, cuts, labels, cost_usd, error)"
+        " finished_at, model, effort, prompt_version, prompt_sha, system_prompt, input, schema,"
+        " trees, docs, output, cuts, labels, cost_usd, error)"
         " VALUES (?, ?, ?, 'b', 'first', ?, '2026-12-16T00:00:00Z', '2026-12-16T00:05:00Z',"
-        " 'model', 'medium', 'abc', ?, ?, ?, ?, ?, ?, ?, ?, 0.5, ?)",
+        " 'model', 'medium', 1, 'abc', ?, ?, ?, ?, ?, ?, ?, ?, 0.5, ?)",
         (
             repo,
             number,
@@ -1481,7 +1483,8 @@ def test_audit_values():
 
 
 def test_setting_groups_hold_each_setting_once(db):
-    keys = [key for keys in (*views.SETTING_GROUPS.values(), WRITES) for key in keys]
+    groups = (*views.SETTING_GROUPS.values(), WRITES, ("prompt_paused",))
+    keys = [key for keys in groups for key in keys]
     assert sorted(keys) == sorted(assigner.settings(db))
     assert set(keys) <= set(views.LABELS)
 
@@ -2887,7 +2890,7 @@ def test_live_regions_are_on_maintainer_pages_only(client, github, db):
             *(f"count {x}" for x in web.views.CATEGORIES.values()),
             "count",
         ],
-        "/status": ["system", "daemon", "subscription", "github", "storage"],
+        "/status": ["system", "daemon", "prompt", "subscription", "github", "storage"],
         "/queues": ["boards"],
         "/queue": ["read", "count", "fill", "next", "assignments"],
     }
@@ -3707,6 +3710,100 @@ def test_label_table_matches_github_labels_as_label_key():
     got = views.run_labels(run, [{"name": "area:  core", "by": "x", "human": True}])
     [row] = got["labels"]
     assert row["label"] == "area: Core" and row["human"] is True
+
+
+def old_prompt(db, *numbers):
+    """Make the runs of PRs ones from before the prompt version."""
+    for number in numbers:
+        db.execute("UPDATE run SET prompt_version = NULL WHERE number = ?", (number,))
+
+
+def test_the_prompt_backlog(client, github, db):
+    log_in(client, github)
+
+    def shown():
+        section = client.get("/status").text.split('<section id="prompt"')[1].split("</section>")[0]
+        return re.sub(r"\s+", " ", re.sub("<[^>]+>", " ", section.partition(">")[2])).strip()
+
+    assert shown() == "Prompt backlog None"
+    for number in (1, 2, 3, 4):
+        add_pr(db, number, draft=int(number == 4))
+        add_run(db, number)
+    assert shown() == "Prompt backlog All 3 PRs on the current prompt"
+    old_prompt(db, 1, 2, 4)
+    counts = "1 of 3 on the current prompt 0 of 50 Runs a day"
+    waiting = f"Prompt backlog Waiting {{}} {counts} Pause"
+    assert shown() == waiting.format("The session use is not known")
+    add_usage(db)
+    assert shown() == f"Prompt backlog {counts} Pause"
+    # A new PR gets its run first.
+    add_pr(db, 5)
+    assert shown() == waiting.format("Other runs go first")
+    db.execute("DELETE FROM pr WHERE number = 5")
+
+    rows = db.execute("SELECT count(*) FROM audit").fetchone()[0]
+    for path, old, new in (("pause", 0, 1), ("resume", 1, 0)):
+        assert f'data-act="/status/{path}"' in client.get("/status").text
+        assert post(client, f"/status/{path}").json() == {"ok": True}
+        assert post(client, f"/status/{path}").json() == {"ok": True}
+        audit = db.execute("SELECT * FROM audit ORDER BY id DESC").fetchone()
+        assert (audit["actor"], audit["subject"]) == ("alice", "prompt_paused")
+        assert (audit["old"], audit["new"]) == (str(old), str(new))
+        paused = f"Prompt backlog Paused {counts} Resume"
+        assert shown() == (paused if new else f"Prompt backlog {counts} Pause")
+    assert db.execute("SELECT count(*) FROM audit").fetchone()[0] == rows + 2
+
+    run_id = add_run(db, 1, status="running")
+    db.execute("UPDATE run SET trigger = 'prompt', started_at = '2026-12-17T11:55:00Z'")
+    db.execute("UPDATE run SET trigger = 'first' WHERE id != ?", (run_id,))
+    running = f"Running {NAME}#1 &nbsp; · run {run_id} · started 5 min ago"
+    assert running in shown() and "1 of 50 Runs a day" in shown()
+    # A run in progress ends, also after a pause.
+    post(client, "/status/pause")
+    assert f"Paused {NAME}#1" in shown()
+
+
+def test_prs_that_get_no_prompt_run_have_a_reason(client, github, db):
+    log_in(client, github)
+    add_usage(db)
+    for number, head in ((1, "h"), (2, "other")):
+        add_pr(db, number)
+        add_run(db, number, head=head)
+    old_prompt(db, 1, 2)
+    db.execute("UPDATE run SET started_at = '2026-12-17T11:00:00Z'")
+    for _ in range(3):
+        add_run(db, 1, status="failed")
+    page = client.get("/status").text
+    assert "2 PRs with a new head or too many failed runs" in page and "0 of 2</b>" in page
+
+
+def test_a_failed_prompt_run_does_not_show_on_a_pr_with_a_review(client, github, db):
+    add_pr(db, 1)
+    add_run(db, 1, described=True)
+    old_prompt(db, 1)
+    paths = ("/", f"/pr/{REPO}/1", f"/api/pr/{REPO}/1")
+    public = [client.get(path).text for path in paths]
+    failed = [add_run(db, 1, status="failed") for _ in range(3)]
+    db.execute("UPDATE run SET trigger = 'prompt' WHERE status = 'failed'")
+    assert [client.get(path).text for path in paths] == public
+    log_in(client, github)
+    page = client.get(f"/pr/{REPO}/1").text
+    assert "Finding title" in page and f'href="/run/{failed[-1]}"' in page
+    assert "Due:" not in page and "Finding title" not in client.get("/needs-look").text
+    assert f"{NAME}#1" not in client.get("/needs-look").text
+
+
+def test_the_label_write_warns_of_reviews_from_an_older_prompt(client, github, db, cfg):
+    log_in(client, github)
+    seed_writes(db)
+    warning = '<span class="badge warn">Older prompt</span>'
+    assert warning not in client.get("/settings/write_labels").text
+    # The labels of #3 are on GitHub.
+    old_prompt(db, 1, 3)
+    assert f"{warning} 1 PR</p>" in client.get("/settings/write_labels").text
+    cfg.prompt_version = 2
+    assert f"{warning} 2 PRs</p>" in client.get("/settings/write_labels").text
+    assert warning not in client.get("/settings/write_label_descriptions").text
 
 
 def test_status_shows_the_storage(client, github, db, cfg):

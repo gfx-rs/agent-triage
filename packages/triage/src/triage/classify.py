@@ -193,6 +193,7 @@ def _insert(db, cfg, slug, number, trigger, state, values: dict) -> int:
         "started_at": state["started_at"],
         "model": cfg.model,
         "effort": cfg.effort,
+        "prompt_version": cfg.prompt_version,
     } | values
     return store.insert(db, "run", row)
 

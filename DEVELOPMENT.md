@@ -57,6 +57,12 @@ list of the changes, and the assignees and review requests for each reviewer at 
 web UI. "Queue limit" at `/settings` is also only a start value, for a reviewer that the database
 does not have yet.
 
+If a change of the prompt, the guidance, the text of a tag, the model or the effort can change the
+results, raise `prompt_version` in `config/triage.toml` by 1 in the same commit. After the restart,
+each open PR gets a new run in the background. "Prompt backlog" at `/status` shows the progress and
+can pause it, and "Runs a day for a new prompt" at `/settings` limits it. Do not raise the number for
+a typo.
+
 `DESIGN.md`, "Output", has the decisions that the prompt must keep. To test a change of the prompt,
 from cheap to expensive:
 
@@ -130,8 +136,9 @@ The tests of a module are in `packages/*/tests/`, mostly in the file of the same
 - `config.SETTINGS`, and `config.RUN_SETTINGS` if a change must start a poll;
 - `[defaults]` in `config/triage.toml`: an existing database takes its first value from there;
 - `LIMITS` in `assigner/tables.py`, if "above 0" is not the correct limit;
-- `LABELS` in `web/views.py`, and `SETTING_GROUPS` if it is not in `RUN_SETTINGS`. A GitHub write is
-  in `config.WRITE_SETTINGS` instead, and needs its changes in `views.write_changes`;
+- `LABELS` in `web/views.py`, and `SETTING_GROUPS` if it is not in `RUN_SETTINGS`. `prompt_paused` is
+  in neither, as it has a button. A GitHub write is in `config.WRITE_SETTINGS` instead, and needs its
+  changes in `views.write_changes`;
 - `DEFAULTS` in `packages/triage/tests/assigner/conftest.py` and
   `packages/triage/tests/web/test_web.py`.
 

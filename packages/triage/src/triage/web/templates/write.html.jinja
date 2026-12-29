@@ -16,6 +16,9 @@
 {% if key == "write_labels" and rows | rejectattr("read") | list %}
 <p><span class="badge warn">Removed labels not read yet</span> {{ plural(rows | rejectattr("read") | list | length, "PR") }}</p>
 {% endif %}
+{% if writes.old %}
+<p><span class="badge warn">Older prompt</span> {{ plural(writes.old, "PR") }}</p>
+{% endif %}
 {% if rows %}
 <div class="scroll">
 <table class="cards" role="table">

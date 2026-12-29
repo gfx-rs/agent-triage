@@ -31,6 +31,9 @@ FAILURE_HOURS = 24
 USAGE_LIMITS = {"primary": "max_session_percent", "secondary": "max_weekly_percent"}
 # The age at which a usage read is old.
 USAGE_OLD_MINUTES = 30
+# The use of the session window in percent from which no `prompt` run starts. The rest is for the
+# other runs, and for the other work of the owner of the account.
+PROMPT_SESSION_PERCENT = 50
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pr (
@@ -114,12 +117,13 @@ CREATE TABLE IF NOT EXISTS run (
   number INTEGER NOT NULL,
   head_sha TEXT NOT NULL,
   base_sha TEXT,
-  trigger TEXT NOT NULL CHECK (trigger IN ('first', 'retry', 'head', 'manual')),
+  trigger TEXT NOT NULL CHECK (trigger IN ('first', 'retry', 'head', 'manual', 'prompt')),
   status TEXT NOT NULL CHECK (status IN ('running', 'ok', 'failed')),
   started_at TEXT NOT NULL,
   finished_at TEXT,
   model TEXT NOT NULL,             -- the model that the CLI reports, else the config value
   effort TEXT NOT NULL,
+  prompt_version INTEGER,          -- of the config; NULL counts as older than each version
   prompt_sha TEXT,                 -- first 12 hex digits of the SHA-256 of system_prompt
   system_prompt TEXT,              -- zstd; exact text; NULL if the run failed before it had one
   input TEXT,                      -- zstd; exact user message: sections, see "Input"
@@ -345,9 +349,34 @@ def _step_9(db: sqlite3.Connection) -> None:
     db.execute("ALTER TABLE audit_new RENAME TO audit")
 
 
+def _step_10(db: sqlite3.Connection) -> None:
+    """Add `run.prompt_version` and the trigger `prompt`.
+
+    Only a new table can have another CHECK. It also puts the column before the long texts: SQLite
+    reads all of a row up to the column that it needs.
+    """
+    # The table, then its indexes.
+    query = "SELECT sql FROM sqlite_master WHERE tbl_name = 'run' AND sql NOT NULL ORDER BY"
+    table, *indexes = (r["sql"] for r in db.execute(f"{query} type DESC").fetchall())
+    if "prompt_version" in table:
+        return
+    names = ", ".join(c["name"] for c in db.execute("PRAGMA table_info(run)"))
+    # Other tables refer to the runs. SQLite checks that at the end of the transaction, when each
+    # run is back.
+    db.execute("PRAGMA defer_foreign_keys = ON")
+    db.execute("CREATE TEMP TABLE old_run AS SELECT * FROM run")
+    db.execute("DROP TABLE run")
+    table = table.replace("'manual')", "'manual', 'prompt')")
+    db.execute(table.replace("prompt_sha TEXT", "prompt_version INTEGER,\n  prompt_sha TEXT"))
+    db.execute(f"INSERT INTO run ({names}) SELECT {names} FROM old_run")
+    db.execute("DROP TABLE old_run")
+    for index in indexes:
+        db.execute(index)
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6, _step_7, _step_8, _step_9]
+STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6, _step_7, _step_8, _step_9, _step_10]
 
 
 def version(db: sqlite3.Connection) -> int:
@@ -433,7 +462,8 @@ def runs(db: sqlite3.Connection, repo: str, number: int) -> list[sqlite3.Row]:
 
 # The columns of a run that `run_state` and `is_outage` read. SQLite reads the large texts before
 # `error` in a row to get to it, so only for a failed run.
-STATE = """run.id, run.repo, run.number, run.head_sha, run.status, run.started_at,
+STATE = """run.id, run.repo, run.number, run.head_sha, run.trigger, run.status, run.started_at,
+  run.prompt_version,
   CASE run.status WHEN 'failed' THEN run.error END AS error,
   CASE run.status WHEN 'failed' THEN run.system_prompt END AS system_prompt"""
 
@@ -523,7 +553,7 @@ _NEWEST = """SELECT max(id) FROM run AS r
 # The classification of each PR: its newest `ok` run on the current head, else on any head. A row
 # has the columns that the readers of a classification use, not the large texts, with `PUBLIC`.
 CLASSIFICATION = f"""SELECT run.id, run.repo, run.number, run.head_sha, run.status, run.started_at,
-  run.model, run.output, run.labels, {PUBLIC}
+  run.model, run.prompt_version, run.output, run.labels, {PUBLIC}
   FROM pr JOIN run ON run.id = coalesce(({_NEWEST} AND r.head_sha = pr.head_sha), ({_NEWEST}))"""
 
 
@@ -586,6 +616,11 @@ def is_failure(run: sqlite3.Row, now: datetime) -> bool:
     return run["status"] == "failed"
 
 
+def is_old(run: sqlite3.Row, cfg: Config) -> bool:
+    """True if a run is from an older prompt than the one of the config."""
+    return (run["prompt_version"] or 0) < cfg.prompt_version
+
+
 def run_state(
     pr: sqlite3.Row, runs: list[sqlite3.Row], cfg: Config, retriage_hours: int, now: datetime
 ) -> tuple[str | None, str]:
@@ -601,9 +636,13 @@ def run_state(
     on_head = [r for r in runs if r["head_sha"] == pr["head_sha"]]
     if running := [r for r in on_head if r["status"] == "running"]:
         return None, f"run {running[-1]['id']} is running"
-    if done := [r for r in on_head if r["status"] == "ok"]:
-        return None, f"run {done[-1]['id']} classified the current head"
     failed = sum(is_failure(r, now) for r in on_head)
+    if done := [r for r in on_head if r["status"] == "ok"]:
+        # The failures of an older prompt do not stop the runs of the one that repairs it.
+        failed = sum(is_failure(r, now) for r in on_head if not is_old(r, cfg))
+        if is_old(done[-1], cfg) and failed < cfg.max_failures:
+            return "prompt", f"run {done[-1]['id']} is from an older prompt"
+        return None, f"run {done[-1]['id']} classified the current head"
     if failed >= cfg.max_failures:
         return None, f"{failed} runs failed on the current head"
     ok = [r for r in runs if r["status"] == "ok"]
@@ -611,17 +650,30 @@ def run_state(
         if any(r["status"] == "failed" for r in runs):
             return "retry", f"the PR has no ok run, and {failed} failed runs on the current head"
         return "first", "the PR has no run"
-    due = parse(ok[-1]["started_at"]) + timedelta(hours=retriage_hours)
+    # A `prompt` run does not delay the run of a new head.
+    last = ([r for r in ok if r["trigger"] != "prompt"] or ok)[-1]
+    due = parse(last["started_at"]) + timedelta(hours=retriage_hours)
     if now >= due:
-        return "head", f"run {ok[-1]['id']} classified another head"
-    return None, f"run {ok[-1]['id']} classified another head; a run is due at {ts(due)}"
+        return "head", f"run {last['id']} classified another head"
+    return None, f"run {last['id']} classified another head; a run is due at {ts(due)}"
+
+
+def _setting(db: sqlite3.Connection, key: str) -> float:
+    row = db.execute("SELECT value FROM setting WHERE key = ?", (key,)).fetchone()
+    return json.loads(row["value"])
 
 
 def day_runs(
-    db: sqlite3.Connection, now: datetime, handed: Sequence[str] = (), last_id: int | None = None
+    db: sqlite3.Connection,
+    now: datetime,
+    handed: Sequence[str] = (),
+    last_id: int | None = None,
+    *,
+    prompt: bool = False,
 ) -> dict:
     """Return `{"count", "limit", "held", "until"}`: the runs that started in the last 24 hours, and
-    the `max_runs_per_day` setting.
+    the `max_runs_per_day` setting. With `prompt`, only the `prompt` runs, and the setting
+    `prompt_runs_per_day`.
 
     The runs that `is_outage` matches do not count. `held` is true if the count is at the limit;
     then `until` is when it is under the limit again, or None if the limit is 0.
@@ -629,12 +681,12 @@ def day_runs(
     yet. The rows with an id over `last_id` are of these runs, so they do not count again.
     """
     start = ts(now - timedelta(days=1))
-    rows = db.execute(f"SELECT {STATE} FROM run WHERE started_at > ?", (start,))
+    where = "started_at > ?" + (" AND trigger = 'prompt'" if prompt else "")
+    rows = db.execute(f"SELECT {STATE} FROM run WHERE {where}", (start,))
     old = [r for r in rows if last_id is None or r["id"] <= last_id]
     starts = [r["started_at"] for r in old if not is_outage(r)]
     starts = sorted(starts + [t for t in handed if t > start])
-    query = "SELECT value FROM setting WHERE key = 'max_runs_per_day'"
-    limit = json.loads(db.execute(query).fetchone()["value"])
+    limit = _setting(db, "prompt_runs_per_day" if prompt else "max_runs_per_day")
     over = len(starts) - limit
     until = ts(parse(starts[over]) + timedelta(days=1)) if limit and over >= 0 else None
     return {"count": len(starts), "limit": limit, "held": over >= 0, "until": until}
@@ -644,12 +696,13 @@ def usage_windows(db: sqlite3.Connection, now: datetime) -> list[dict] | None:
     """The windows of the last usage read, or None if there is no read.
 
     A window counts until its reset time, whatever the age of the read: until then its use only
-    grows. After that, its use is 0, with no reset time and no pace.
+    grows. After that, it has `ended`: its use is 0, with no reset time and no pace.
     """
     row = db.execute("SELECT data FROM usage").fetchone()
     if row is None:
         return None
     new = {"used_percent": 0, "resets_at": None, "pace_stage": None, "pace_summary": None}
+    new["ended"] = True
     windows = json.loads(row["data"])["windows"]
     return [w | new if w["resets_at"] and parse(w["resets_at"]) <= now else w for w in windows]
 
@@ -680,3 +733,35 @@ def usage_holds(db: sqlite3.Connection, now: datetime) -> list[dict]:
         if limit is not None and w["used_percent"] >= limit and (w["resets_at"] or not old):
             held.append(w | {"limit": limit})
     return held
+
+
+def prompt_hold(db: sqlite3.Connection, now: datetime) -> str | None:
+    """Return why no `prompt` run can start, in words for the web UI, or None if one can.
+
+    The account also does other work, so a use that is not known holds these runs: with no read, or
+    with a reset time that is not known, less a new session read. A window that `ended` has no use
+    until a run gives a new read.
+    """
+    if _setting(db, "prompt_paused"):
+        return "Paused"
+    if usage_holds(db, now) or day_runs(db, now)["held"]:
+        return "All runs are held"
+    windows = {w.get("key"): w for w in usage_windows(db, now) or ()}
+    session, week = (windows.get(key) for key in USAGE_LIMITS)
+    if not session or not (session.get("ended") or session["resets_at"] or not usage_old(db, now)):
+        return "The session use is not known"
+    if not week or not (week.get("ended") or (week["resets_at"] and week["window_minutes"])):
+        return "The weekly use is not known"
+    if session["used_percent"] >= PROMPT_SESSION_PERCENT:
+        return (
+            f"The session use is {session['used_percent']:g}%, not under {PROMPT_SESSION_PERCENT}%"
+        )
+    if not week.get("ended"):
+        left = (parse(week["resets_at"]) - now) / timedelta(minutes=week["window_minutes"])
+        over = max(0, 100 * (1 - left))
+        if week["used_percent"] >= over:
+            used = f"{week['used_percent']:g}%"
+            return f"The weekly use is {used}, and only {over:.0f}% of the week is over"
+    if day_runs(db, now, prompt=True)["held"]:
+        return "The runs of the last 24 hours are at their limit"
+    return None

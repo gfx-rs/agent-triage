@@ -91,6 +91,7 @@ def cfg(tmp_path) -> Config:
         defaults=dict.fromkeys(SETTINGS, 1.0)
         | {"max_session_percent": 80, "max_weekly_percent": 90, "max_concurrent_runs": 2}
         | {"max_runs_per_day": 100, "retriage_hours": 24}
+        | {"prompt_runs_per_day": 50, "prompt_paused": 0}
         | dict.fromkeys(WRITES, 0),
         web=Web("https://triage.test", "client"),
         reviewers=[Reviewer("eve", 1), Reviewer("Dan", 2, write=False)],
@@ -149,18 +150,22 @@ def add_run(db, number=1, status="ok", head=HEAD, started=NOW, **over) -> int:
         "started_at": store.ts(started),
         "model": "m",
         "effort": "e",
+        "prompt_version": 1,
         "system_prompt": "p",
         "labels": json.dumps({"new": [], "applied": False}),
     } | over
     return store.insert(db, "run", row)
 
 
-def add_usage(db, session=10, weekly=10, read_at=NOW, resets_at="2026-12-17T14:00:00Z") -> None:
-    """Insert the `usage` row: a session, a weekly and a `Fable only` window at 100%."""
+def add_usage(
+    db, session=10, weekly=10, read_at=NOW, resets_at="2026-12-17T14:00:00Z", more=({}, {})
+) -> None:
+    """Insert the `usage` row: a session, a weekly and a `Fable only` window at 100%. `more` has
+    other values of the first two."""
     window = {"resets_at": resets_at, "window_minutes": 300, "pace_stage": None}
     windows = [
-        window | {"key": "primary", "label": "Session", "used_percent": session},
-        window | {"key": "secondary", "label": "Weekly", "used_percent": weekly},
+        window | {"key": "primary", "label": "Session", "used_percent": session} | more[0],
+        window | {"key": "secondary", "label": "Weekly", "used_percent": weekly} | more[1],
         window | {"key": None, "label": "Fable only", "used_percent": 100},
     ]
     data = {"plan": None, "updated_at": None, "windows": windows, "cost": None}

@@ -89,6 +89,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The label and the description write go on only when a maintainer types the text of the changes as they are at that moment, also for a direct request | `triage.web.app.write_on`, `settings_post`, `triage.web.views.write_changes` | `test_web::test_the_general_settings_do_not_turn_on_a_github_write`, `test_web::test_a_github_write_goes_on_only_for_the_changes_that_the_page_shows`, `test_web::test_the_page_of_a_github_write_shows_what_the_daemon_writes` |
 | No child process gets the login secrets or the key of the GitHub App in its environment, and only `claude` gets its login token | `triage.cli.main`, `triage.claude` | `test_cli::test_no_child_process_gets_a_secret`, `test_claude::test_the_model_process_gets_the_login_token`, `test_claude::test_login_ends` |
 | Runs a day, `max_concurrent_runs` and the usage limits | `triage.store.day_runs`, `triage.daemon`, `triage.store.usage_holds` | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`, `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run` |
+| A `prompt` run starts only with a known, low use of the Claude account, in its own limit, and not while a maintainer pauses it | `triage.store.prompt_hold`, `triage.daemon.due` | `test_store::test_prompt_hold`, `test_daemon::test_the_limit_of_the_prompt_runs`, `test_daemon::test_a_failed_prompt_run`, `test_daemon::test_a_hold_during_the_usage_read_stops_the_prompt_run` |
 | The web UI starts no run and has no GitHub client: "Triage now" and "Refresh" write a row for the loops. `triage web` gets no GitHub token | `triage.web`, `triage.cli` | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_github_client`, `test_cli::test_web_has_no_loop_no_key_no_token_and_no_lock`, `test_web::test_run_request`, `test_web::test_refresh` |
 | Public pages show only the public view, and are the same for two PRs that differ only in the security verdict or the no-classification reason | `triage.web.views.public_pr`, `public_boards` | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`, `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages` |
 | A public run page holds no private field and no text of the transcript, is the same with and without a flag, and is the page of an unknown run if the run is not public | `triage.web.views.public_run` | `test_web::test_a_public_run_page_has_no_private_text`, `test_web::test_public_run_is_an_allowlist`, `test_web::test_a_flag_is_invisible_on_a_public_run_page`, `test_web::test_a_run_that_is_not_public_looks_like_an_unknown_one` |
@@ -239,7 +240,8 @@ the daemon uses (`Repo.labels_to_send`, `Repo.description_changes`), and what no
 maintainer types "add N labels" or "set N descriptions". The request names the version of the changes
 that the page showed: if the list is different now, nothing goes on and the page shows the new list.
 While no poll has read the labels of a repository, the setting cannot go on. Off needs no
-confirmation. The daemon reads GitHub again before it writes.
+confirmation. The daemon reads GitHub again before it writes. The page of `write_labels` also has the
+count of the PRs whose labels are from an older prompt.
 
 A push makes GitHub follow the open assignments of the reviewers whose switch is on, but not the
 `human` ones: an assignee for each, and a review request for each `active` one. While
@@ -278,12 +280,35 @@ failure), or if its newest `ok` run started at least `retriage_hours` ago (`head
 failed runs on a head stop the tries. "Triage now" writes a `request` row, which asks for one run in
 any state of an open PR (`manual`).
 
-The order is `manual`, `first`, `retry`, `head`, then the oldest. A poll hands out one run at a time
-to at most `max_concurrent_runs` workers and reads the settings and the requests before each, so a
-change applies at the next run.
+The order is `manual`, `first`, `retry`, `head`, then the oldest. `prompt` runs come after all of
+them. A poll hands out one run at a time to at most `max_concurrent_runs` workers and reads the
+settings and the requests before each, so a change applies at the next run.
 
 Invalid output gets one more `claude` process. A failed label write does not fail the run: a later
 poll sends the labels.
+
+### Prompt backlog
+
+`prompt_version` of the config is a number that a person raises when a change can change the
+results. Each run stores it, and a run with no number counts as older. It is not a hash, as a typo
+fix must not start new runs. A PR whose current head has an `ok` run of an older version is due for a
+`prompt` run, if no other run of any PR is due:
+
+- PRs with a security or serious-fix verdict go first, then the highest weight in the pool, then the
+  PRs that are not in the pool.
+- A poll makes at most one, so that the next one starts with new facts and a new usage reading, and a
+  dispatch does not wait for the backlog.
+- `prompt_runs_per_day` is their limit in the last 24 hours. They count for `max_runs_per_day` too.
+- The Claude account also does other work. So they run only while the session window is under
+  `store.PROMPT_SESSION_PERCENT`, and the weekly use in percent is less than the part of the week that
+  is over. A use that is not known holds them. After the reset of a window its use is 0, so one run can
+  start and give a new reading.
+- "Pause" at `/status` sets `prompt_paused`. A run in progress ends.
+- A failed one gives no `retry`: the PR stays due for a `prompt` run until `max_failures`. The old
+  review stays the classification of the PR until a new run is `ok`.
+- They do not count for `retriage_hours`, so a push gets its `head` run at the usual time. A PR with
+  a new head gets no `prompt` run.
+- They change no assignment.
 
 ### Usage limits
 
@@ -661,4 +686,4 @@ missing settings and labels that clash.
 - A view of reviewed PRs with no activity.
 - Better results of `search_github`: about half of its calls find nothing.
 
-Before `write_labels` goes on for the first time, the open PRs with an old prompt need a new run.
+Before `write_labels` goes on for the first time, the prompt backlog must be done.

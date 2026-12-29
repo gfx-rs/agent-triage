@@ -27,6 +27,9 @@ the specs. After its first review, the PR can enter the **pool**: the PRs that w
 - **Outdated**: the review is of an older commit. Press **Triage now** on the PR page to ask for
   another one.
 - **Runs held**, in the header: a usage limit is reached, so Claude's reviews wait.
+- **Prompt backlog**, at **Service**: after a change of Claude's instructions, the open PRs get a new
+  review in the background, with a limit for each day. The old review stays until then. Press
+  **Pause** to stop this.
 - **Claude login ends**, or **ended**, in the header: at that time, Claude's reviews stop. The person
   who runs the server must [log in again](deploy/README.md#a-claude-login-that-ends).
 

@@ -33,6 +33,8 @@ SETTINGS = (
     "max_session_percent",
     "max_weekly_percent",
     "max_runs_per_day",
+    "prompt_runs_per_day",
+    "prompt_paused",
     "max_concurrent_runs",
     "retriage_hours",
     "write_labels",
@@ -43,6 +45,7 @@ RUN_SETTINGS = (
     "max_session_percent",
     "max_weekly_percent",
     "max_runs_per_day",
+    "prompt_runs_per_day",
     "max_concurrent_runs",
     "retriage_hours",
 )
@@ -224,6 +227,8 @@ class Config:
     """`CLAUDE_CODE_MAX_OUTPUT_TOKENS` of the CLI."""
     max_thinking_tokens: int = 32000
     """`MAX_THINKING_TOKENS` of the CLI."""
+    prompt_version: int = 1
+    """A review from a run of a lower version is from an older prompt."""
     claude_version: str = ""
     """The version of the `claude` CLI that was tested. See `claude.check_version`."""
     hardened: bool = False
@@ -333,12 +338,13 @@ def load(path: Path) -> Config:
         "effort",
         "max_output_tokens",
         "max_thinking_tokens",
+        "prompt_version",
         "claude_version",
         "poll_minutes",
         "docs_hours",
         "max_failures",
     )
-    for key in ("max_output_tokens", "max_thinking_tokens"):
+    for key in ("max_output_tokens", "max_thinking_tokens", "prompt_version"):
         value = raw.get(key)
         if value is not None and (type(value) is not int or value < 1):
             raise SystemExit(f"{key} must be a positive integer")

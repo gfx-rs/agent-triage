@@ -930,8 +930,19 @@ def status(page: Page) -> Response:
         "status.html.jinja",
         system=system,
         jobs=views.daemon_jobs(page.db, page.cfg, daemon, system, boards, now),
+        backlog=views.prompt_backlog(page.db, system, now),
         storage=views.storage(page.db, page.cfg),
     )
+
+
+def pause_prompt(on: bool):
+    """The handler that pauses the `prompt` runs, or lets them go on."""
+
+    def handler(page: Page) -> Response:
+        assigner.set_settings(page.db, {"prompt_paused": int(on)}, page.maintainer)
+        return answer({})
+
+    return handler
 
 
 def healthz(page: Page) -> Response:
@@ -1247,6 +1258,8 @@ ROUTES = [
     ("POST", "/pr/{owner}/{name}/{number:int}/unblock/{login}", unblock, MAINTAINER),
     ("POST", "/refresh", refresh, MAINTAINER),
     ("GET", "/status", status, MAINTAINER),
+    ("POST", "/status/pause", pause_prompt(on=True), MAINTAINER),
+    ("POST", "/status/resume", pause_prompt(on=False), MAINTAINER),
     ("GET", "/activity", activity_state, MAINTAINER),
     ("GET", "/log", log_page, MAINTAINER),
     ("GET", "/queues", queues, ALL),

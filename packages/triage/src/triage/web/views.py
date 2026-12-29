@@ -45,7 +45,8 @@ SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 LIMIT = 500
 
 
-# The groups of the settings form: the title and the keys. `WRITE_SETTINGS` are not in the form.
+# The groups of the settings form: the title and the keys. `WRITE_SETTINGS` are not in the form, nor
+# is `prompt_paused`, which has a button on `/status`.
 SETTING_GROUPS = {
     "Shares": (
         "share_maintainer",
@@ -89,6 +90,8 @@ LABELS = {
     "max_session_percent": "Session limit (%)",
     "max_weekly_percent": "Weekly limit (%)",
     "max_runs_per_day": "Runs a day",
+    "prompt_runs_per_day": "Runs a day for a new prompt",
+    "prompt_paused": "Prompt backlog paused",
     "max_concurrent_runs": "Parallel runs",
     "retriage_hours": "Hours between automatic runs of a PR",
     "write_labels": "Labels of PRs",
@@ -211,18 +214,19 @@ def write_changes(db, cfg: Config, key: str) -> dict:
 
     `rows` are the changes, from the facts of the last poll: the labels of each PR, or the old and
     the new description of each label. `missing` has the labels that a repository does not have, by
-    repository: they get no write. `unread` are the repositories whose labels no poll has read. A
-    row with `read` false can have labels that a person removed: they do not go on.
+    repository: they get no write. `old` is the count of the `rows` of a run from an older prompt.
+    `unread` are the repositories whose labels no poll has read. A row with `read` false can have
+    labels that a person removed: they do not go on.
     `text` is what a maintainer types to confirm, and `version` is another one for other `rows`.
     """
     found = {}
     for r in db.execute("SELECT * FROM label ORDER BY name"):
         found.setdefault(r["repo"], []).append(r)
     unread = [r.slug for r in cfg.repos if r.slug not in found]
-    rows, missing = [], {}
+    rows, missing, old = [], {}, 0
     if key == "write_labels":
         colors = label_colors(db)
-        for pr, _, labels in store.unsent(db, cfg):
+        for pr, run, labels in store.unsent(db, cfg):
             on_pr = [x["name"] for x in json.loads(pr["labels"])]
             removed = json.loads(pr["unlabeled"] or "[]")
             send, _ = cfg.repo(pr["repo"]).labels_to_send(labels["new"], on_pr, removed)
@@ -232,6 +236,7 @@ def write_changes(db, cfg: Config, key: str) -> dict:
             if send := [x for x in send if x not in gone]:
                 row = _item(pr) | {"labels": send, "read": pr["unlabeled"] is not None}
                 rows.append(row | {"chips": [(x, (has or {}).get(label_key(x))) for x in send]})
+                old += store.is_old(run, cfg)
         count = sum(len(r["labels"]) for r in rows)
         text = f"add {plural(count, 'label')}"
     else:
@@ -248,6 +253,7 @@ def write_changes(db, cfg: Config, key: str) -> dict:
         "rows": rows,
         "missing": {repo: sorted(labels) for repo, labels in missing.items()},
         "unread": unread,
+        "old": old,
         "text": text,
         "version": hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16],
     }
@@ -1578,16 +1584,28 @@ def public_boards(db, cfg: Config, now: datetime) -> list[dict]:
 
 def system(db, cfg: Config, now: datetime) -> dict:
     """The pool size, the open PRs that wait for a run by trigger, the count of the due runs, also
-    the requested ones, and the `running` runs.
+    the requested ones, less the `prompt` runs, and the `running` runs.
+
+    `prompt` counts the open PRs that are not a draft and have a review: `total`, `current` of them
+    from the current prompt, and `due` of them for a `prompt` run.
     """
     waiting = dict.fromkeys(("first", "retry", "head"), 0)
     requests = store.requests(db)
     hours = assigner.settings(db)["retriage_hours"]
     due = 0
+    prompt = {"total": 0, "current": 0, "due": 0}
     runs = store.open_runs(db)
     for pr in store.open_prs(db, cfg):
         found = runs[pr["repo"], pr["number"]]
         trigger, _ = store.run_state(pr, found, cfg, hours, now)
+        if not pr["draft"] and (ok := [r for r in found if r["status"] == "ok"]):
+            # As `store.CLASSIFICATION` selects it.
+            review = max(ok, key=lambda r: (r["head_sha"] == pr["head_sha"], r["id"]))
+            prompt["total"] += 1
+            prompt["current"] += not store.is_old(review, cfg)
+        if trigger == "prompt":
+            prompt["due"] += 1
+            trigger = None
         asked = (pr["repo"], pr["number"]) in requests
         due += bool(trigger or (asked and not any(r["status"] == "running" for r in found)))
         if trigger in waiting:
@@ -1599,7 +1617,27 @@ def system(db, cfg: Config, now: datetime) -> dict:
         "pool": len(assigner.pool(db, cfg, now)),
         "waiting": waiting,
         "due": due,
+        "prompt": prompt,
         "running": [dict(r) for r in running],
+    }
+
+
+def prompt_backlog(db, system: dict, now: datetime) -> dict:
+    """The `prompt` counts of `system`, with the `day` of the `prompt` runs (`store.day_runs`), the
+    `run` in progress, if any, whether a maintainer `paused` them, and `reason`: why no such run can
+    start now, or None."""
+    counts = system["prompt"]
+    reason = store.prompt_hold(db, now)
+    if not reason and system["due"]:
+        reason = "Other runs go first"
+    if not reason and not counts["due"]:
+        left = plural(counts["total"] - counts["current"], "PR")
+        reason = f"{left} with a new head or too many failed runs"
+    return counts | {
+        "day": store.day_runs(db, now, prompt=True),
+        "run": next((r for r in system["running"] if r["trigger"] == "prompt"), None),
+        "paused": assigner.settings(db)["prompt_paused"] == 1,
+        "reason": reason,
     }
 
 

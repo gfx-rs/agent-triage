@@ -25,6 +25,7 @@ def test_the_shipped_config_loads():
     limits = ("session_percent", "weekly_percent", "runs_per_day", "concurrent_runs")
     assert [cfg.defaults[f"max_{key}"] for key in limits] == [80, 80, 100, 5]
     assert cfg.defaults["retriage_hours"] == 24
+    assert (cfg.defaults["prompt_runs_per_day"], cfg.defaults["prompt_paused"]) == (50, 0)
     assert (cfg.defaults["expire_days"], cfg.defaults["new_commits_days"]) == (21, 14)
     assert cfg.defaults["write_labels"] == cfg.defaults["write_label_descriptions"] == 0
     assert [r.login for r in cfg.reviewers if not r.write] == ["inner-daemons"]
@@ -46,8 +47,8 @@ def test_defaults_and_reviewers(tmp_path):
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "true", "1.5", '"8"', "1"])
-def test_token_limits_are_positive_integers(tmp_path, value):
-    for key in ("max_output_tokens", "max_thinking_tokens"):
+def test_positive_integers(tmp_path, value):
+    for key in ("max_output_tokens", "max_thinking_tokens", "prompt_version"):
         text = f"{key} = {value}\n"
         if value == "1":
             assert getattr(load(tmp_path, text), key) == 1

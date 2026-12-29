@@ -258,6 +258,7 @@ def test_run_stores_the_run(cfg, db, work, setup):
         "finished_at": None,
         "model": "claude-opus-5-5",
         "effort": "medium",
+        "prompt_version": 1,
         "prompt_sha": hashlib.sha256(system.encode()).hexdigest()[:12],
         "system_prompt": system,
         "input": None,

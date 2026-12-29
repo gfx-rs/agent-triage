@@ -108,6 +108,139 @@ def test_requested_runs_go_first(cfg, db):
     assert due == [(3, "manual"), (2, "manual"), (1, "first")]
 
 
+def allow_prompt_runs(db, session=10, weekly=10):
+    """Store a usage read that holds no `prompt` run: over half of the week is over."""
+    week = {"resets_at": "2026-12-20T00:00:00Z", "window_minutes": 10080}
+    add_usage(db, session, weekly, more=({}, week))
+
+
+def reviewed(db, number, *flags, version=None, pr=None, **over):
+    """A PR with a review from a run of the prompt `version`, with a true verdict in `flags`."""
+    output = {"type": {"value": "bug"}} | {f: {"verdict": True} for f in flags}
+    add_pr(db, number, **{"author": f"a{number}"} | (pr or {}))
+    old = {"prompt_version": version, "started": NOW - timedelta(days=9)}
+    return add_run(db, number, output=json.dumps(output), **old | over)
+
+
+def test_the_order_of_the_prompt_runs(cfg, db, fakes):
+    allow_prompt_runs(db)
+    assigner.set_settings(db, {"size_floor": 0}, "test")
+    reviewed(db, 1, pr={"size": 5000})
+    reviewed(db, 2, pr={"size": 10})
+    # Not in the pool, as it is approved.
+    approval = {"by": "eve", "at": "2026-12-16T03:00:00Z", "state": "APPROVED", "head": "h"}
+    reviewed(db, 3, pr={"size": 1, "reviews": json.dumps([approval])})
+    reviewed(db, 4, "serious_fix", pr={"size": 9000})
+    reviewed(db, 5, "security", pr={"size": 8000})
+    reviewed(db, 6, version=1)
+    reviewed(db, 7, pr={"draft": 1})
+    order = []
+    while found := daemon.due(db, cfg, NOW):
+        [(pr, trigger)] = found
+        assert trigger == "prompt"
+        order.append(pr["number"])
+        add_run(db, pr["number"], output='{"type": {"value": "bug"}}')
+    assert order == [5, 4, 2, 1, 3]
+
+
+def test_a_prompt_run_waits_for_each_other_run(cfg, db, fakes):
+    allow_prompt_runs(db)
+    reviewed(db, 1)
+    reviewed(db, 2)
+    add_pr(db, 3)
+    reviewed(db, 4, version=1, head="o" * 40)
+    request(db, 2, store.ts(NOW))
+    due = [(pr["number"], trigger) for pr, trigger in daemon.due(db, cfg, NOW)]
+    assert due == [(2, "manual"), (3, "first"), (4, "head")]
+    fakes.fail = {3}
+    # A failed run waits for the next poll as a `retry`, so no `prompt` run starts in this one.
+    daemon.poll(db, cfg, None, "t", OFF)
+    assert fakes.runs == due
+
+
+def test_a_poll_makes_one_prompt_run(cfg, db, fakes):
+    allow_prompt_runs(db)
+    for n in (1, 2):
+        reviewed(db, n)
+
+    def hook(number):
+        with contextlib.closing(store.connect(store.path(cfg))) as own:
+            add_run(own, number, trigger="prompt", output='{"type": {"value": "bug"}}')
+
+    fakes.hook = hook
+    set_runs(db, cfg, 5)
+    for n in (1, 2, 2):
+        daemon.poll(db, cfg, None, "t", OFF)
+        assert len(fakes.runs) == n
+    assert fakes.runs == [(1, "prompt"), (2, "prompt")]
+
+
+def test_a_failed_prompt_run(cfg, db, fakes):
+    allow_prompt_runs(db)
+    review = reviewed(db, 1)
+    fakes.fail = {1}
+    # The fake stores a failed run. It gives no `retry`, and `max_failures` stops the tries.
+    for _ in range(cfg.max_failures + 1):
+        daemon.poll(db, cfg, None, "t", OFF)
+        assert store.classification(db, SLUG, 1)["id"] == review
+        assert assigner.needs_look(db, cfg, NOW) == []
+    assert fakes.runs == [(1, "prompt")] * cfg.max_failures
+    # A pause and the limit also hold a second try.
+    db.execute("DELETE FROM run WHERE id > ?", (review + 1,))
+    for setting, value in (("prompt_paused", 1), ("prompt_runs_per_day", 1)):
+        assigner.set_settings(db, {"prompt_paused": 0, setting: value}, "test")
+        assert daemon.due(db, cfg, NOW) == [], setting
+    # A push gives the normal run of a new head.
+    db.execute("UPDATE pr SET head_sha = 'new'")
+    assert [t for _, t in daemon.due(db, cfg, NOW)] == ["head"]
+
+
+def test_the_limit_of_the_prompt_runs(cfg, db, fakes):
+    allow_prompt_runs(db)
+    for n in (1, 2):
+        reviewed(db, n)
+    assigner.set_settings(db, {"prompt_runs_per_day": 2}, "test")
+    day = timedelta(days=1)
+    add_run(db, 1, status="failed", trigger="prompt", started=NOW - day + timedelta(seconds=1))
+    add_run(db, 1, status="failed", trigger="prompt", started=NOW - day)
+    # Runs of other triggers and outages do not count.
+    add_run(db, 2, status="failed", trigger="manual")
+    add_run(db, 2, status="failed", trigger="prompt", error="interrupted")
+    assert store.day_runs(db, NOW, prompt=True)["count"] == 1
+    daemon.poll(db, cfg, None, "t", OFF)
+    assert [t for _, t in fakes.runs] == ["prompt"]
+    # The `prompt` runs also count for the limit of all runs.
+    assert store.day_runs(db, NOW)["count"] == 3
+    daemon.poll(db, cfg, None, "t", OFF)
+    assert len(fakes.runs) == 1
+    held = store.day_runs(db, NOW, prompt=True)
+    assert held["held"] and held["until"] == store.ts(NOW + timedelta(seconds=1))
+    assert daemon.due(db, cfg, store.parse(held["until"]))
+
+
+@pytest.mark.parametrize("change", ["pause", "session", "nothing"])
+def test_a_hold_during_the_usage_read_stops_the_prompt_run(cfg, db, fakes, change):
+    allow_prompt_runs(db)
+    reviewed(db, 1)
+
+    def read_usage(force):
+        if change == "pause":
+            assigner.set_settings(db, {"prompt_paused": 1}, "alice")
+        elif change == "session":
+            allow_prompt_runs(db, session=50)
+
+    daemon.make_runs(db, cfg, None, "t", OFF, None, read_usage)
+    assert fakes.runs == ([(1, "prompt")] if change == "nothing" else [])
+    if change == "pause":
+        # The setting stays, also over a restart. After "Resume", the run comes with the next poll.
+        assigner.init(db, cfg)
+        daemon.poll(db, cfg, None, "t", OFF)
+        assert fakes.runs == []
+        assigner.set_settings(db, {"prompt_paused": 0}, "alice")
+        daemon.poll(db, cfg, None, "t", OFF)
+        assert fakes.runs == [(1, "prompt")]
+
+
 def test_a_manual_run_deletes_its_request(cfg, db, fakes):
     for n in (1, 2, 3):
         add_pr(db, n)

@@ -4,6 +4,9 @@ effort = "xhigh"
 # The output and thinking token limits of the `claude` CLI.
 max_output_tokens = 64000
 max_thinking_tokens = 32000
+# Raise it by 1 when a change of the prompt, the guidance, the text of a tag, the model or the effort
+# can change the results: each open PR then gets a new run in the background. Not for a typo.
+prompt_version = 1
 # The tested version of the CLI: only its `--restricted` keeps it from reading a file that PR text
 # names. Another version stops the runs of `triage work`, and gives a warning in `triage serve`.
 # README of `deploy/`, "A new version of the claude CLI", has the test.
@@ -38,6 +41,8 @@ wait_cap = 1.5
 max_session_percent = 80 # no run starts at or over this use of the session window
 max_weekly_percent = 80
 max_runs_per_day = 100 # in the last 24 hours, of each trigger
+prompt_runs_per_day = 50 # of them, the runs for a new `prompt_version`
+prompt_paused = 0 # 1: no run for a new `prompt_version` starts
 max_concurrent_runs = 5 # the most claude processes at one time, 1 to 16
 retriage_hours = 24 # a PR with a new head gets an automatic run at most once in this time
 # The GitHub writes, 0 (off) or 1 (on). They need a GitHub App.

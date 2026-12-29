@@ -31,6 +31,8 @@ DEFAULTS = {
     "max_session_percent": 80,
     "max_weekly_percent": 90,
     "max_runs_per_day": 100,
+    "prompt_runs_per_day": 50,
+    "prompt_paused": 0,
     "max_concurrent_runs": 5,
     "retriage_hours": 24,
     "write_labels": 0,
@@ -144,8 +146,8 @@ def add_run(db):
                 output["webgpu"] = {"verdict": webgpu, "confidence": "high", "reason": "r"}
         cur = db.execute(
             "INSERT INTO run (repo, number, head_sha, trigger, status, started_at, model, effort,"
-            " system_prompt, output, error)"
-            " VALUES (?, ?, ?, 'first', ?, '2026-12-16T00:00:00Z', 'm', 'e', 'p', ?, ?)",
+            " prompt_version, system_prompt, output, error)"
+            " VALUES (?, ?, ?, 'first', ?, '2026-12-16T00:00:00Z', 'm', 'e', 1, 'p', ?, ?)",
             (
                 REPO,
                 number,

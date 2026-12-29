@@ -1,5 +1,5 @@
 {% extends "service.html.jinja" %}
-{% from "macros.html.jinja" import JOB, ago, soon, login_warning, percent_bar, day_runs_bar with context %}
+{% from "macros.html.jinja" import JOB, ago, soon, login_warning, percent_bar, day_runs_bar, run_link with context %}
 {% block title %}Service{% endblock %}
 {% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block service %}
@@ -32,6 +32,29 @@
 </tbody>
 </table>
 </div>
+</section>
+<section id="prompt" data-live="prompt">
+{% set b = backlog %}
+{% if b.current == b.total %}
+<h2>Prompt backlog</h2>
+<p class="muted">{% if b.total %}All {{ plural(b.total, "PR") }} on the current prompt{% else %}None{% endif %}</p>
+{% else %}
+<h2>Prompt backlog {% if b.paused %}<span class="badge warn">Paused</span>{% elif b.run %}<span class="badge info">Running</span>{% elif b.reason %}<span class="badge">Waiting</span>{% endif %}</h2>
+{% if b.run or (b.reason and not b.paused) %}
+<p class="meta">{% if b.run %}{{ pr_link(b.run.repo, b.run.number) }} · {{ run_link(b.run.id) }} · started {{ ago(b.run.started_at) }}{% else %}{{ b.reason }}{% endif %}</p>
+{% endif %}
+<div class="stats">
+<div class="stat">
+<b>{{ b.current }} of {{ b.total }}</b><span>on the current prompt</span>
+{{ percent_bar(b.current / b.total * 100) }}
+</div>
+<div class="stat">
+<b>{{ b.day.count }} of {{ b.day.limit }}</b><span>Runs a day</span>
+{{ percent_bar(b.day.count / b.day.limit * 100 if b.day.limit else 100) }}
+</div>
+</div>
+<div class="act"><button class="btn small" type="button" data-act="/status/{{ "resume" if b.paused else "pause" }}">{{ "Resume" if b.paused else "Pause" }}</button><span class="act-error" role="alert"></span></div>
+{% endif %}
 </section>
 <section class="subscription" id="subscription" data-live="subscription">
 <h2>Claude{% if daemon.login %} <span class="badge bad">{{ login_warning("Login") }}</span>{% endif %}</h2>
