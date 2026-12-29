@@ -213,7 +213,8 @@ def test_is_failure(db):
 def test_another_process_does_not_delete_the_log_of_an_open_database(tmp_path):
     path = tmp_path / "triage.sqlite"
     # The last process that closes a database deletes its WAL file. The locks of this process show
-    # that it is not the last one, and a new connection must not drop them. Only Linux shows the error.
+    # that it is not the last one, and a new connection must not drop them. Without the locks, this
+    # fails only on Linux.
     with contextlib.closing(store.connect(path)) as db:
         db.execute("CREATE TABLE t (x)")
         with contextlib.closing(store.connect(path)):
