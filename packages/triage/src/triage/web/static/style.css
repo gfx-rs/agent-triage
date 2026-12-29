@@ -2464,7 +2464,8 @@ button.activity {
 }
 
 [data-activity="chip"] .state {
-  flex: 0 0 8.75rem;
+  flex: none;
+  width: 8.75rem;
 }
 
 @media (max-width: 720px) {
