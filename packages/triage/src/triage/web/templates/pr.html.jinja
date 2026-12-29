@@ -1,41 +1,47 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import KIND, lines, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, review_note, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, soon with context %}
+{% from "macros.html.jinja" import KIND, author_note, lines, on_github, state_badge, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_badges, audit_heads, finding_list, review_note, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, reviewer, soon with context %}
 {% block title %}{{ pr.repo | short_repos }}#{{ pr.number }}{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh([fresh]) }}{% else %}{{ freshness(fresh) }}{% endif %}</p>{% endblock %}
+{% block width %} narrow{% endblock %}
 {% block main %}
 {% macro live(name) %}{% if private %} data-live="{{ name }}"{% endif %}{% endmacro %}
-<p class="muted pr-ref">{{ pr.repo | short_repos }}#{{ pr.number }}</p>
-<h1{{ live("title") }}>{{ pr.title }}&nbsp;{{ github_link(pr.repo, pr.number) }}</h1>
+<p class="muted"><span class="pr-ref">{{ pr.repo | short_repos }}#{{ pr.number }}</span> {{ on_github(pr.repo, pr.number) }}</p>
+<h1{{ live("title") }}>{{ pr.title }}</h1>
 {% set said = private.said if private else pr.text %}
 {% set review = private.review if private else pr.review %}
 {% set labels = private.labels if private else pr.label_table %}
 {% set entry = private.entry if private else pr if pr.classified %}
 {% set phase = phase_badge(pr.phase, pr.reviewers) %}
-<p class="meta"{{ live("meta") }}>{{ user(pr.author, pr.author_class) }} <span class="muted">({{ pr.author_class }}{% if pr.author_merged is not none %}, {{ pr.author_merged }} merged{% endif %})</span> · {{ "draft" if pr.draft else pr.state }} · {{ lines(pr.lines) }}{% if not pr.draft %} · ready {{ pr.ready_at | age }} ago{% endif %} · updated {{ pr.updated_at | age }} ago{% for x in pr.assignees %}{{ " · assigned to " if loop.first else ", " }}{{ user(x) }}{% endfor %}{% if entry %} · {{ entry.impact }} {{ entry.type }}{% endif %}{% if pr.text and pr.text.authorship %} · {{ pr.text.authorship }}{% endif %}{% if phase %} · {{ phase }}{% endif %}</p>
+<p class="meta sides"{{ live("meta") }}><span>{{ state_badge(pr) }} {{ user(pr.author, pr.author_class) }} {{ author_note(pr) }}{% if not pr.draft %} · ready {{ pr.ready_at | age }} ago{% endif %} · updated {{ pr.updated_at | age }} ago{% if phase %} · {{ phase }}{% endif %}</span><span>{{ lines(pr.lines) }}</span></p>
 <div{{ live("summary") }}>
 {% if said %}<p class="summary">{{ said.summary }}</p>{% endif %}
 {% if review %}<p>{% if review.outdated %}<span class="badge">Outdated</span> {% endif %}<code>{{ review.head[:10] }}</code></p>{% endif %}
 </div>
 
-{% if private %}
-<div data-live="reviewers">
-{% set current = private.assignments | rejectattr("state", "equalto", "ended") | list %}
-{% set ended = private.assignments | selectattr("state", "equalto", "ended") | list %}
-{% if current or private.other_reviews or private.can_assign or private.blocked %}
-<h2>{{ "Reviewer" if (current + private.other_reviews) | length < 2 else "Reviewers" }}</h2>
-{% endif %}
-{% if current or private.other_reviews %}
-<ul class="reviewers">
+<div{{ live("reviewers") }}>
+{% set current = private.assignments | rejectattr("state", "equalto", "ended") | list if private else [] %}
+{% set ended = private.assignments | selectattr("state", "equalto", "ended") | list if private else [] %}
+{% set others = private.other_reviews if private else pr.reviewers %}
+{% set shown = (current | map(attribute="reviewer") | list + others | map(attribute="login") | list) | map("lower") | list %}
+{% set people %}
 {% for a in current %}
-<li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{% if a.expires %}expires {{ soon(a.expires) }} · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}{% if a.drawn %}, 1 of {{ plural(a.drawn.count, a.drawn.category ~ " PR") }}{% endif %}</span>
+<li><b>{{ reviewer(a.reviewer) }}</b> {{ review_badges(a) }} <span class="muted">{% if a.state == "active" %}requested {{ a.active_since | age }} ago · {% endif %}{% if a.expires %}expires {{ soon(a.expires) }} · {% endif %}{{ kind_link(KIND[a.source], a.dispatch_id) }}</span>
 <div class="acts">{{ assignment_actions(a, reviewers, pr.author) }}</div></li>
 {% endfor %}
-{% for r in private.other_reviews %}
-<li><b>{{ reviewer(r.login) }}</b> {{ review_badges(r) }}</li>
+{% for r in others %}<li><b>{{ reviewer(r.login) }}</b> {{ review_badges(r) }}</li>
 {% endfor %}
+{% for x in pr.assignees if x | lower not in shown %}<li><b>{{ user(x) }}</b> <span class="badge">Assignee</span></li>
+{% endfor %}
+{% endset %}
+{% if people | trim or (private and (private.can_assign or private.blocked)) %}
+<h2>Reviewers</h2>
+{% endif %}
+{% if people | trim %}
+<ul class="reviewers">
+{{ people }}
 </ul>
 {% endif %}
-{% if private.can_assign %}
+{% if private and private.can_assign %}
 <div class="act">
 <select aria-label="Reviewer">{{ reviewer_options(reviewers, [pr.author], maintainer) }}</select>
 <button type="button" class="btn small" data-act="/pr/{{ pr.repo }}/{{ pr.number }}/assign">Assign</button>
@@ -51,7 +57,6 @@
 </div>
 {% endfor %}
 </div>
-{% endif %}
 <div{{ live("review") }}>
 {% if private %}
 {% if said and said.flags %}
@@ -65,12 +70,6 @@
 {% if not said %}
 {% call empty() %}No ok run.{% endcall %}
 {% endif %}
-{% elif pr.reviewers %}
-<h2>{{ "Reviewer" if pr.reviewers | length < 2 else "Reviewers" }}</h2>
-<ul class="reviewers">
-{% for r in pr.reviewers %}<li><b>{{ user(r.login) }}</b> {{ review_badges(r) }}</li>
-{% endfor %}
-</ul>
 {% endif %}
 
 {% set items = review.findings if review else said.findings if private and said else [] %}
@@ -79,6 +78,7 @@
 <summary>Automated review <span class="muted">{{ plural(items | length, "finding") }}</span></summary>
 <p>{% if review %}{{ verdict_line(review) }}{% endif %}{% if private %} {{ run_link(said.run_id) }}{% endif %}</p>
 {{ review_note(review or said) }}
+{{ verdict_rows(said.verdicts | selectattr("name", "equalto", "authorship")) if said }}
 {% if items %}{{ finding_list(items) }}{% endif %}
 </details>
 {% endif %}
@@ -91,7 +91,7 @@
 {% if said %}
 <details class="block" id="classification">
 <summary>Classification</summary>
-{{ verdict_rows(said.verdicts) }}
+{{ verdict_rows(said.verdicts | rejectattr("name", "equalto", "authorship")) }}
 </details>
 {% endif %}
 {% if labels and labels.labels %}

@@ -474,9 +474,19 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
     check()
     # The public view shows the fixed values and the free tags of the config only.
     body = client.get(f"/pr/{REPO}/1").text
-    assert "crash" in body and "webgpu bug · AI-written</p>" in body
+    assert "crash" in body
     for field in ("summary", "rel", "authorship", "type", "webgpu", "trivial", "tag", "drop"):
         assert f"The {field}" in body, field
+    # A visitor and a maintainer find the authorship in the review, and the category at the weight.
+    for login in (None, "alice"):
+        if login:
+            log_in(client, github, login)
+        page = client.get(f"/pr/{REPO}/1").text
+        found = page.split('id="findings"')[1].split("</details>")[0]
+        assert "AI-written" in found and "The authorship" in found, login
+        assert page.count("The authorship") == 1, login
+        assert '<h2>Priority <span class="count">WebGPU bug</span></h2>' in page, login
+    post(client, "/logout")
     assert f'<li><b>{user("Bob")}</b> <span class="badge warn">Review requested</span></li>' in body
     assert "Finding title" in body and "Finding text." in body
     assert "<h2>Priority" not in client.get(f"/pr/{REPO}/2").text
@@ -783,7 +793,10 @@ def test_native_repository_pages(client, github, cfg, db):
     entry = views.weigh(db, cfg, pr, run, assigner.settings(db), store.now())
     view = views.public_pr(pr, run, entry, cfg)
     assert (view["impact"], view["category"]) == ("native", "native enhancement")
-    assert "native enhancement</p>" in client.get("/pr/o/n/1").text
+    assert (
+        '<h2>Priority <span class="count">native enhancement</span></h2>'
+        in client.get("/pr/o/n/1").text
+    )
     assert ">n#1<" in client.get("/").text
 
 
@@ -1393,9 +1406,10 @@ def test_dispatch_buttons_dispatch_for_the_session_login(client, github, db, mon
     assert 'data-dispatch="/queues/alice/fill" disabled>Fill<' in client.get("/queues").text
     for p in picked:
         assert f'href="https://github.com/{p["repo"]}/pull/{p["number"]}"' in queue
-        assert f'aria-label="Details of {NAME}#{p["number"]}"' in queue
-    assert queue.count('<p class="said">summary</p>') == 3
-    assert queue.count(">1 finding</a>") == 3 and queue.count(">Security</span>") == 3
+        assert f'href="/pr/{REPO}/{p["number"]}"><span class="pr-title">PR ' in queue
+    assert queue.count('source <span class="diff">') == 0 and queue.count("source 400") == 3
+    # The text of the model is on the page of the PR.
+    assert "summary</p>" not in queue and "finding" not in queue and "Security</span>" not in queue
 
     def fail(*args):
         raise ValueError("no PR")
@@ -1968,14 +1982,15 @@ def test_public_view(cfg, client, github, db, dev):
     else:
         log_in(client, github)
     assert "Exit public view" not in client.get("/").text
-    # The button is only on the pages that a visitor can open.
-    assert all("/public-view/start" in client.get(path).text for path in pages)
-    assert "/public-view/start" not in client.get("/queue").text
+    # Only the settings of the person have the button. It leaves `/me`, which then gives 404.
+    assert 'data-act="/public-view/start" data-to="/"' in client.get("/me").text
+    assert not any("/public-view/" in client.get(path).text for path in (*pages, "/queue"))
     assert post(client, "/public-view/start").json() == {"ok": True}
     assert [main.search(client.get(path).text)[0] for path in pages] == visitor
     page = client.get("/").text
     assert "Exit public view" in page and "alice" not in page.split("<main")[0]
     assert "Log in with GitHub" not in page and '"/queue"' not in page
+    assert all("/public-view/stop" in client.get(path).text for path in (*pages, "/me", "/queue"))
     assert client.get("/queue").status_code == 404
     assert post(client, "/queue/fill").status_code == 404
     assert post(client, "/public-view/stop").json() == {"ok": True}
@@ -2222,6 +2237,46 @@ def test_keep_and_leave(client, github, db):
     assert buttons("/queue") == returns and buttons("/queue/Bob") == []
     r = post(client, f"/assignment/{a}/leave", {}, token)
     assert r.status_code == 422 and "nobody else has the PR" in r.json()["errors"]["assignment"]
+
+
+def test_the_state_and_the_author_of_a_pr(client, db):
+    def meta(**over) -> str:
+        db.execute("DELETE FROM pr")
+        add_pr(db, 1, **over)
+        return client.get(f"/pr/{REPO}/1").text.split('<p class="meta')[1]
+
+    for over, name in (
+        ({}, "Open"),
+        ({"draft": 1}, "Draft"),
+        ({"state": "merged"}, "Merged"),
+        # GitHub shows a closed draft as closed.
+        ({"state": "closed", "draft": 1}, "Closed"),
+    ):
+        assert f'<span class="pr-state {name.lower()}">{name}</span>' in meta(**over)
+        assert (web.HERE / "static" / f"pr-{name.lower()}.svg").is_file()
+    for over, note in (
+        ({"author_merged": 3}, "contributor, 3 merged"),
+        ({"author_merged": 0}, "first-time contributor"),
+        ({"author_merged": 0, "author_class": "maintainer"}, "maintainer, 0 merged"),
+        ({"author_merged": None, "author_class": "bot"}, "bot"),
+    ):
+        assert f'<span class="muted">({note})</span>' in meta(**over)
+
+
+def test_the_queue_shows_the_status_that_its_group_does_not_name(client, github, db):
+    review = {"by": "alice", "at": "2026-12-16T00:00:00Z", "head": "h"}
+    states = ("APPROVED", "COMMENTED", "CHANGES_REQUESTED")
+    for n, state in enumerate(states, 1):
+        add_pr(db, n, reviews=[review | {"state": state}])
+        add_assignment(db, n, "alice", state="reviewed")
+    add_pr(db, 4)
+    add_assignment(db, 4, "alice")
+    log_in(client, github)
+    queue = client.get("/queue").text.split('data-live="assignments"')[1]
+    assert re.findall(r'<span class="badge[^>]*>([^<]*)<', queue) == [
+        "Commented",
+        "Changes requested",
+    ]
 
 
 def test_review_status(db):
@@ -2521,9 +2576,9 @@ def test_index_shows_the_phase_and_the_reviewers(client, github, db):
     commented = '<span class="badge">Commented</span>'
     assert cell() == f"<div>{phase}</div><div>{user('Bob')} {commented}</div>"
     page = client.get(f"/pr/{REPO}/1").text
-    assert f"{phase}</p>" in page and f"{user('Bob')}</b> {commented}" in page
+    assert f"{phase}</span>" in page and f"{user('Bob')}</b> {commented}" in page
     log_in(client, github)
-    assert f"{phase}</p>" in client.get(f"/pr/{REPO}/1").text
+    assert f"{phase}</span>" in client.get(f"/pr/{REPO}/1").text
     assert cell() == f"<div>{phase}</div><div>{reviewer('Bob')} {commented}</div>"
     assert (
         f'<tr role="row" data-key="{REPO}#1" data-state="Waiting for author">'
@@ -2567,26 +2622,6 @@ def test_the_pr_list_uses_the_classification(db, cfg, now):
     assert category() == "WebGPU bug"
 
 
-def test_the_page_shows_what_the_dispatch_drew_from(client, github, db, cfg):
-    for n in range(1, 4):
-        add_pr(db, n, author_class="maintainer" if n < 3 else "contributor", author="erin")
-        add_run(db, n)
-    log_in(client, github)
-    # The limit of 3 takes the whole pool, so the seed has no effect on the picks.
-    d = assigner.dispatch(db, cfg, "alice", "fill", "alice", store.now())
-    link = f'<a href="/dispatches/{d}">dispatch {d}</a>'
-    for n, count in ((1, "2 maintainer PRs"), (2, "2 maintainer PRs"), (3, "1 WebGPU bug PR")):
-        assert f"{link}, 1 of {count}</span>" in client.get(f"/pr/{REPO}/{n}").text, n
-    # A person gave the PR to another reviewer.
-    db.execute("UPDATE assignment SET reviewer = 'Bob' WHERE number = 2")
-    assert f"{link}</span>" in client.get(f"/pr/{REPO}/2").text
-    # The pool of an older dispatch has no category.
-    pool = json.loads(db.execute("SELECT pool FROM dispatch").fetchone()[0])
-    old = [{k: v for k, v in e.items() if k != "category"} for e in pool]
-    db.execute("UPDATE dispatch SET pool = ?", (json.dumps(old),))
-    assert f"{link}</span>" in client.get(f"/pr/{REPO}/1").text
-
-
 def test_the_end_of_an_assignment_shows(client, github, db, cfg, now):
     add_pr(db, 1)
     a = add_assignment(db, 1, "alice")
@@ -2599,7 +2634,7 @@ def test_the_end_of_an_assignment_shows(client, github, db, cfg, now):
     assigner.set_settings(db, {"expire_days": 8}, "test")
     end = "2026-12-24T00:00:00Z"
     for path in paths:
-        assert f'· expires <time class="ago" datetime="{end}"' in client.get(path).text, path
+        assert f'expires <time class="ago" datetime="{end}"' in client.get(path).text, path
 
     # The sync ends it right after that time.
     def state():
@@ -2618,7 +2653,7 @@ def test_the_end_of_an_assignment_shows(client, github, db, cfg, now):
     assert state() == "ended"
 
 
-def test_the_assignees_of_github_show(client, db):
+def test_the_assignees_of_github_show(client, github, db):
     assignees = [{"login": x, "by": "alice", "at": None, "human": True} for x in ("Bob", "erin")]
     add_pr(db, 1, assignees=assignees)
     add_run(db, 1)
@@ -2626,9 +2661,16 @@ def test_the_assignees_of_github_show(client, db):
     mark = '<span class="badge">Assignee</span>'
     assert cell == "".join(f"<div>{user(x)} {mark}</div>" for x in ("Bob", "erin"))
     page = client.get(f"/pr/{REPO}/1").text
-    assert f"· assigned to {user('Bob')}, {user('erin')} ·" in page
+    assert all(f"<li><b>{user(x)}</b> {mark}</li>" in page for x in ("Bob", "erin"))
     # An assignee who is also the reviewer shows once.
     add_assignment(db, 1, "bob")
+    for login in (None, "alice"):
+        if login:
+            log_in(client, github, login)
+        people = client.get(f"/pr/{REPO}/1").text.split("<h2>Reviewers</h2>")[1].split("</ul>")[0]
+        assert people.count("<li>") == 2 and people.count(mark) == 1, login
+        assert f"{user('erin')}</b> {mark}" in people, login
+    post(client, "/logout")
     cell = re.search(r'data-label="Review">(.*?)</td>', client.get("/").text)[1]
     assert cell.count(user("erin")) == cell.count(mark) == 1
 
@@ -2665,9 +2707,8 @@ def test_a_review_with_no_assignment_shows(client, github, db):
     cell, people = shown(1)
     assert people == f"<li><b>{reviewer('Bob')}</b> {approved}</li>"
     assert f'data-act="/pr/{REPO}/1/assign"' in client.get(f"/pr/{REPO}/1").text
-    # The review stays on the queue and the page of a new assignment.
+    # The review stays on the page of a new assignment.
     a = add_assignment(db, 1, "alice")
-    assert f"{reviewer('Bob')} {approved}" in client.get("/queue").text
     page = client.get(f"/pr/{REPO}/1").text
     assert f"/assignment/{a}/return" in page and f"{reviewer('Bob')}</b> {approved}" in page
     assert 'data-state="Review requested"' in client.get("/").text
@@ -2843,7 +2884,7 @@ def test_maintainer_pr_page(client, github, db):
     log_in(client, github)
     page = client.get(f"/pr/{REPO}/1").text
     heads = [h.strip() for h in re.findall(r"<h2>([^<]+)<", page)]
-    assert heads == ["Reviewer", "Priority", "Runs"]
+    assert heads == ["Reviewers", "Priority", "Runs"]
     parts = (
         r'<h2>(\w+)|<details class="block"(?: id="\w+")?( open)?>\s*<summary>([A-Za-z ]+)'
         r'|<p class="(meta|summary)"'
@@ -2934,9 +2975,6 @@ def test_maintainers_see_the_verdict_and_an_outdated_run(client, github, db):
     # The author of the PR is not in the list of reviewers.
     [options] = re.findall(r'<select aria-label="Reviewer">(.*?)</select>', page)
     assert "alice" not in options and "Bob" in options
-    add_assignment(db, 1, "Bob")
-    log_in(client, github, "Bob")
-    assert '1 finding</a> <span class="badge">Outdated</span>' in client.get("/queue").text
 
 
 def test_the_choices_of_a_reviewer(client, github, db, cfg):
@@ -3048,8 +3086,8 @@ def test_lines_by_class(client, github, db):
     def text(html: str) -> str:
         return re.sub("<[^>]+>", "", html)
 
-    assert "· source +5 −2 · test +20 −0 · ready" in text(client.get(f"/pr/{REPO}/1").text)
-    assert "· source 8 · ready" in text(client.get(f"/pr/{REPO}/2").text)
+    assert "agosource +5 −2 · test +20 −0\n" in text(client.get(f"/pr/{REPO}/1").text)
+    assert "agosource 8\n" in text(client.get(f"/pr/{REPO}/2").text)
     # The list has the source lines only.
     cell = r'data-label="(Source|Test|Generated)" class="num" data-sort="(\d*)">(.*?)</td>'
     cells = [(name, key, text(x)) for name, key, x in re.findall(cell, client.get("/").text)]
@@ -3065,7 +3103,9 @@ def test_only_the_logo_links_to_a_pr_on_github(client, github, db):
             r'<a [^>]*href="https://github.com/[^>]*/(?:pull|issues)/[^>]*>(.*?)</a>',
             client.get(path).text,
         )
-        assert links and not any(links), path
+        # The queue and the page of a PR name GitHub after the logo.
+        name = "GitHub" if path in ("/queue", f"/pr/{REPO}/1") else ""
+        assert links and set(links) <= {"", name} and links[0] == name, path
         tags = re.findall(r'<a [^>]*href="https://github.com/[^>]*>', client.get(path).text)
         assert all('target="_blank"' in tag for tag in tags), path
 
@@ -3457,6 +3497,8 @@ def test_return_and_clear_the_block(client, github, db):
     log_in(client, github, "Bob")
     token = csrf(client)
     page = client.get(f"/pr/{REPO}/1").text
+    titles = ("back in the pool", "back in the pool, but not for alice", "to another reviewer")
+    assert all(f'{text}">' in page for text in titles)
     assert page.count("/assignment/") == 3  # Return, Return and block, and Reassign.
     assert post(client, f"/assignment/{a}/block", {}, token).json() == {"ok": True}
     page = client.get(f"/pr/{REPO}/1").text

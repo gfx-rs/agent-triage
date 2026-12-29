@@ -1,7 +1,8 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import empty, assignment_actions, review_badges, refresh, reviewer, lines, soon, in_hours with context %}
+{% from "macros.html.jinja" import empty, assignment_actions, diff, on_github, review_badges, refresh, reviewer, soon, in_hours with context %}
 {% block title %}{{ "My queue" if me.login == maintainer else me.login ~ "'s queue" }}{% endblock %}
 {% block fresh %}<p class="fresh">{{ refresh(fresh) }}</p>{% endblock %}
+{% block width %} narrow{% endblock %}
 {% block main %}
 <h1>{{ self.title() }} <span class="count" data-live="count">{{ me.active }}/{{ me.queue_limit }}</span>{% if me.paused %} {% if me.login == maintainer %}<a class="badge warn" href="/me">paused</a>{% else %}<span class="badge warn">paused</span>{% endif %}{% endif %}</h1>
 <div class="actions">
@@ -15,15 +16,11 @@
 <h2>{{ name }} <span class="count">{{ items | length }}</span></h2>
 <ul class="queue">
 {% for a in items %}
-<li class="card">
-<div class="pr">
-{{ pr_link(a.repo, a.number, a.title) }}
-<p class="facts">{% if a.state == "reviewed" %}{{ review_badges(a) }} {% endif %}{% for r in a.other_reviews %}{{ reviewer(r.login) }} {{ review_badges(r) }} {% endfor %}{% for f in a.flags %}<span class="badge {{ f.tone }}">{{ f.name }}</span> {% endfor %}{% if a.findings %}<a class="badge" href="/pr/{{ a.repo }}/{{ a.number }}#findings">{{ plural(a.findings, "finding") }}</a> {% if a.outdated %}<span class="badge">Outdated</span> {% endif %}{% endif %}<span class="muted">{{ user(a.author, a.author_class) }}{% if a.lines %} · {{ lines(a.lines) }}{% endif %}{% if a.state == "active" %} · requested {{ a.active_since | age }} ago{% endif %}{% if a.expires %} · expires {{ soon(a.expires) }}{% endif %}</span></p>
-{% if a.summary %}<p class="said">{{ a.summary }}</p>{% endif %}
-</div>
-<div class="acts">
-<a class="btn small" href="/pr/{{ a.repo }}/{{ a.number }}" aria-label="Details of {{ a.repo | short_repos }}#{{ a.number }}">Details</a>
-{{ assignment_actions(a, reviewers, a.author) }}
+<li>
+<div class="sides"><a class="pr-link" href="/pr/{{ a.repo }}/{{ a.number }}"><span class="pr-title">{{ a.title }}</span></a><span class="muted">{% if a.lines %}source {{ diff(a.lines.Source) }}{% endif %}</span></div>
+<div class="sides">
+<div class="facts">{{ user(a.author, a.author_class) }} <span class="muted pr-ref">{{ a.repo | short_repos }}#{{ a.number }}</span> {{ on_github(a.repo, a.number) }}{% if a.state == "reviewed" %} {{ review_badges(a, name) }}{% endif %}{% if name == "Reviewed by someone else" %}{% for r in a.other_reviews %} <span>{{ reviewer(r.login) }} {{ review_badges(r) }}</span>{% endfor %}{% endif %}{% if a.expires %} <span class="muted">expires {{ soon(a.expires) }}</span>{% endif %}</div>
+<div class="acts">{{ assignment_actions(a, reviewers, a.author) }}</div>
 </div>
 </li>
 {% endfor %}

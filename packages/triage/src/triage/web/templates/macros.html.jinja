@@ -10,6 +10,22 @@
 {% if x.href and x.href.startswith("/") %}{{ pr_link(x.repo, x.number) }}{% else %}<span class="pr-ref">{{ x.repo | short_repos }}#{{ x.number }}</span>{% if x.href %}&nbsp;{{ github_link(x.repo, x.number, x.href) }}{% endif %}{% endif %}
 {%- endmacro %}
 
+{# The logo and the name of GitHub as the link to a PR there. #}
+{% macro on_github(repo, number) -%}
+<a class="github named" href="{{ github_url(repo, number) }}" target="_blank" rel="noopener" aria-label="{{ repo | short_repos }}#{{ number }} on GitHub">GitHub</a>
+{%- endmacro %}
+
+{# The state of a PR with its symbol, as GitHub shows it. #}
+{% macro state_badge(pr) -%}
+{% set state = "draft" if pr.draft and pr.state == "open" else pr.state -%}
+<span class="pr-state {{ state }}">{{ state | capitalize }}</span>
+{%- endmacro %}
+
+{# The class of the author of a PR and its merged PRs in the repository. #}
+{% macro author_note(pr) -%}
+<span class="muted">({% if pr.author_class == "contributor" and pr.author_merged == 0 %}first-time contributor{% else %}{{ pr.author_class }}{% if pr.author_merged is not none %}, {{ pr.author_merged }} merged{% endif %}{% endif %})</span>
+{%- endmacro %}
+
 {# A reviewer of the config, with a link to its queue for a maintainer. Import it `with context`. #}
 {% macro reviewer(login) -%}
 {% if maintainer %}<a class="reviewer" href="/queue/{{ login }}">{{ user(login) }}</a>{% else %}{{ user(login) }}{% endif %}
@@ -300,24 +316,24 @@ keeps its size at each width. A point shows on hover. #}
 {% set take = "Return " ~ pr ~ " from the queue of " ~ a.reviewer -%}
 {% if a.other_reviewer -%}
 <div class="act">
-<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/keep">Keep</button>
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/keep" title="Keep the PR in the queue of {{ a.reviewer }}, to review it too">Keep</button>
 <span class="act-error" role="alert"></span>
 </div>
 {% endif -%}
 <div class="act">
 {% if a.shared_with -%}
-<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/leave" {{ sure_of(mine, "Take " ~ pr ~ " out of the queue of " ~ a.reviewer) }}>Leave to {{ a.shared_with }}</button>
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/leave" {{ sure_of(mine, "Take " ~ pr ~ " out of the queue of " ~ a.reviewer) }} title="Take the PR out of the queue of {{ a.reviewer }}">Leave to {{ a.shared_with }}</button>
 {%- else -%}
-<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/return" {{ sure_of(mine, take) }}>Return</button>
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/return" {{ sure_of(mine, take) }} title="Put the PR back in the pool">Return</button>
 <span class="act-error" role="alert"></span>
 </div>
 <div class="act">
-<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/block" {{ sure_of(mine, take ~ ", and block " ~ a.reviewer ~ " from it") }}>Return and block</button>
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/block" {{ sure_of(mine, take ~ ", and block " ~ a.reviewer ~ " from it") }} title="Put the PR back in the pool, but not for {{ a.reviewer }}">Return and block</button>
 {%- endif %}
 <span class="act-error" role="alert"></span>
 </div>
 <details class="change">
-<summary class="btn small">Reassign</summary>
+<summary class="btn small" title="Give the PR to another reviewer">Reassign</summary>
 <div class="act">
 <select aria-label="Reassign {{ pr }} to">{{ reviewer_options(reviewers, [a.reviewer, author, a.shared_with or ""]) }}</select>
 <button type="button" class="btn small" data-act="/assignment/{{ a.id }}/move">Reassign</button>
@@ -352,9 +368,9 @@ keeps its size at each width. A point shows on hover. #}
 {% if phase and phase != "No reviewer" and phase not in reviewers | map(attribute="status") %}{{ review_badge(phase) }}{% endif %}
 {%- endmacro %}
 
-{# The status of a reviewer, from `views.review_status`. #}
-{% macro review_badges(r) -%}
-{% if r.status %}{{ review_badge(r.status) }}{% endif %}{% if r.new_commits %} <span class="badge info">New commits</span>{% endif %}
+{# The status of a reviewer, from `views.review_status`, if it is not `known` from its place. #}
+{% macro review_badges(r, known="") -%}
+{% if r.status and r.status != known %}{{ review_badge(r.status) }}{% endif %}{% if r.new_commits %} <span class="badge info">New commits</span>{% endif %}
 {%- endmacro %}
 
 {# The groups that use no slot of the limit, with the class of their slots. #}

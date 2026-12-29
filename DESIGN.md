@@ -522,8 +522,8 @@ A Starlette app with Jinja2 templates, one CSS file and one script, with no libr
 step. `web/app.py` has the routes. Public pages work without the script. Pages do not cut text: long
 or secondary content is in a closed `<details>`.
 
-The filter `short_repos` names each repository of the config without its owner, unless two have the same
-name. URLs, `data-key` and the API have the full name.
+The filter `short_repos` names each repository of the config without its owner, unless two have the
+same name. URLs, `data-key` and the API have the full name.
 
 ### Access
 
@@ -570,6 +570,9 @@ A draft shows the facts and its reviewers. A PR with no `ok` run and one with an
 look the same: the facts only, with no reviewer, as only a PR with an `ok` run is dispatched. A run
 whose schema has no `authorship` shows its findings but no other text: its prompt told the model
 that they are private.
+
+A maintainer can see the public view: `/me` starts it, and the header of each page ends it, as `/me`
+gives 404 in it.
 
 A maintainer sees the same layout with more in it. The status of a reviewer uses the words of
 GitHub, and a comment does not replace an approval or a request for changes.

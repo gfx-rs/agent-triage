@@ -47,6 +47,13 @@
 </div>
 </fieldset>
 <fieldset class="card">
+<legend>Public view</legend>
+<div class="act">
+<button type="button" class="btn small" data-act="/public-view/start" data-to="/">Enter public view</button>
+<span class="act-error" role="alert"></span>
+</div>
+</fieldset>
+<fieldset class="card">
 <legend>API token</legend>
 <div class="act">
 <button type="button" class="btn small" data-act="/me/token"{% if api_token %} data-confirm="Confirm: replace the token"{% endif %}>New token</button>

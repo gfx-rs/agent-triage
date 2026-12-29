@@ -93,6 +93,26 @@ a[href^="https://github.com/"]::after {
   margin-right: 0.25em;
 }
 
+/* The logo goes before the name. */
+.github.named {
+  margin: 0 0.25em;
+}
+
+.github.named::after {
+  content: none;
+}
+
+.github.named::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.3em;
+  background: currentColor;
+  mask: url("github.svg") center / contain no-repeat;
+  vertical-align: -0.12em;
+}
+
 .reviewer {
   color: inherit;
 }
@@ -281,6 +301,24 @@ nav a[aria-current] {
   padding: 1.5rem 1rem 3rem;
 }
 
+/* A page of text, such as a PR. */
+.wrap.narrow {
+  max-width: 62rem;
+}
+
+/* A row with a left and a right side. A right side that does not fit goes below, still right. */
+.sides {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 1.5rem;
+}
+
+.sides > :last-child:not(:first-child) {
+  margin-left: auto;
+}
+
 /* The time of the data of a page, opposite its title. */
 .fresh {
   float: right;
@@ -321,7 +359,7 @@ nav a[aria-current] {
 /* The line of facts under the `<h1>` of a PR, a run or a dispatch. */
 .meta {
   color: var(--muted);
-  margin: 0.25rem 0 1rem;
+  margin: 0.4rem 0 1rem;
 }
 
 ul.plain {
@@ -547,6 +585,49 @@ dl.kv dd {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: transparent;
+}
+
+/* The state of a PR, in the colors of GitHub. */
+.pr-state {
+  display: inline-block;
+  margin-right: 0.25rem;
+  padding: 0.15rem 0.7rem;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pr-state::before {
+  content: "";
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.3em;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+  vertical-align: -0.2em;
+}
+
+.pr-state.open {
+  --icon: url("pr-open.svg");
+  background: light-dark(#1f883d, #238636);
+}
+
+.pr-state.draft {
+  --icon: url("pr-draft.svg");
+  background: light-dark(#59636e, #656c76);
+}
+
+.pr-state.merged {
+  --icon: url("pr-merged.svg");
+  background: light-dark(#8250df, #8957e5);
+}
+
+.pr-state.closed {
+  --icon: url("pr-closed.svg");
+  background: light-dark(#cf222e, #da3633);
 }
 
 /* Tables */
@@ -916,7 +997,7 @@ details.change > .act {
   right: 0;
   z-index: 2;
   width: max-content;
-  max-width: 100%;
+  max-width: min(30rem, 100vw - 3rem);
   margin-top: 0.3rem;
   padding: 0.5rem;
   background: var(--surface);
@@ -1622,8 +1703,11 @@ td.change {
   white-space: pre-line;
 }
 
-/* The wgpu AI symbol before each summary of the model. */
-.said::before,
+/* The summary of the model, after the wgpu AI symbol. */
+.summary {
+  overflow-wrap: anywhere;
+}
+
 .summary::before {
   content: "";
   display: inline-block;
@@ -1634,13 +1718,12 @@ td.change {
   vertical-align: -0.3em;
 }
 
-/* The model summary of a PR, under its title. */
-.said {
-  margin: 0.2rem 0 0;
-  color: var(--muted);
-  font-size: 0.88rem;
-  font-weight: 400;
-  overflow-wrap: anywhere;
+/* Lines of about 85 characters. */
+.summary,
+ul.findings,
+ul.flags,
+.verdict .reason {
+  max-width: 72ch;
 }
 
 /* My queue, and the reviewers of a PR */
@@ -1661,15 +1744,26 @@ ul.flags {
   margin: 0;
 }
 
-ul.queue > li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.5rem;
+ul.queue {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
-ul.queue .pr {
-  flex: 1 1 30rem;
+ul.queue > li {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.6rem 0.75rem;
+}
+
+ul.queue > li + li {
+  border-top: 1px solid var(--border);
+}
+
+ul.queue .pr-link {
+  flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 ul.queue .pr-title {
@@ -1677,32 +1771,26 @@ ul.queue .pr-title {
 }
 
 ul.queue .facts {
-  margin: 0.25rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 0.75rem;
   font-size: 0.9rem;
 }
 
-ul.queue .said {
-  max-width: 85ch;
-}
-
-ul.queue .acts {
-  align-self: flex-start;
-}
-
-/* On a narrow screen, "Reassign" has its own line, so its box starts below it. */
-@media (max-width: 720px) {
-  .acts details.change {
-    flex-basis: 100%;
-  }
-
-  .acts details.change > .act {
-    right: auto;
-    left: 0;
-  }
-}
-
-ul.reviewers > li,
 ul.flags > li {
+  padding: 0.25rem 0;
+}
+
+ul.reviewers {
+  margin-bottom: 1rem;
+}
+
+ul.reviewers > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
   padding: 0.25rem 0;
 }
 
@@ -1710,9 +1798,9 @@ ul.flags > li {
   position: relative;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  justify-content: flex-end;
+  gap: 0.3rem;
   align-items: center;
-  align-content: flex-start;
 }
 
 .acts .act,
@@ -1730,8 +1818,7 @@ ul.flags > li {
 }
 
 ul.reviewers .acts {
-  display: inline-flex;
-  margin-left: 0.5rem;
+  margin-left: auto;
 }
 
 .formula {
@@ -1766,12 +1853,6 @@ details.block > p.header {
 pre.code {
   white-space: pre;
   overflow-wrap: normal;
-}
-
-.summary {
-  font-size: 1.1rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 /* The confidence of a value: 1 to 3 bars and a text. */

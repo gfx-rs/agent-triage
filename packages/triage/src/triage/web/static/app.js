@@ -634,8 +634,9 @@ function dispatchButtons() {
  * Makes each `[data-act]` button POST to its URL, with the reviewer of its `data-reviewer` or of the
  * `select` of its `.act` box, if it has one. A button with `data-confirm` first shows that text, and
  * sends on a second click within 3 s, but not on the second click of a double-click. A button with
- * `data-ask` asks that text in a dialog. The page then loads again, or the box shows the error. The
- * listener is on the document, so it also works for the buttons of a new live region.
+ * `data-ask` asks that text in a dialog. The page then loads again, or the one of `data-to` loads, or
+ * the box shows the error. The listener is on the document, so it also works for the buttons of a new
+ * live region.
  */
 function changeButtons() {
   document.addEventListener("click", async (event) => {
@@ -663,7 +664,8 @@ function changeButtons() {
       const answer = await post(button.dataset.act, reviewer ? { reviewer } : {});
       if (answer.ok) {
         const { token } = await answer.json();
-        return token ? showToken(token) : location.reload();
+        if (token) return showToken(token);
+        return button.dataset.to ? location.assign(button.dataset.to) : location.reload();
       }
       error.textContent =
         answer.status === 422 ? await errorText(answer) : "Not changed. Load the page again.";

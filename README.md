@@ -156,5 +156,5 @@ this is off until a maintainer turns it on.
 | What the PR says about AI: hand-written, AI-assisted or AI-written | Everything that Claude read and wrote in a review                       |
 | The reviewers, their queues and limits, and who is paused          | **History**, the dispatches, the audit log and the settings pages       |
 
-The public page of a draft has no review by Claude. Press **Public view** in the header to see a
-page as a visitor does.
+The public page of a draft has no review by Claude. To see the pages as a visitor does, press your
+name in the header, then **Enter public view**. **Exit public view**, in the header, ends it.

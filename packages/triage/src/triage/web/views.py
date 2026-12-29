@@ -716,7 +716,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
                 "expires": expires(a, pr, days, now),
                 "shared_with": assigner.shared_with(db, cfg, a),
             }
-            | (review_status(pr, a) | {"drawn": drawn_from(db, a)} if a["state"] != "ended" else {})
+            | (review_status(pr, a) if a["state"] != "ended" else {})
             for a in assignments
         ],
         "other_reviews": other_reviews(cfg, pr, held),
@@ -743,23 +743,6 @@ def api_private(private: dict, run) -> dict:
         "output": run and json.loads(run["output"]),
         "runs": [{k: r[k] for k in RUN_KEYS} for r in private["runs"]],
     }
-
-
-def drawn_from(db, a) -> dict | None:
-    """The `category` of the PR of an assignment in the pool of its dispatch, and the `count` of PRs
-    in that category. None if the dispatch was for another reviewer, if its pool does not have the
-    PR or its category, or if an approval put the PR before the draw.
-    """
-    query = "SELECT pool FROM dispatch WHERE id = ? AND lower(reviewer) = lower(?)"
-    row = db.execute(query, (a["dispatch_id"], a["reviewer"])).fetchone()
-    pool = json.loads(row["pool"]) if row else []
-    key = (a["repo"], a["number"])
-    entry = next((e for e in pool if (e["repo"], e["number"]) == key), {})
-    category = entry.get("category")
-    if category not in CATEGORIES or "approved_at" in entry:
-        return None
-    count = sum(e.get("category") == category for e in pool)
-    return {"category": CATEGORIES[category], "count": count}
 
 
 # How long before its end the end of an assignment shows.
@@ -1175,16 +1158,12 @@ def _result(entry: dict | None) -> dict | None:
 def queue(db, cfg: Config, login: str, now: datetime) -> list[dict]:
     """The assignments of a reviewer that are not ended, with the title, the author and its class,
     the size and the draft flag of each PR, its `review_status`, the `other_reviews`, `again`: the
-    reviewer has a review of an earlier round, `expires`, `shared_with`, the summary, the flags and
-    the number of findings of its newest `ok` run, and `outdated`: the PR has another head than that
-    run.
+    reviewer has a review of an earlier round, `expires` and `shared_with`.
     """
     days = assigner.settings(db)["expire_days"]
     items = []
     for a in assigner.queue(db, login):
         pr = find_pr(db, a["repo"], a["number"])
-        run = store.classification(db, a["repo"], a["number"])
-        output = json.loads(run["output"]) if run else {}
         items.append(
             dict(a)
             | {
@@ -1197,10 +1176,6 @@ def queue(db, cfg: Config, login: str, now: datetime) -> list[dict]:
                 "again": bool(pr) and reviewed_before(pr, a),
                 "expires": expires(a, pr, days, now) if pr else None,
                 "shared_with": assigner.shared_with(db, cfg, a),
-                "summary": output.get("summary", ""),
-                "flags": flags(output),
-                "findings": len(output.get("findings", [])),
-                "outdated": bool(run and pr and run["head_sha"] != pr["head_sha"]),
             }
             | (review_status(pr, a) if pr else {"phase": PHASES[a["state"] == "reviewed"]})
         )

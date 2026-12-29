@@ -21,8 +21,8 @@
 {% if maintainer %}
 {% if daemon %}<button class="btn small activity" type="button" popovertarget="activity" title="Activity">{{ activity_chip() }}</button>{% endif %}
 {% endif %}
-{% if public or (maintainer and (path in ("/", "/queues") or path.startswith("/pr/"))) %}
-<span class="act"><button class="btn small" type="button" data-act="/public-view/{{ "stop" if public else "start" }}">{{ "Exit public view" if public else "Public view" }}</button><span class="act-error" role="alert"></span></span>
+{% if public %}
+<span class="act"><button class="btn small" type="button" data-act="/public-view/stop">Exit public view</button><span class="act-error" role="alert"></span></span>
 {% endif %}
 {% if maintainer %}
 <a href="/me"{% if path == "/me" %} aria-current="page"{% endif %}>{{ user(login) }}</a>
@@ -54,7 +54,7 @@
 <ol class="log" data-log="8">{{ log_lines(lines_kept[:8]) }}</ol>
 </div>
 {% endif %}
-<main class="wrap">
+<main class="wrap{% block width %}{% endblock %}">
 {% block fresh %}{% endblock %}
 {% block main %}{% endblock %}
 </main>
