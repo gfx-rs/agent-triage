@@ -1,5 +1,8 @@
+import contextlib
 import json
 import stat
+import subprocess
+import sys
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
@@ -205,3 +208,21 @@ def test_is_failure(db):
         False,
         False,
     ]
+
+
+def test_another_process_does_not_delete_the_log_of_an_open_database(tmp_path):
+    path = tmp_path / "triage.sqlite"
+    # The last process that closes a database deletes its WAL file. The locks of this process show
+    # that it is not the last one, and a new connection must not drop them. Only Linux shows the error.
+    with contextlib.closing(store.connect(path)) as db:
+        db.execute("CREATE TABLE t (x)")
+        with contextlib.closing(store.connect(path)):
+            code = "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); "
+            code += "print(db.execute('SELECT count(*) FROM t').fetchone()[0]); db.close()"
+            for rows in range(3):
+                run = subprocess.run(
+                    [sys.executable, "-c", code, path], capture_output=True, text=True, check=True
+                )
+                assert int(run.stdout) == rows
+                assert path.with_name("triage.sqlite-wal").exists()
+                db.execute("INSERT INTO t VALUES (1)")

@@ -170,7 +170,10 @@ def connect(path: Path) -> sqlite3.Connection:
     The connection is in autocommit mode: a caller starts each transaction with `write`.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
+    # Never open a file that exists: the close drops all SQLite locks of this process on it. Then
+    # another process can delete the WAL file, and with it each later write of this one.
+    with contextlib.suppress(FileExistsError):
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
     db = sqlite3.connect(path, isolation_level=None)
     db.row_factory = Row
     db.execute("PRAGMA journal_mode = WAL")
