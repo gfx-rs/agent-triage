@@ -985,6 +985,7 @@ def settings(page: Page) -> Response:
     return page.render(
         "settings.html.jinja",
         groups=groups,
+        writes=views.write_settings(current),
         settings=current,
         shares=views.shares(current),
         can_write=page.request.app.state.can_write,
@@ -1000,6 +1001,8 @@ def settings_post(page: Page) -> Response:
     for key, value in page.body.items():
         if key not in current:
             errors[key] = f"unknown setting {key}"
+        elif key in config.WRITE_SETTINGS:
+            errors[key] = f"{key} has its own page"
         elif not NUMBER.fullmatch(value):
             errors[key] = NOT_NUMBER
         else:
@@ -1020,6 +1023,44 @@ def searched_id(page: Page) -> int | None:
     """The number of `id:` in the search `?q=`. A table shows its row even if it is an old one."""
     found = SEARCHED_ID.search(page.request.query_params.get("q", ""))
     return int(found[1]) if found else None
+
+
+def write_setting(page: Page) -> Response:
+    """The changes that a setting of the GitHub writes makes, and the form that turns it on."""
+    key = page.request.path_params["key"]
+    if key not in config.WRITE_SETTINGS:
+        return page.error(404, "Not found.")
+    return page.render(
+        "write.html.jinja",
+        key=key,
+        name=views.LABELS[key],
+        on=assigner.settings(page.db)[key] == 1,
+        writes=views.write_changes(page.db, page.cfg, key),
+        can_write=page.request.app.state.can_write,
+    )
+
+
+def write_on(page: Page) -> Response:
+    """Turn on a setting of the GitHub writes, if the body names the changes as they are now
+    (`version`) and has the typed `text` of `views.write_changes`."""
+    key = page.request.path_params["key"]
+    if key not in config.WRITE_SETTINGS:
+        return page.error(404, "Not found.")
+    if not page.request.app.state.can_write:
+        return answer({"write": "There is no GitHub App"})
+    changes = views.write_changes(page.db, page.cfg, key)
+    if page.body.get("version") != changes["version"]:
+        return answer({"write": "Not turned on: the list of changes is different now"})
+    if page.body.get("text") != changes["text"]:
+        return answer({"write": f"Not turned on: the text is not “{changes['text']}”"})
+    return answer({}, changed=assigner.set_settings(page.db, {key: 1}, page.maintainer))
+
+
+def write_off(page: Page) -> Response:
+    key = page.request.path_params["key"]
+    if key not in config.WRITE_SETTINGS:
+        return page.error(404, "Not found.")
+    return answer({}, changed=assigner.set_settings(page.db, {key: 0}, page.maintainer))
 
 
 def runs(page: Page) -> Response:
@@ -1135,6 +1176,9 @@ ROUTES = [
     ("POST", "/me/token/delete", me_token_delete, MAINTAINER),
     ("GET", "/settings", settings, MAINTAINER),
     ("POST", "/settings", settings_post, MAINTAINER),
+    ("GET", "/settings/{key}", write_setting, MAINTAINER),
+    ("POST", "/settings/{key}", write_on, MAINTAINER),
+    ("POST", "/settings/{key}/off", write_off, MAINTAINER),
     ("GET", "/audit", audit, MAINTAINER),
     ("GET", "/dispatches", dispatches, MAINTAINER),
     ("GET", "/dispatches/{id:int}", dispatch, MAINTAINER),

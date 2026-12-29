@@ -1082,6 +1082,47 @@ button.confirm {
   color: var(--bad);
 }
 
+/* An action with a large effect, as the danger zone of GitHub. */
+.card.danger {
+  border-color: var(--bad);
+  margin-top: 0.75rem;
+}
+
+.btn.danger {
+  color: var(--bad);
+}
+
+.btn.danger:not(:disabled):hover {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--surface);
+}
+
+.write-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0;
+}
+
+.write-row .act {
+  margin: 0;
+}
+
+.danger > .write-row > .btn,
+.danger > .write-row > .act {
+  margin-left: auto;
+}
+
+.danger > .write-row + .write-row {
+  border-top: 1px solid var(--border);
+}
+
+.write .field-error:empty {
+  display: none;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

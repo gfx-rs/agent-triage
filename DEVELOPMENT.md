@@ -36,8 +36,9 @@ The page "Service" (`/status`) shows the state of the loops, and the limits of C
 tabs are the daemon log, the runs, the dispatches, the audit log, the reviewers and the settings.
 
 Without a [GitHub App](#github-app), the service writes nothing to GitHub. With one, you can turn on
-the writes: the labels at `/settings`, "GitHub writes", and the assignees and review requests for
-each reviewer at `/me` or `/reviewers`.
+the writes: the labels and their descriptions at `/settings`, "GitHub writes", where you confirm the
+list of the changes, and the assignees and review requests for each reviewer at `/me` or
+`/reviewers`.
 
 ## Change what Claude does
 
@@ -129,7 +130,8 @@ The tests of a module are in `packages/*/tests/`, mostly in the file of the same
 - `config.SETTINGS`, and `config.RUN_SETTINGS` if a change must start a poll;
 - `[defaults]` in `config/triage.toml`: an existing database takes its first value from there;
 - `LIMITS` in `assigner/tables.py`, if "above 0" is not the correct limit;
-- `LABELS` in `web/views.py`, and `SETTING_GROUPS` if it is not in `RUN_SETTINGS`;
+- `LABELS` in `web/views.py`, and `SETTING_GROUPS` if it is not in `RUN_SETTINGS`. A GitHub write is
+  in `config.WRITE_SETTINGS` instead, and needs its changes in `views.write_changes`;
 - `DEFAULTS` in `packages/triage/tests/assigner/conftest.py` and
   `packages/triage/tests/web/test_web.py`.
 

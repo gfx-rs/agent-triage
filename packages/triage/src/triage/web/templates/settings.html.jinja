@@ -6,22 +6,16 @@
 <form action="/settings" class="settings">
 {% for g in groups %}
 <fieldset class="card">
-<legend>{{ g.title }}{% if g.title == "GitHub writes" and not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</legend>
+<legend>{{ g.title }}</legend>
 <div class="fields-and-chart">
 <div>
 {% for f in g.fields %}
 {% set lim = f.limit %}
-{% if g.title == "GitHub writes" %}
-<div class="field check">
-<label><input type="checkbox" name="{{ f.key }}" value="1"{% if f.value == "1" %} checked{% endif %}{% if not can_write %} disabled{% endif %}> {{ f.label }}</label>
-</div>
-{% else %}
 <div class="field">
 <label for="s-{{ f.key }}">{{ f.label }}</label>
 <span class="control"><input id="s-{{ f.key }}" name="{{ f.key }}" type="number" value="{{ f.value }}" min="{{ lim.low }}"{% if lim.high is not none %} max="{{ lim.high }}"{% endif %} step="{{ 1 if lim.integer else 'any' }}" required></span>
 <p class="help">{% if lim.integer %}Integer, {{ lim.low | num }}{% if lim.high is not none %} to {{ lim.high | num }}{% else %} or more{% endif %}{% else %}{{ "Above" if lim.above else "At least" }} {{ lim.low | num }}{% if lim.high is not none %}, at most {{ lim.high | num }}{% endif %}{% endif %}</p>
 </div>
-{% endif %}
 {% endfor %}
 </div>
 {% if g.curve %}<div data-live="{{ g.title }}">{{ curve(g.title, g.curve) }}<p class="formula">{{ formula(g.title, settings) }}</p></div>{% endif %}
@@ -30,4 +24,17 @@
 </fieldset>
 {% endfor %}
 </form>
+<section class="card danger" data-live="writes">
+<h2>GitHub writes{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</h2>
+{% for w in writes %}
+<div class="write-row">
+<b>{{ w.label }}</b> <span class="badge{{ " bad" if w.on }}">{{ "On" if w.on else "Off" }}</span>
+{% if w.on %}
+<span class="act"><button class="btn" type="button" data-act="/settings/{{ w.key }}/off">Turn off</button><span class="act-error" role="alert"></span></span>
+{% else %}
+<a class="btn danger" href="/settings/{{ w.key }}">Turn on…</a>
+{% endif %}
+</div>
+{% endfor %}
+</section>
 {% endblock %}

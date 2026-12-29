@@ -7,6 +7,7 @@ The result of another function can hold private model text. The functions read `
 """
 
 import functools
+import hashlib
 import json
 import re
 import shutil
@@ -18,7 +19,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .. import assigner, store
-from ..config import RUN_SETTINGS, Config, label_key
+from ..config import RUN_SETTINGS, WRITE_SETTINGS, Config, label_key
 
 TYPES = ("bug", "enhancement")
 IMPACTS = ("webgpu", "native")
@@ -38,7 +39,7 @@ SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 LIMIT = 500
 
 
-# The groups of the settings form: the title and the keys.
+# The groups of the settings form: the title and the keys. `WRITE_SETTINGS` are not in the form.
 SETTING_GROUPS = {
     "Shares": (
         "share_maintainer",
@@ -58,7 +59,6 @@ SETTING_GROUPS = {
         "new_commits_days",
     ),
     "Model runs": RUN_SETTINGS,
-    "GitHub writes": ("write_labels", "write_label_descriptions"),
 }
 
 
@@ -193,6 +193,58 @@ def settings_form(current: dict) -> list[dict]:
         }
         for title, keys in SETTING_GROUPS.items()
     ]
+
+
+def write_settings(current: dict) -> list[dict]:
+    """The settings of the GitHub writes, with whether each is on."""
+    return [{"key": k, "label": LABELS[k], "on": current[k] == 1} for k in WRITE_SETTINGS]
+
+
+def write_changes(db, cfg: Config, key: str) -> dict:
+    """What the daemon writes to GitHub after the setting `key`, one of `WRITE_SETTINGS`, goes on.
+
+    `rows` are the changes, from the facts of the last poll: the labels of each PR, or the old and
+    the new description of each label. `missing` has the labels that a repository does not have, by
+    repository: they get no write. `unread` are the repositories whose labels no poll has read. A
+    row with `read` false can have labels that a person removed: they do not go on.
+    `text` is what a maintainer types to confirm, and `version` is another one for other `rows`.
+    """
+    found = {}
+    for r in db.execute("SELECT * FROM label ORDER BY name"):
+        found.setdefault(r["repo"], []).append(r)
+    unread = [r.slug for r in cfg.repos if r.slug not in found]
+    rows, missing = [], {}
+    if key == "write_labels":
+        colors = label_colors(db)
+        for pr, _, labels in store.unsent(db, cfg):
+            on_pr = [x["name"] for x in json.loads(pr["labels"])]
+            removed = json.loads(pr["unlabeled"] or "[]")
+            send, _ = cfg.repo(pr["repo"]).labels_to_send(labels["new"], on_pr, removed)
+            has = colors.get(pr["repo"])
+            if gone := [x for x in send if has and label_key(x) not in has]:
+                missing.setdefault(pr["repo"], set()).update(gone)
+            if send := [x for x in send if x not in gone]:
+                row = _item(pr) | {"labels": send, "read": pr["unlabeled"] is not None}
+                rows.append(row | {"chips": [(x, (has or {}).get(label_key(x))) for x in send]})
+        count = sum(len(r["labels"]) for r in rows)
+        text = f"add {plural(count, 'label')}"
+    else:
+        for repo in cfg.repos:
+            for tag, label in repo.description_changes(found.get(repo.slug, [])):
+                if label is None:
+                    if repo.slug in found:
+                        missing.setdefault(repo.slug, set()).add(tag.label)
+                    continue
+                row = {"repo": repo.slug, "label": label["name"], "color": label["color"]}
+                rows.append(row | {"old": label["description"], "new": tag.description})
+        text = f"set {plural(len(rows), 'description')}"
+    return {
+        "rows": rows,
+        "missing": {repo: sorted(labels) for repo, labels in missing.items()},
+        "unread": unread,
+        "text": text,
+        "version": hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16],
+    }
 
 
 @functools.cache

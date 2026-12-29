@@ -21,6 +21,7 @@ from starlette.testclient import TestClient
 
 from conftest import WRITES
 from triage import activity, assigner, claude, daemon, facts, service, store
+from triage import github as github_api
 from triage.config import Config, PathLabel, Repo, Reviewer, Tag, Web
 from triage.web import app as web
 from triage.web import auth, views
@@ -283,7 +284,10 @@ def add_run(
             json.dumps({"doc": f"{text}docver"}),
             json.dumps(out if out is not None else output(text)) if status == "ok" else None,
             json.dumps([f"{text}cut"]),
-            json.dumps(labels or {"by_model": [f"{text}label"], "new": []}),
+            json.dumps(
+                {"applied": True, "missing": []}
+                | (labels or {"by_model": [f"{text}label"], "new": []})
+            ),
             f"{text}error" if status == "failed" else None,
         ),
     ).lastrowid
@@ -379,6 +383,7 @@ def paths():
             path.replace("{owner}/{name}/{number:int}", f"{REPO}/1")
             .replace("{id:int}", "1")
             .replace("{login}", "bob")
+            .replace("{key}", "write_labels")
         )
         out.append((method, path, who))
     return out
@@ -1240,22 +1245,142 @@ def test_settings_validation(client, github, db):
     assert '<label for="s-share_native_enhancement">Native enhancement</label>' in page
 
 
-def test_the_github_writes(client, github, db):
+def seed_writes(db):
+    """Two PRs with labels to send, one whose labels went on, and a repository with no `docs`."""
+
+    def label(name):
+        return {"name": name, "at": "2026-12-10T12:00:00Z", "human": True}
+
+    names = {"crash": "Old.", "type: bug": "A fix.", "area: core": None}
+    for name, description in names.items():
+        db.execute("INSERT INTO label VALUES (?, ?, 'd73a4a', ?)", (REPO, name, description))
+    new = ["crash", "docs", "type: bug", "area: core", "impact: native", "merge"]
+    add_pr(db, 1, labels=[label("Crash")], unlabeled="[]")
+    add_pr(db, 2, labels=[label("type: enhancement")], unlabeled=json.dumps(["area: core"]))
+    add_pr(db, 3)
+    for number in (1, 2, 3):
+        labels = {"by_model": [], "new": new, "applied": number == 3, "missing": []}
+        add_run(db, number, labels=labels)
+
+
+def confirm(client, key: str, **over):
+    """Confirm the changes that the page of the setting `key` shows."""
+    page = client.get(f"/settings/{key}").text
+    version, text = re.search(r'data-version="([^"]+)" data-text="([^"]+)"', page).groups()
+    return post(client, f"/settings/{key}", {"version": version, "text": text} | over)
+
+
+def test_the_general_settings_do_not_turn_on_a_github_write(client, github, db):
     log_in(client, github)
-    boxes = [f'<input type="checkbox" name="{key}" value="1"' for key in WRITES]
-    page = client.get("/settings").text
-    # With no GitHub App, no write can be on.
-    assert "No GitHub App" in page and all(f"{box} disabled>" in page for box in boxes)
     client.app.app.state.can_write = True
-    page = client.get("/settings").text
-    assert "No GitHub App" not in page and all(f"{box}>" in page for box in boxes)
-    assert post(client, "/settings", {"write_labels": "2"}).status_code == 422
-    changed = {"ok": True, "changed": ["write_labels"]}
-    assert post(client, "/settings", {"write_labels": "1"}).json() == changed
-    assert [assigner.settings(db)[key] for key in WRITES] == [1, 0]
-    page = client.get("/settings").text
-    assert f"{boxes[0]} checked>" in page and f"{boxes[1]}>" in page
-    assert post(client, "/settings", {"write_labels": "0"}).json() == changed
+    before = assigner.settings(db)
+    for key in WRITES:
+        assert f'name="{key}"' not in client.get("/settings").text
+        for value in ("0", "1"):
+            r = post(client, "/settings", {"wait_cap": "2", key: value})
+            assert r.status_code == 422
+            assert r.json() == {"errors": {key: f"{views.LABELS[key]} has its own page"}}
+    assert assigner.settings(db) == before
+
+
+def test_a_github_write_goes_on_only_for_the_changes_that_the_page_shows(client, github, db):
+    log_in(client, github)
+    seed_writes(db)
+    path = "/settings/write_labels"
+    assert "No GitHub App" in client.get("/settings").text
+    page = client.get(path).text
+    assert "No GitHub App" in page and '<button class="btn danger"' not in page
+    r = confirm(client, "write_labels")
+    assert r.status_code == 422 and "no GitHub App" in r.json()["errors"]["write"]
+    client.app.app.state.can_write = True
+    assert "No GitHub App" not in client.get("/settings").text
+    bad = [
+        ({"version": "0"}, "the list of changes is different now"),
+        ({"text": "add 1 label"}, "the text is not “add 3 labels”"),
+        ({"text": ""}, "the text is not “add 3 labels”"),
+    ]
+    for over, error in bad:
+        r = confirm(client, "write_labels", **over)
+        assert r.status_code == 422 and error in r.json()["errors"]["write"], over
+    assert post(client, path).status_code == 422
+
+    # The changes are other ones between the view and the confirmation, with the same count.
+    seen = views.write_changes(db, client.app.app.state.cfg, "write_labels")
+    db.execute("UPDATE pr SET labels = replace(labels, 'Crash', 'area: core') WHERE number = 1")
+    r = post(client, path, {"version": seen["version"], "text": seen["text"]})
+    assert (
+        r.status_code == 422
+        and "the list of changes is different now" in r.json()["errors"]["write"]
+    )
+    assert [assigner.settings(db)[key] for key in WRITES] == [0, 0]
+
+    for key in WRITES:
+        changed = {"ok": True, "changed": [key]}
+        assert confirm(client, key).json() == changed
+        assert assigner.settings(db)[key] == 1
+        assert f'data-act="/settings/{key}/off"' in client.get("/settings").text
+        assert "To confirm" not in client.get(f"/settings/{key}").text
+        assert post(client, f"/settings/{key}/off").json() == changed
+        assert f'href="/settings/{key}"' in client.get("/settings").text
+    rows = db.execute("SELECT actor, subject, new FROM audit ORDER BY id DESC LIMIT 4").fetchall()
+    assert {r["actor"] for r in rows} == {"alice"}
+    assert sorted((r["subject"], float(r["new"])) for r in rows) == sorted(
+        (key, on) for key in WRITES for on in (0, 1)
+    )
+    for path in ("/settings/size_half", "/settings/bogus"):
+        assert client.get(path).status_code == 404
+        assert post(client, path, {"text": "", "version": ""}).status_code == 404
+        assert post(client, f"{path}/off").status_code == 404
+
+
+def test_the_page_of_a_github_write_shows_what_the_daemon_writes(cfg, db, monkeypatch):
+    seed_writes(db)
+    shown = {key: views.write_changes(db, cfg, key) for key in WRITES}
+    labels = {f"PR_{r['number']}": r["labels"] for r in shown["write_labels"]["rows"]}
+    assert labels == {"PR_1": ["type: bug", "area: core"], "PR_2": ["crash"]}
+    assert shown["write_labels"]["text"] == "add 3 labels"
+    assert shown["write_labels"]["missing"] == {REPO: ["docs"]}
+    described = {r["label"]: r["new"] for r in shown["write_label_descriptions"]["rows"]}
+    assert described == {"crash": "A crash."}
+    assert shown["write_label_descriptions"]["text"] == "set 1 description"
+
+    # GitHub has what the facts have.
+    on_github = {
+        r["node_id"]: ([x["name"] for x in json.loads(r["labels"])], json.loads(r["unlabeled"]))
+        for r in db.execute("SELECT * FROM pr WHERE number < 3")
+    }
+    names = [dict(r) | {"id": r["name"]} for r in db.execute("SELECT * FROM label")]
+    monkeypatch.setattr(github_api, "pr_labels", lambda client, node_id: on_github[node_id])
+    monkeypatch.setattr(github_api, "labels", lambda client, slug: names)
+    has = {r["name"] for r in names}
+    sent, set_to = {}, {}
+
+    class Writer:
+        def on(self, db, key):
+            return True
+
+        def add_labels(self, db, client, slug, node_id, labels):
+            sent[node_id] = [x for x in labels if x in has]
+            return [x for x in labels if x not in has]
+
+        def describe_label(self, db, label_id, description):
+            set_to[label_id] = description
+
+    daemon.apply_stored(db, cfg, None, Writer())
+    daemon.describe_labels(db, cfg, None, Writer())
+    assert sent == labels and set_to == described
+    assert views.write_changes(db, cfg, "write_labels")["rows"] == []
+
+
+def test_the_page_of_a_github_write_says_what_no_poll_read(client, github, db):
+    log_in(client, github)
+    add_pr(db, 1)
+    add_run(db, 1, labels={"by_model": [], "new": ["crash"], "applied": False, "missing": []})
+    page = client.get("/settings/write_labels").text
+    assert "Labels of r not read yet" in page and "Removed labels not read yet" in page
+    db.execute("INSERT INTO label VALUES (?, 'crash', 'd73a4a', NULL)", (REPO,))
+    page = client.get("/settings/write_label_descriptions").text
+    assert "Labels of r not read yet" not in page and "Not read yet" in page
 
 
 def test_the_switch_of_each_reviewer(client, github, db, cfg):
@@ -1330,7 +1455,7 @@ def test_audit_values():
 
 
 def test_setting_groups_hold_each_setting_once(db):
-    keys = [key for keys in views.SETTING_GROUPS.values() for key in keys]
+    keys = [key for keys in (*views.SETTING_GROUPS.values(), WRITES) for key in keys]
     assert sorted(keys) == sorted(assigner.settings(db))
     assert set(keys) <= set(views.LABELS)
 
@@ -1884,7 +2009,7 @@ def test_shares(client, github, db, cfg):
     values |= {"concurrency_half": "2", "wait_cap": "1.5", "wait_days": "180"}
     assert post(client, "/settings", values).json()["ok"]
     page = client.get("/settings").text
-    names = ["Shares", "Size", "Author", "Concurrency", "Wait"]
+    names = ["Shares", "Size", "Author", "Concurrency", "Wait", "writes"]
     assert re.findall(r'data-live="([^"]+)"', page) == names
     for formula in (
         "weight = size × author × concurrency × wait",

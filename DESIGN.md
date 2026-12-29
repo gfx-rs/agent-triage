@@ -86,6 +86,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The bot removes only an assignee or a review request that it added, and does not undo a removal by a person | `triage.assigner`, `triage.push` | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once` |
 | A review request of the bot does not count as one of a person | `triage.facts.row`, `triage.assigner` | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules` |
 | Each GitHub write is off at the start, also in an old database | `config/triage.toml`, `triage.assigner.init` | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off` |
+| The label and the description write go on only when a maintainer types the text of the changes as they are at that moment, also for a direct request | `triage.web.app.write_on`, `settings_post`, `triage.web.views.write_changes` | `test_web::test_the_general_settings_do_not_turn_on_a_github_write`, `test_web::test_a_github_write_goes_on_only_for_the_changes_that_the_page_shows`, `test_web::test_the_page_of_a_github_write_shows_what_the_daemon_writes` |
 | No child process gets the login secrets or the key of the GitHub App in its environment, and only `claude` gets its login token | `triage.cli.main`, `triage.claude` | `test_cli::test_no_child_process_gets_a_secret`, `test_claude::test_the_model_process_gets_the_login_token`, `test_claude::test_login_ends` |
 | Runs a day, `max_concurrent_runs` and the usage limits | `triage.store.day_runs`, `triage.daemon`, `triage.store.usage_holds` | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`, `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run` |
 | The web UI starts no run and has no GitHub client: "Triage now" and "Refresh" write a row for the loops. `triage web` gets no GitHub token | `triage.web`, `triage.cli` | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_github_client`, `test_cli::test_web_has_no_loop_no_key_no_token_and_no_lock`, `test_web::test_run_request`, `test_web::test_refresh` |
@@ -223,6 +224,13 @@ All writes are in `github.Writer`. Each is off at the start and needs a GitHub A
 
 There is no label removal, comment, close or approval. The `Writer` reads the setting just before
 each write, and asks for a token that can write only while it is on.
+
+`/settings/write_labels` and `/settings/write_label_descriptions` turn on the first two. Such a page
+shows each change that the write makes to the state of the last poll, selected by the functions that
+the daemon uses (`Repo.labels_to_send`, `Repo.description_changes`), and what no poll has read. A
+maintainer types "add N labels" or "set N descriptions". The request names the version of the changes
+that the page showed: if they are now other ones, nothing goes on and the page shows the new ones.
+Off needs no confirmation. The daemon reads GitHub again before it writes.
 
 A push makes GitHub follow the open assignments of the reviewers whose switch is on, but not the
 `human` ones: an assignee for each, and a review request for each `active` one. While

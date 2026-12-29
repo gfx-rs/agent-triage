@@ -1,0 +1,64 @@
+{% extends "service.html.jinja" %}
+{% from "macros.html.jinja" import empty %}
+{% block title %}{{ name }}{% endblock %}
+{% block service %}
+<section class="write">
+<h2>GitHub writes: {{ name }} <span class="badge{{ " bad" if on }}">{{ "On" if on else "Off" }}</span></h2>
+<p class="field-error" role="alert"></p>
+{% set rows = writes.rows %}
+<p>{% if key == "write_labels" %}{{ plural(rows | map(attribute="labels") | map("length") | sum, "new label") }} on {{ plural(rows | length, "PR") }}{% else %}{{ plural(rows | length, "new description") }}{% endif %}</p>
+{% for repo, labels in writes.missing.items() %}
+<p><span class="badge warn">Not in {{ repo | short_repos }}</span> <span class="chips">{% for x in labels %}{{ chip(x, None) }}{% endfor %}</span></p>
+{% endfor %}
+{% for repo in writes.unread %}
+<p><span class="badge warn">Labels of {{ repo | short_repos }} not read yet</span></p>
+{% endfor %}
+{% if key == "write_labels" and rows | rejectattr("read") | list %}
+<p><span class="badge warn">Removed labels not read yet</span> {{ plural(rows | rejectattr("read") | list | length, "PR") }}</p>
+{% endif %}
+{% if rows %}
+<div class="scroll">
+<table class="cards" role="table">
+{% if key == "write_labels" %}
+<thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">New labels</th></tr></thead>
+<tbody role="rowgroup">
+{% for r in rows %}
+<tr role="row">
+<td role="cell" class="head title">{{ pr_link(r.repo, r.number, r.title) }}</td>
+<td role="cell" data-label="New labels"><span class="chips">{% for x in r.chips %}{{ chip(*x) }}{% endfor %}</span></td>
+</tr>
+{% endfor %}
+</tbody>
+{% else %}
+<thead role="rowgroup"><tr role="row"><th role="columnheader">Label</th><th role="columnheader">Repository</th><th role="columnheader">On GitHub</th><th role="columnheader">New</th></tr></thead>
+<tbody role="rowgroup">
+{% for r in rows %}
+<tr role="row">
+<td role="cell" class="head">{{ chip(r.label, r.color) }}</td>
+<td role="cell" data-label="Repository" class="nowrap">{{ r.repo | short_repos }}</td>
+<td role="cell" data-label="On GitHub">{% if r.old is none %}<span class="badge warn">Not read yet</span>{% else %}{{ r.old }}{% endif %}</td>
+<td role="cell" data-label="New">{{ r.new }}</td>
+</tr>
+{% endfor %}
+</tbody>
+{% endif %}
+</table>
+</div>
+{% else %}
+{% call empty() %}No change.{% endcall %}
+{% endif %}
+{% if not on %}
+<form class="card danger" action="/settings/{{ key }}" data-version="{{ writes.version }}" data-text="{{ writes.text }}">
+{% if can_write %}
+<label for="confirm">To confirm, type <b>{{ writes.text }}</b></label>
+<div class="write-row">
+<input id="confirm" autocomplete="off" autocapitalize="none" spellcheck="false">
+<button class="btn danger" disabled>Turn on</button>
+</div>
+{% else %}
+<span class="badge warn">No GitHub App</span>
+{% endif %}
+</form>
+{% endif %}
+</section>
+{% endblock %}

@@ -33,6 +33,7 @@ browserZone();
 document.querySelector("select[name=theme]")?.addEventListener("change", showTheme);
 dispatchButtons();
 changeButtons();
+writeForm();
 closeBoxes();
 document.querySelector("[data-logout]")?.addEventListener("click", logout);
 document.querySelectorAll("[data-filter]").forEach(filter);
@@ -803,6 +804,41 @@ function changeButtons() {
       error.textContent = "Not changed. The server did not answer.";
     }
     button.disabled = false;
+  });
+}
+
+/**
+ * Makes the form that turns on a GitHub write send the typed text, which must be `data-text`, with the
+ * version of the changes that the page shows. If the server refuses, because the changes are now
+ * other ones, the page shows the new changes and `error`.
+ */
+function writeForm(error = "") {
+  const section = document.querySelector("section.write");
+  const input = section?.querySelector("form input");
+  if (!input) return;
+  const { form } = input;
+  const button = form.querySelector("button");
+  const message = section.querySelector(".field-error");
+  message.textContent = error;
+  if (error) section.scrollIntoView();
+  input.addEventListener("input", () => (button.disabled = input.value !== form.dataset.text));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    const { version } = form.dataset;
+    try {
+      const answer = await post(form.action, { version, text: input.value });
+      if (answer.ok) return location.assign("/settings");
+      if (answer.status !== 422) throw new Error("Not turned on. Load the page again.");
+      const text = await errorText(answer);
+      const fresh = (await load(location.href)).querySelector("section.write");
+      labelColors(fresh);
+      section.replaceWith(fresh);
+      writeForm(text);
+    } catch (failure) {
+      message.textContent = failure.message;
+      message.scrollIntoView();
+    }
   });
 }
 
