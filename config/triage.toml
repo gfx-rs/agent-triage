@@ -22,6 +22,7 @@ max_failures = 3
 queue_limit = 3 # the limit of a reviewer when the database gets the reviewer
 dispatch_hour = 3
 expire_days = 21 # 0: off
+new_commits_days = 14 # the wait of new commits after a request for changes
 share_maintainer = 6
 share_webgpu_bug = 2
 share_native_bug = 2

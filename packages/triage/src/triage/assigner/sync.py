@@ -74,7 +74,7 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
                 f"rule 3: review request for {a['reviewer']} at {since} after review at {after}"
             )
             change(db, a, {"state": state, "active_since": since}, reason, at)
-        elif _changes_made(pr, cfg, me, now):
+        elif _changes_made(pr, cfg, me, s, now):
             # A review that the facts do not have yet is after this time, so rule 2 finds it.
             state, since = "active", max(pr["seen_at"], after)
             reason = f"rule 3: new commits after the review of {a['reviewer']} at {after}"
@@ -94,7 +94,7 @@ def apply_rules(db, cfg, assignment_id: int, s: dict, now: datetime, at: str) ->
         end(db, a, "expired", f"rule 5: active and ready since {since}, over {days} days", at)
 
 
-def _changes_made(pr, cfg, login: str, now: datetime) -> bool:
+def _changes_made(pr, cfg, login: str, s: dict, now: datetime) -> bool:
     """Whether the reviewer `login` requested changes, and the PR has `new_commits` after the newest
     review of the reviewer."""
     if not any(
@@ -103,7 +103,7 @@ def _changes_made(pr, cfg, login: str, now: datetime) -> bool:
     ):
         return False
     newest = [x for x in json.loads(pr["reviews"]) if x["by"].lower() == login][-1]
-    return new_commits(pr, newest, now)
+    return new_commits(pr, newest, s, now)
 
 
 def _other_review(db, cfg, pr, reviewed: dict, since: str) -> tuple[str, str | None]:

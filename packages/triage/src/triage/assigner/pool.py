@@ -11,8 +11,6 @@ from .tables import find_pr_row, find_reviewer_row, open_assignments, settings
 # How long an open review request of a person keeps a PR out of the pool, if the reviewer inherits
 # assignments.
 REQUEST_AGE = timedelta(days=21)
-# The age at which new commits after a request for changes count as a request for a new review.
-COMMITS_AGE = timedelta(days=3)
 
 
 def rank(db: sqlite3.Connection, pr) -> int:
@@ -51,16 +49,16 @@ def approvals(pr, cfg) -> dict[str, str]:
     }
 
 
-def new_commits(pr, review: dict, now: datetime) -> bool:
-    """Whether the head of the PR is not the commit of `review`, and both are at least `COMMITS_AGE`
-    old."""
+def new_commits(pr, review: dict, s: dict, now: datetime) -> bool:
+    """Whether the head of the PR is not the commit of `review`, and both are at least
+    `new_commits_days` old."""
     at = pr["committed_at"]
     if at is None or review.get("head") in (None, pr["head_sha"]):
         return False
-    return now - store.parse(max(at, review["at"])) >= COMMITS_AGE
+    return now - store.parse(max(at, review["at"])) >= timedelta(days=s["new_commits_days"])
 
 
-def waits_on_author(pr, cfg, now: datetime) -> str | None:
+def waits_on_author(pr, cfg, s: dict, now: datetime) -> str | None:
     """Why the PR waits on its author, or None.
 
     It waits if one of the `decisions` requests changes, no later request of a person asks that
@@ -70,7 +68,7 @@ def waits_on_author(pr, cfg, now: datetime) -> str | None:
     for r, x in decisions(pr, cfg):
         if x["state"] != "CHANGES_REQUESTED" or asked.get(r.login.lower(), "") > x["at"]:
             continue
-        if not new_commits(pr, x, now):
+        if not new_commits(pr, x, s, now):
             return f"waits on its author: changes requested by {x['by']} at {x['at']}"
     return None
 
@@ -95,7 +93,7 @@ def check(db: sqlite3.Connection, cfg, pr, s: dict, now: datetime) -> tuple:
     for r, x in decisions(pr, cfg):
         if r.write and x["state"] == "APPROVED":
             return f"approved by {r.login} at {x['at']}", None
-    reason = waits_on_author(pr, cfg, now)
+    reason = waits_on_author(pr, cfg, s, now)
     if reason:
         return reason, None
     for q in human_requests(pr):

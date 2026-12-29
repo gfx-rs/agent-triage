@@ -137,10 +137,12 @@ def test_new_commits_after_changes_requested(db, cfg, add_pr, add_run, now):
     ):
         add_pr(1, reviews=[review | {"head": head}], committed_at=committed_at)
         assert reason(db, cfg, 1, now) == (want and want + review["at"]), (head, committed_at)
-    # The 3 days start at the review if it is after the commits.
+    # The wait starts at the review if it is after the commits.
     late = review | {"head": "old", "at": "2026-12-17T00:00:00Z"}
     add_pr(1, reviews=[late], committed_at="2026-12-13T00:00:00Z")
     assert reason(db, cfg, 1, now) == waits + late["at"]
+    assigner.set_settings(db, {"new_commits_days": 0}, "alice")
+    assert reason(db, cfg, 1, now) is None
 
 
 def test_needs_look(db, cfg, add_pr, add_run, now):

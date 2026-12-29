@@ -429,8 +429,8 @@ An open PR that is not a draft is in the pool if:
   while that reviewer approves.
 - No reviewer with write access approves it.
 - It does not wait on its author: no reviewer requests changes. A later review request of a person
-  for that reviewer ends the wait. So do new commits, when they and the review are at least 3 days
-  old.
+  for that reviewer ends the wait. So do new commits, when they and the review are at least
+  `new_commits_days` old.
 - No open review request of a person, less than 21 days old, is for a reviewer with "Inherit
   assignments" on.
 

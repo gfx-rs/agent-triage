@@ -53,7 +53,12 @@ SETTING_GROUPS = {
     "Author": ("author_floor", "author_half"),
     "Concurrency": ("concurrency_half",),
     "Wait": ("wait_days", "wait_cap"),
-    "Queue and dispatches": ("queue_limit", "dispatch_hour", "expire_days"),
+    "Queue and dispatches": (
+        "queue_limit",
+        "dispatch_hour",
+        "expire_days",
+        "new_commits_days",
+    ),
     "Model runs": RUN_SETTINGS,
     "GitHub writes": ("write_labels", "write_label_descriptions"),
 }
@@ -76,6 +81,7 @@ LABELS = {
     "queue_limit": "Queue limit",
     "dispatch_hour": "Dispatch hour",
     "expire_days": "Days to take back",
+    "new_commits_days": "Days before new commits count",
     "max_session_percent": "Session limit (%)",
     "max_weekly_percent": "Weekly limit (%)",
     "max_runs_per_day": "Runs a day",
@@ -238,7 +244,7 @@ def label_colors(db) -> dict[str, dict[str, str]]:
     return out
 
 
-def review(db, cfg: Config, pr, now: datetime) -> dict:
+def review(db, cfg: Config, pr, settings: dict, now: datetime) -> dict:
     """The `reviewers` of a PR and its `phase`.
 
     The `reviewers` are those of the open assignments, each with its `review_status`, then the
@@ -262,7 +268,7 @@ def review(db, cfg: Config, pr, now: datetime) -> dict:
             x for a in rows for x in (a["reviewer"], a["other_reviewer"])
         ):
             phase = PHASES[0]
-    elif assigner.waits_on_author(pr, cfg, now):
+    elif assigner.waits_on_author(pr, cfg, settings, now):
         phase = PHASES[1]
     else:
         approved = write(r["login"] for r in others if r["status"] == "Approved")
@@ -591,7 +597,7 @@ def index(db, cfg: Config, settings: dict, now: datetime) -> tuple[list[dict], l
     for pr in sorted(store.open_prs(db, cfg), key=lambda p: p["ready_at"], reverse=True):
         run = store.classification(db, pr["repo"], pr["number"])
         entry = weigh(db, cfg, pr, run, settings, now)
-        view = public_pr(pr, run, entry, cfg, review(db, cfg, pr, now))
+        view = public_pr(pr, run, entry, cfg, review(db, cfg, pr, settings, now))
         (classified if view["classified"] else others).append(view)
     order = list(CATEGORIES.values())
     classified.sort(key=lambda v: (order.index(v["category"]), -v["weight"]))

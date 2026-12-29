@@ -28,6 +28,7 @@ DEFAULTS = {
     "queue_limit": 3,
     "dispatch_hour": 3,
     "expire_days": 0,
+    "new_commits_days": 3,
     "share_maintainer": 6,
     "share_webgpu_bug": 2,
     "share_native_bug": 2,
@@ -2268,7 +2269,8 @@ def test_the_phase_of_a_pr(db, cfg, now):
     add_pr(db, 2, reviews=[by_alice])
     add_pr(db, 3, reviews=[by_alice | {"by": "dan", "state": "APPROVED"}])
     add_assignment(db, 3, "dan", state="reviewed")
-    got = [views.review(db, cfg, views.find_pr(db, REPO, n), now)["phase"] for n in (1, 2, 3)]
+    s = assigner.settings(db)
+    got = [views.review(db, cfg, views.find_pr(db, REPO, n), s, now)["phase"] for n in (1, 2, 3)]
     # An approval with no write access does not approve the PR.
     assert got == ["No reviewer", "Waiting for author", "Review requested"]
 

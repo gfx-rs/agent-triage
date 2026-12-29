@@ -61,6 +61,14 @@ def test_new_commits_after_changes_requested(cycle):
     assert cycle(21) == ("reviewed", 0)
 
 
+def test_the_wait_of_new_commits_is_a_setting(cycle, db):
+    assigner.set_settings(db, {"new_commits_days": 5}, "alice")
+    cycle(12, review="CHANGES_REQUESTED")
+    commits = {"head_sha": "new", "committed_at": "2026-12-13T12:00:00Z"}
+    assert cycle(17, **commits) == ("reviewed", 0)
+    assert cycle(18, **commits) == ("active", 1)
+
+
 def test_new_commits_after_an_approval(cycle):
     assert cycle(12, review="APPROVED") == ("reviewed", 0)
     commits = {"head_sha": "new", "committed_at": "2026-12-13T12:00:00Z"}

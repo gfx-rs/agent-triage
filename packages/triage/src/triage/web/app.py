@@ -458,7 +458,8 @@ def pr_views(page: Page, row, run, now: datetime) -> tuple[dict, dict | None]:
     classification."""
     settings = assigner.settings(page.db)
     entry = views.weigh(page.db, page.cfg, row, run, settings, now)
-    public = views.public_pr(row, run, entry, page.cfg, views.review(page.db, page.cfg, row, now))
+    review = views.review(page.db, page.cfg, row, settings, now)
+    public = views.public_pr(row, run, entry, page.cfg, review)
     private = None
     if page.maintainer:
         private = views.pr_private(page.db, page.cfg, row, run, entry, now)
