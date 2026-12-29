@@ -20,7 +20,7 @@ from triage_mcp import git as mcp_git
 from triage_mcp.server import Context, Tree
 
 from . import activity, claude, crates, docs, document, git, github, output, sandbox, store, usage
-from .config import FORBIDDEN_LABELS, Config, Repo, Tag, label_key
+from .config import Config, Repo, label_key
 
 log = logging.getLogger(__name__)
 
@@ -112,15 +112,6 @@ def labels(repo: Repo, value: dict, changed: list[str], pr_labels: list[str]) ->
     }
 
 
-def description_changes(client: github.Client, repo: Repo) -> list[tuple[Tag, dict | None]]:
-    """Return each tag that is not virtual and whose description on GitHub is not the one of the
-    config, with its label of `github.labels`, or None if the repository does not have the label.
-    """
-    found = {label_key(x["name"]): x for x in github.labels(client, repo.slug)}
-    pairs = [(t, found.get(label_key(t.label))) for t in repo.tags if not t.virtual]
-    return [(t, x) for t, x in pairs if x is None or (x["description"] or "") != t.description]
-
-
 def send_labels(
     db: sqlite3.Connection,
     cfg: Config,
@@ -130,29 +121,13 @@ def send_labels(
     node_id: str,
     new: list[str],
 ) -> list[str]:
-    """Add the labels of `new` that the config allows, that the PR does not have and that no person
-    removed from it. Return the missing.
+    """Add the labels of `new` that `Repo.labels_to_send` allows. Return the missing.
 
-    The config allows the tags that are not virtual and the path labels, never one of
-    `FORBIDDEN_LABELS`. A field tag does not go on if the PR has a label of the same field. The
-    labels of the PR and their removals are read from GitHub just before the write. Labels compare
-    by `config.label_key`.
+    The labels of the PR and their removals are read from GitHub just before the write.
     """
-    repo = cfg.repo(slug)
-    allowed = {label_key(t.label): t.label for t in repo.tags if not t.virtual}
-    allowed |= {label_key(p.label): p.label for p in repo.path_labels}
-    for label in FORBIDDEN_LABELS:
-        allowed.pop(label_key(label), None)
-    current, removed = github.pr_labels(client, node_id)
-    have = {label_key(label) for label in current + removed}
-    on_pr = repo.fields_on(current)
-    have |= {
-        label_key(t.label) for t in repo.tags if t.field and t.field.partition(".")[0] in on_pr
-    }
-    keys = [label_key(label) for label in new]
-    if refused := [label for label, key in zip(new, keys, strict=True) if key not in allowed]:
+    send, refused = cfg.repo(slug).labels_to_send(new, *github.pr_labels(client, node_id))
+    if refused:
         log.warning("%s: labels that the config does not allow: %r", slug, refused)
-    send = [allowed[k] for k in dict.fromkeys(keys) if k in allowed and k not in have]
     return writer.add_labels(db, client, slug, node_id, send)
 
 

@@ -767,7 +767,9 @@ def test_label_chips_have_the_color_of_github(client, github, db):
     run_id = add_run(db, 1, labels=labels)
     # Names compare with case and runs of spaces ignored.
     db.execute(
-        "INSERT INTO label VALUES (?, 'Area:  Core', 'd4c5f9'), ('o/s', 'crash', '000000')", (REPO,)
+        "INSERT INTO label (repo, name, color)"
+        " VALUES (?, 'Area:  Core', 'd4c5f9'), ('o/s', 'crash', '000000')",
+        (REPO,),
     )
     core = '<span class="chip" data-color="d4c5f9">area: core</span>'
     # A label of another repository gives no color.

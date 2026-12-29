@@ -105,6 +105,13 @@ query($owner: String!, $name: String!, $after: String) {
 # One page of the changed files of a PR, in `files`.
 FILE_PAGE = "pageInfo { hasNextPage endCursor } nodes { path additions deletions }"
 
+# The removals of the labels of a PR, as `removed_labels` reads them.
+UNLABELED = """
+    unlabeled: timelineItems(itemTypes: [UNLABELED_EVENT], last: 100) { nodes {
+      ... on UnlabeledEvent { actor { __typename } label { name } }
+    } }
+"""
+
 # The facts of a PR. See DESIGN.md, "PR facts".
 FACT_FIELDS = (
     """
@@ -122,6 +129,9 @@ FACT_FIELDS = (
     labeled: timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes {
       ... on LabeledEvent { createdAt actor { login __typename } label { name } }
     } }
+    """
+    + UNLABELED
+    + """
     assigned: timelineItems(itemTypes: [ASSIGNED_EVENT], last: 100) { nodes {
       ... on AssignedEvent {
         createdAt actor { login __typename } assignee { ... on User { login } }
@@ -214,6 +224,9 @@ COUNTS = (
     + " }"
 )
 
+# Keeps the rate limit of each response.
+LIMIT_HOOK = {"response": [lambda response: activity.note_limit(response.headers)]}
+
 VIEWER = "query { viewer { login } }"
 
 # The fields of one issue or PR of `referenced`.
@@ -267,6 +280,7 @@ class Client(ReadClient):
     def __init__(self, token: Callable[[], str]):
         super().__init__("")
         self.http.auth = _sign(token)
+        self.http.event_hooks = LIMIT_HOOK
 
     def run(self, query: str, **variables) -> dict:
         """Run a query and return its `data`. Raise `claude.Stopped` if `claude.STOP` is set, so
@@ -302,7 +316,9 @@ class Writer:
     def __init__(self, token: Callable[[], str] | None):
         """`token` gives the token that can write, or is None with no GitHub App: no write is on."""
         self.token = token
-        self.http = httpx.Client(headers={"User-Agent": "triage-harness"}, timeout=60)
+        self.http = httpx.Client(
+            headers={"User-Agent": "triage-harness"}, timeout=60, event_hooks=LIMIT_HOOK
+        )
 
     def on(self, db: sqlite3.Connection, setting: str) -> bool:
         """True if there is a GitHub App and `setting` is 1."""
@@ -538,27 +554,29 @@ def viewer(client: Client) -> str:
     return client.run(VIEWER)["viewer"]["login"]
 
 
-PR_LABELS = """
+PR_LABELS = (
+    """
 query($id: ID!) {
   node(id: $id) { ... on PullRequest {
-    labels(first: 100) { nodes { name } }
-    unlabeled: timelineItems(itemTypes: [UNLABELED_EVENT], last: 100) { nodes {
-      ... on UnlabeledEvent { actor { __typename } label { name } }
-    } }
-  } }
-}
-"""
+    labels(first: 100) { nodes { name } }"""
+    + UNLABELED
+    + "} } }"
+)
+
+
+def removed_labels(pr: dict) -> list[str]:
+    """Return the labels of a PR with the `UNLABELED` events whose last removal is by a person, and
+    not an app."""
+    last = {e["label"]["name"]: e["actor"] or {} for e in pr["unlabeled"]["nodes"] if e}
+    return [x for x, actor in last.items() if actor.get("__typename") == "User"]
 
 
 def pr_labels(client: Client, pr_id: str) -> tuple[list[str], list[str]]:
-    """Return the current labels of the PR, at most 100, and the labels whose last removal is by a
-    person, and not an app."""
+    """Return the current labels of the PR, at most 100, and its `removed_labels`."""
     node = client.run(PR_LABELS, id=pr_id)["node"]
     if not node:
         return [], []
-    last = {e["label"]["name"]: e["actor"] or {} for e in node["unlabeled"]["nodes"] if e}
-    removed = [x for x, actor in last.items() if actor.get("__typename") == "User"]
-    return [label["name"] for label in node["labels"]["nodes"]], removed
+    return [label["name"] for label in node["labels"]["nodes"]], removed_labels(node)
 
 
 def label_ids(client: Client, slug: str, labels: list[str]) -> dict[str, str | None]:

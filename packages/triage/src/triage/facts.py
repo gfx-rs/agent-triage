@@ -41,6 +41,7 @@ COLUMNS = (
     "files",
     "updated_at",
     "seen_at",
+    "unlabeled",
 )
 # A label color of GitHub that the `label` table keeps.
 COLOR = re.compile(r"[0-9A-Fa-f]{6}")
@@ -190,6 +191,7 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
         "files": store.json_text([f["path"] for f in files]),
         "updated_at": node["updatedAt"],
         "seen_at": store.ts(now),
+        "unlabeled": store.json_text(github.removed_labels(node)),
     }
     return {k: store.clean(v) if isinstance(v, str) else v for k, v in values.items()}
 
@@ -268,15 +270,15 @@ def refresh_labels(db: sqlite3.Connection, client: github.Client, slug: str) -> 
     A label whose color is not 6 hex digits gets no row.
     """
     rows = {
-        store.clean(x["name"]): x["color"].lower()
+        store.clean(x["name"]): (x["color"].lower(), store.clean(x["description"] or ""))
         for x in github.labels(client, slug)
         if isinstance(x["color"], str) and COLOR.fullmatch(x["color"])
     }
     with store.write(db):
         db.execute("DELETE FROM label WHERE repo = ?", (slug,))
         db.executemany(
-            "INSERT INTO label (repo, name, color) VALUES (?, ?, ?)",
-            [(slug, name, color) for name, color in rows.items()],
+            "INSERT INTO label (repo, name, color, description) VALUES (?, ?, ?, ?)",
+            [(slug, name, *values) for name, values in rows.items()],
         )
 
 

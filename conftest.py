@@ -10,10 +10,9 @@ import pytest
 
 from triage import assigner, claude, store
 from triage.config import SETTINGS, Config, PathLabel, Repo, Reviewer, Tag, Web
+from triage.config import WRITE_SETTINGS as WRITES
 
 SLUG = "o/r"
-# The settings of the GitHub writes.
-WRITES = ("write_labels", "write_label_descriptions")
 
 
 @pytest.fixture(autouse=True)

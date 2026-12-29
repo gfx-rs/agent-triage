@@ -3,9 +3,10 @@
 import logging
 import threading
 
+import httpx
 import pytest
 
-from triage import activity
+from triage import activity, github
 
 
 @pytest.fixture(autouse=True)
@@ -78,6 +79,43 @@ def test_publish_stores_the_state_for_another_process(db, monkeypatch):
         activity.advance()
         activity.publish(db, shown)
         assert activity.stored_loops(db)[0].done == 1
+
+
+def test_publish_stores_the_newest_rate_limits(db):
+    def note(resource, remaining, **over):
+        headers = {"limit": "5000", "remaining": remaining, "reset": "1797508800"} | over
+        headers = {f"X-RateLimit-{k}": v for k, v in headers.items() if v is not None}
+        response = httpx.Response(200, headers=headers | {"X-RateLimit-Resource": resource})
+        client = httpx.Client(
+            transport=httpx.MockTransport(lambda request: response),
+            event_hooks=github.LIMIT_HOOK,
+        )
+        client.get("https://x")
+
+    def stored():
+        return [tuple(r) for r in db.execute("SELECT * FROM github_limit ORDER BY resource")]
+
+    note("graphql", "4000")
+    note("graphql", "3999")
+    note("core", "10")
+    # A response with no rate limit, or with another form, changes nothing.
+    note("core", None)
+    note("core", "x")
+    assert stored() == []
+    shown = activity.publish(db, None)
+    first = [("core", 5000, 10, "2026-12-17T12:00:00Z")]
+    assert stored() == [*first, ("graphql", 5000, 3999, "2026-12-17T12:00:00Z")]
+    changes = db.total_changes
+    activity.publish(db, shown)
+    assert db.total_changes == changes
+    note("graphql", "3998")
+    activity.publish(db, shown)
+    assert stored() == [*first, ("graphql", 5000, 3998, "2026-12-17T12:00:00Z")]
+
+
+def test_the_clients_keep_the_rate_limits():
+    for client in (github.Client(lambda: "t"), github.Writer(lambda: "t")):
+        assert client.http.event_hooks["response"] == github.LIMIT_HOOK["response"]
 
 
 def test_the_kept_lines(monkeypatch):

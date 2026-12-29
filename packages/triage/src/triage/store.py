@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS pr (
   files TEXT NOT NULL,             -- ["path"], each changed file of the PR
   updated_at TEXT NOT NULL,        -- updatedAt of GitHub
   seen_at TEXT NOT NULL,           -- the poll that last found the facts true
+  unlabeled TEXT,                  -- ["name"], the labels whose last removal is by a person; NULL
+                                   -- until a facts read
   PRIMARY KEY (repo, number)
 );
 
@@ -70,6 +72,7 @@ CREATE TABLE IF NOT EXISTS label (
   repo TEXT NOT NULL,              -- owner/name
   name TEXT NOT NULL,
   color TEXT NOT NULL,             -- 6 hex digits, lower case, no #
+  description TEXT,                -- NULL until the next read of the labels
   PRIMARY KEY (repo, name)
 );
 
@@ -166,6 +169,14 @@ CREATE TABLE IF NOT EXISTS daemon (
 CREATE TABLE IF NOT EXISTS activity (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   loops TEXT NOT NULL              -- [{...}], the fields of `activity.Loop`
+);
+
+CREATE TABLE IF NOT EXISTS github_limit (
+  -- The newest rate limit that GitHub gave. All tokens of a GitHub App share it.
+  resource TEXT PRIMARY KEY,       -- 'graphql', or 'core' for the REST API
+  allowed INTEGER NOT NULL,        -- the points or requests of a window
+  remaining INTEGER NOT NULL,
+  resets_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS log (
@@ -300,9 +311,16 @@ def _step_7(db: sqlite3.Connection) -> None:
     """`SCHEMA` makes the new table `pr_event`."""
 
 
+def _step_8(db: sqlite3.Connection) -> None:
+    """Add `pr.unlabeled` and `label.description`. `SCHEMA` makes the new table `github_limit`."""
+    for table, name in (("pr", "unlabeled"), ("label", "description")):
+        if name not in {c["name"] for c in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} TEXT")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6, _step_7]
+STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6, _step_7, _step_8]
 
 
 def version(db: sqlite3.Connection) -> int:
@@ -409,6 +427,19 @@ def open_prs(db: sqlite3.Connection, cfg: Config) -> list[sqlite3.Row]:
     rows = texts(db, "SELECT * FROM pr WHERE state = 'open' ORDER BY repo, number")
     slugs = {r.slug for r in cfg.repos}
     return [r for r in rows if r["repo"] in slugs]
+
+
+def unsent(db: sqlite3.Connection, cfg: Config) -> list[tuple[sqlite3.Row, sqlite3.Row, dict]]:
+    """Return each open PR whose labels did not go to GitHub yet: its `pr` row, its run on the
+    current head and the `labels` of that run."""
+    runs, out = classifications(db), []
+    for pr in open_prs(db, cfg):
+        run = runs.get((pr["repo"], pr["number"]))
+        if run and run["head_sha"] == pr["head_sha"]:
+            found = json.loads(run["labels"])
+            if not found["applied"]:
+                out.append((pr, run, found))
+    return out
 
 
 def open_files(db: sqlite3.Connection, slug: str) -> list[dict]:

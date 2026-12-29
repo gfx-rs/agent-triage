@@ -80,7 +80,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The private fields of a run do not go into the input of the next one | `triage.store.last_findings` | `test_classify::test_a_run_gets_the_findings_of_the_last_run` |
 | Path caps of `diff.omitted`, `shared` and threads | `triage.document` | `test_document::test_build_shape`, `test_overlapping`, `test_conversation_classes_limits_and_threads` |
 | Labels only from the config enum; injection withholds labels and drops | `triage.output`, `triage.classify` | `test_output::test_schema_enums`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing`, `test_classify::test_the_model_can_drop_path_labels` |
-| Only labels of the config go to GitHub, never a virtual or a forbidden one; the config refuses forbidden labels and clashes | `triage.classify`, `triage.classify.send_labels`, `triage.config` | `test_classify::test_virtual_labels_are_never_applied`, `test_classify::test_send_labels_sends_only_labels_of_the_config`, `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_label_clashes` |
+| Only labels of the config go to GitHub, never a virtual or a forbidden one; the config refuses forbidden labels and clashes | `triage.classify`, `triage.config.Repo.labels_to_send`, `triage.config` | `test_classify::test_virtual_labels_are_never_applied`, `test_classify::test_send_labels_sends_only_labels_of_the_config`, `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_label_clashes` |
 | GitHub writes only through `github.Writer`, which asks for its token only while the setting of the write is on | `triage.github.Writer` | (triage) `test_moats::test_only_the_writer_sends_a_mutation`, `test_github::test_the_writer_makes_no_token_while_the_setting_is_off`, `test_daemon::test_apply_stored`, `test_daemon::test_describe_labels`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing` |
 | Assignees and review requests need the switch of the reviewer: while it is off, no write and no token | `triage.github.Writer`, `triage.assigner` | (triage) `test_moats::test_only_the_writer_sends_a_rest_write`, `test_github::test_the_writer_makes_no_token_while_the_switch_of_the_person_is_off`, `test_push::test_a_switch_that_is_off_writes_nothing`, `test_push::test_the_writer_reads_the_switch_just_before_each_write` |
 | The bot removes only an assignee or a review request that it added, and does not undo a removal by a person | `triage.assigner`, `triage.push` | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once` |
@@ -176,7 +176,8 @@ one poll or one run by hand. `serve`, `work`, `poll` and `run` take one lock, so
 runs.
 
 - The loops and the web UI meet only in the database. The watch reads the new `audit` rows twice a
-  second and wakes a loop when a maintainer changed something, and it publishes the activity.
+  second and wakes a loop when a maintainer changed something, and it publishes the activity and the
+  rate limits.
 - **One poll**: refresh the PR facts; send the label writes that are on; make the due runs.
 - **The daemon loop**: refresh the docs if they are old, a poll with an assigner sync after the
   refresh, a second refresh (the runs can take hours), the sync and the scheduled dispatches, then a
@@ -194,6 +195,10 @@ runs.
 - **Live pages**: a page of a maintainer that shows an "updated" time listens to `GET /changes`,
   which sends an event when the data of the pages changed (`store.changes`). The page then loads
   itself again and takes over its live regions and the rows of the PR list.
+- Each response of GitHub has the rate limit of its token. The watch stores the newest one of the
+  GraphQL and of the REST API (`github_limit`). All tokens of a GitHub App share one limit, so it
+  also counts the requests of the tools of the model. The JWT of the app has its own limit, which is
+  not stored.
 - The daemon checks in at each step. The header shows what each loop does now. It warns if a check-in
   is late, if a step of the daemon fails, and from 7 days before the Claude login ends. Of that login,
   only the end is stored, never the account.
@@ -371,9 +376,10 @@ change that no path shows. A virtual tag is in the prompt and in the run, but ne
 The `description` goes to GitHub and into the prompt. `added_llm_description` adds to it and
 `llm_description` replaces it, only in the prompt.
 
-`run.labels` stores the origin of each label and why it is not sent. `classify.send_labels` sends
-only labels of the config, and just before the write leaves out a field tag if the PR has one of the
-same field, each label that the PR has, and each label that a person removed. With an injection
+`run.labels` stores the origin of each label and why it is not sent. `Repo.labels_to_send` allows
+only labels of the config, and leaves out a field tag if the PR has one of the same field, each label
+that the PR has, and each label that a person removed. `classify.send_labels` calls it with the
+labels that it reads from GitHub just before the write. With an injection
 verdict, only the path labels go. `config.FORBIDDEN_LABELS` change a CI guard or the merge; the
 config refuses them, and nothing sends them. Labels compare with case and runs of spaces ignored.
 
@@ -391,6 +397,8 @@ PR again at its start, so that a change of the config applies.
   an app or of the login of the token. It is also true with no such event, and for a token login
   that is in `[[reviewer]]`.
 - `reviews` leaves out pending reviews and those that only answer threads.
+- `unlabeled`: the labels whose last removal is by a person, so that the web UI can show which labels
+  a write would add.
 
 ## Storage
 

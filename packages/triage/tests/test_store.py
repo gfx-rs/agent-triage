@@ -41,8 +41,16 @@ def test_an_old_database_gets_the_later_columns_and_the_version(db):
     late = {"login_ends", "git_bytes", "docs_bytes"}
     for name in late:
         db.execute(f"ALTER TABLE daemon DROP COLUMN {name}")
+    db.execute("ALTER TABLE pr DROP COLUMN unlabeled")
+    db.execute("ALTER TABLE label DROP COLUMN description")
+    db.execute("INSERT INTO label VALUES ('o/r', 'bug', 'd73a4a')")
+    db.execute("DROP TABLE github_limit")
     db.execute("PRAGMA user_version = 0")
     store.init(db)
+    # Not known until the next read, so not an empty value.
+    assert db.execute("SELECT description FROM label").fetchone()[0] is None
+    assert pr_row(db)["unlabeled"] is None
+    assert db.execute("SELECT * FROM github_limit").fetchall() == []
     assert late <= {c["name"] for c in db.execute("PRAGMA table_info(daemon)")}
     assert db.execute("SELECT * FROM daemon").fetchone() is None
     row = pr_row(db)

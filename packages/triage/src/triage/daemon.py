@@ -139,7 +139,7 @@ def describe_labels(
     for repo in cfg.repos:
         activity.step(f"Check the label descriptions of {repo.slug}")
         try:
-            for tag, label in classify.description_changes(client, repo):
+            for tag, label in repo.description_changes(github.labels(client, repo.slug)):
                 if label:
                     writer.describe_label(db, label["id"], tag.description)
                     log.info("%s: description of %s set", repo.slug, tag.label)
@@ -158,16 +158,10 @@ def apply_stored(
     The run gets `labels.applied` true and the missing labels. An error of one
     PR that `github.stops` does not match is logged, and the next poll tries again.
     """
-    for pr in store.open_prs(db, cfg):
+    for pr, run, found in store.unsent(db, cfg):
         if not writer.on(db, "write_labels"):
             return
-        run = store.classification(db, pr["repo"], pr["number"])
-        if run is None or run["head_sha"] != pr["head_sha"]:
-            continue
         with github.of_one_pr(pr["repo"], pr["number"], "label write"):
-            found = json.loads(run["labels"])
-            if found["applied"]:
-                continue
             activity.step(f"Write the labels of {pr['repo']}#{pr['number']}")
             missing = classify.send_labels(
                 db, cfg, client, writer, pr["repo"], pr["node_id"], found["new"]

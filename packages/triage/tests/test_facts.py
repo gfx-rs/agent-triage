@@ -33,6 +33,7 @@ def facts_node(number=1, **over) -> dict:
         "assignees": connection(),
         "reviews": connection(),
         "labeled": connection(),
+        "unlabeled": connection(),
         "assigned": connection(),
         "requested": connection(),
         "reviewRequests": connection(),
@@ -62,6 +63,10 @@ def test_row(cfg):
         {"createdAt": "7", "actor": user(VIEWER), "assignee": {"login": "eve"}},
         {"createdAt": "8", "actor": user("carol"), "assignee": None},
     ]
+    unlabeled = [
+        {"actor": user("carol"), "label": {"name": "naga"}},
+        {"actor": user("ci", "Bot"), "label": {"name": "api"}},
+    ]
     requested = [
         {"createdAt": "8", "actor": user("alice"), "requestedReviewer": user("dan")},
         {"createdAt": "9", "actor": user("alice"), "requestedReviewer": user("dan")},
@@ -88,6 +93,7 @@ def test_row(cfg):
         labels=connection([{"name": n} for n in ["bug", "docs", "ci", "gone", "old"]]),
         assignees=connection([{"login": "dan"}, {"login": "eve"}]),
         labeled=connection(labeled),
+        unlabeled=connection(unlabeled),
         assigned=connection(assigned),
         requested=connection(requested),
         reviewRequests=connection([{"requestedReviewer": x} for x in ({"login": "Dan"}, {}, None)]),
@@ -125,6 +131,7 @@ def test_row(cfg):
             {"by": "ci", "reviewer": "eve", "at": "12", "human": False, "open": False},
         ],
     }
+    assert json.loads(row["unlabeled"]) == ["naga"]
     assert json.loads(row["files"]) == ["core/a.rs", "tests/a.rs", "Cargo.lock", "b.rs"]
     assert (row["size_test"], row["size_generated"]) == (100, 100)
     added = [row[f"additions{x}"] for x in ("", "_test", "_generated")]
@@ -314,19 +321,22 @@ def test_the_progress_of_a_refresh(cfg, db, monkeypatch, caplog):
 
 def test_refresh_keeps_the_labels_with_a_valid_color(cfg, db, caplog):
     db.execute(
-        "INSERT INTO label VALUES (?, 'gone', '000000'), ('x/y', 'other', '111111')", (SLUG,)
+        "INSERT INTO label VALUES (?, 'gone', '000000', 'G'), ('x/y', 'other', '111111', NULL)",
+        (SLUG,),
     )
     labels = [
-        {"name": "area: core", "color": "D4C5F9"},
-        {"name": "bad", "color": "red"},
-        {"name": "short", "color": "fff"},
-        {"name": "styled", "color": "ffffff;x"},
-        {"name": "none", "color": None},
+        {"name": "area: core", "color": "D4C5F9", "description": "Core."},
+        {"name": "docs", "color": "000000", "description": None},
+        *({"name": x, "color": x, "description": ""} for x in ("red", "fff", "ffffff;x", None)),
     ]
     facts.refresh(db, cfg, Routes([], {}, {}, {}, labels), NOW)
-    rows = db.execute("SELECT repo, name, color FROM label ORDER BY repo").fetchall()
+    rows = db.execute("SELECT * FROM label ORDER BY repo, name").fetchall()
     # The rows of the repository are replaced. The rows of another stay.
-    assert [tuple(r) for r in rows] == [(SLUG, "area: core", "d4c5f9"), ("x/y", "other", "111111")]
+    assert [tuple(r) for r in rows] == [
+        (SLUG, "area: core", "d4c5f9", "Core."),
+        (SLUG, "docs", "000000", ""),
+        ("x/y", "other", "111111", None),
+    ]
 
 
 class NoLabels(Routes):
@@ -337,7 +347,7 @@ class NoLabels(Routes):
 
 
 def test_a_failed_label_read_keeps_the_old_rows(cfg, db, caplog):
-    db.execute("INSERT INTO label VALUES (?, 'bug', 'd73a4a')", (SLUG,))
+    db.execute("INSERT INTO label VALUES (?, 'bug', 'd73a4a', '')", (SLUG,))
     facts.refresh(db, cfg, NoLabels([], {}, {}, {}), NOW)
     assert [r[0] for r in db.execute("SELECT name FROM label")] == ["bug"]
     assert "o/r: label read failed" in caplog.text

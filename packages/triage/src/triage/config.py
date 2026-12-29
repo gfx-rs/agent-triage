@@ -3,6 +3,7 @@
 import functools
 import tomllib
 import zoneinfo
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,6 +46,8 @@ RUN_SETTINGS = (
     "max_concurrent_runs",
     "retriage_hours",
 )
+# The settings of the GitHub writes. Each goes on only after a look at its changes.
+WRITE_SETTINGS = ("write_labels", "write_label_descriptions")
 # The highest value of the `max_concurrent_runs` setting: the size of the pool of run threads.
 MAX_CONCURRENT_RUNS = 16
 # Labels that change a CI guard or the merge. The overseer never adds them.
@@ -143,6 +146,39 @@ class Repo:
         return {
             t.field.partition(".")[0] for t in self.tags if t.field and label_key(t.label) in keys
         }
+
+    def labels_to_send(
+        self, new: list[str], current: list[str], removed: list[str]
+    ) -> tuple[list[str], list[str]]:
+        """Return the labels of `new` that go on a PR, and those that the config does not allow.
+
+        `current` are the labels of the PR, and `removed` those that a person removed from it:
+        neither goes on. The config allows the tags that are not virtual and the path labels, never
+        one of `FORBIDDEN_LABELS`. A field tag does not go on if the PR has a label of the same
+        field. Labels compare by `label_key`.
+        """
+        allowed = {label_key(t.label): t.label for t in self.tags if not t.virtual}
+        allowed |= {label_key(p.label): p.label for p in self.path_labels}
+        for label in FORBIDDEN_LABELS:
+            allowed.pop(label_key(label), None)
+        have = {label_key(label) for label in current + removed}
+        on_pr = self.fields_on(current)
+        have |= {
+            label_key(t.label) for t in self.tags if t.field and t.field.partition(".")[0] in on_pr
+        }
+        refused = [label for label in new if label_key(label) not in allowed]
+        order = dict.fromkeys(label_key(label) for label in new)
+        return [allowed[k] for k in order if k in allowed and k not in have], refused
+
+    def description_changes(self, found: Iterable) -> list[tuple[Tag, Mapping | None]]:
+        """Return each tag that is not virtual and whose description on GitHub is another one.
+
+        `found` are the labels of the repository, each with `name` and `description`. Each tag
+        comes with its label of `found`, or None if the repository does not have it.
+        """
+        by_key = {label_key(x["name"]): x for x in found}
+        pairs = [(t, by_key.get(label_key(t.label))) for t in self.tags if not t.virtual]
+        return [(t, x) for t, x in pairs if x is None or (x["description"] or "") != t.description]
 
 
 @dataclass

@@ -1,9 +1,9 @@
-"""What each loop of the service does now, and the newest log lines.
+"""What each loop of the service does now, the newest log lines, and the rate limits of GitHub.
 
 A thread names its loop with `loop`, and then each part of its work with `step`. Below that,
-`advance` counts. Outside of a `loop`, as in `triage poll`, `step` and `advance` do nothing. The
-state is in memory. `publish` copies it to the database, where the web UI, which can be another
-process, reads it with `stored_loops` and `stored_lines`.
+`advance` counts. Outside of a `loop`, as in `triage poll`, `step` and `advance` do nothing. Each
+response of GitHub gives its rate limit to `note_limit`. The state is in memory. `publish` copies it
+to the database, where the web UI, which can be another process, reads it.
 """
 
 import contextlib
@@ -13,8 +13,10 @@ import sqlite3
 import threading
 import time
 from collections import deque
+from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
 
 from . import store
 
@@ -63,6 +65,8 @@ _current: ContextVar[Loop | None] = ContextVar("loop", default=None)
 _lock = threading.Lock()
 _loops: list[Loop] = []
 _lines: deque[Line] = deque(maxlen=LINES)
+# The newest values of a `github_limit` row by resource, until `publish` stores them.
+_limits: dict[str, tuple] = {}
 
 
 @contextlib.contextmanager
@@ -108,17 +112,35 @@ def lines(after: int = 0) -> list[Line]:
         return [x for x in reversed(_lines) if x.id > after]
 
 
+def note_limit(headers: Mapping[str, str]) -> None:
+    """Keep the rate limit in the `headers` of a response of GitHub, if it has one."""
+    try:
+        allowed, remaining, reset = (
+            int(headers[f"x-ratelimit-{name}"]) for name in ("limit", "remaining", "reset")
+        )
+        resets_at = store.ts(datetime.fromtimestamp(reset, UTC))
+        resource = headers["x-ratelimit-resource"]
+    except (KeyError, ValueError, OverflowError, OSError):
+        return
+    with _lock:
+        _limits[resource] = (allowed, remaining, resets_at)
+
+
 def publish(db: sqlite3.Connection, old: list[Loop] | None) -> list[Loop]:
-    """Store the loops and the new log lines, if there is a change. `old` is the result of the last
-    call, or None. Return the loops."""
+    """Store the loops, the new log lines and the new rate limits, if there is a change. `old` is
+    the result of the last call, or None. Return the loops."""
     now = loops()
+    with _lock:
+        limits = [(resource, *values) for resource, values in _limits.items()]
+        _limits.clear()
     new = lines(db.execute("SELECT coalesce(max(id), 0) FROM log").fetchone()[0])
-    if now != old or new:
+    if now != old or new or limits:
         with store.write(db):
             db.execute(
                 "INSERT OR REPLACE INTO activity (id, loops) VALUES (1, ?)",
                 (store.json_text([asdict(x) for x in now]),),
             )
+            db.executemany("INSERT OR REPLACE INTO github_limit VALUES (?, ?, ?, ?)", limits)
             rows = [(x.id, store.json_text(asdict(x))) for x in new]
             db.executemany("INSERT INTO log (id, line) VALUES (?, ?)", rows)
             db.execute(

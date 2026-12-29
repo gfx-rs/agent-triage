@@ -98,7 +98,7 @@ def _run(db, cfg, client, read_token, writer, args) -> None:
 def _labels(cfg, client) -> None:
     """Print each label whose description on GitHub is not the one of the config."""
     for repo in cfg.repos:
-        for tag, label in classify.description_changes(client, repo):
+        for tag, label in repo.description_changes(github.labels(client, repo.slug)):
             if label is None:
                 print(f"{repo.slug}: {tag.label}: not on GitHub")
             else:
