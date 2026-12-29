@@ -91,6 +91,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Runs a day, `max_concurrent_runs` and the usage limits | `triage.store.day_runs`, `triage.daemon`, `triage.store.usage_holds` | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`, `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run` |
 | The web UI starts no run and has no GitHub client: "Triage now" and "Refresh" write a row for the loops. `triage web` gets no GitHub token | `triage.web`, `triage.cli` | (triage) `test_moats::test_the_web_ui_names_no_model_and_no_github_client`, `test_cli::test_web_has_no_loop_no_key_no_token_and_no_lock`, `test_web::test_run_request`, `test_web::test_refresh` |
 | Public pages show only the public view, and are the same for two PRs that differ only in the security verdict or the no-classification reason | `triage.web.views.public_pr`, `public_boards` | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`, `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages` |
+| A public run page holds no private field and no text of the transcript, is the same with and without a flag, and is the page of an unknown run if the run is not public | `triage.web.views.public_run` | `test_web::test_a_public_run_page_has_no_private_text`, `test_web::test_public_run_is_an_allowlist`, `test_web::test_a_flag_is_invisible_on_a_public_run_page`, `test_web::test_a_run_that_is_not_public_looks_like_an_unknown_one` |
 | Maintainer routes give 404 to others; the account ID checked at each request | `triage.web.app.guard` | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id` |
 | An API token opens only the `/api/` routes, and one that is not valid gets 401, not the public view | `triage.web.app.guard` | `test_web::test_the_api_gives_the_private_part_to_a_maintainer_only` |
 | Escaping, CSP and script rules; links hold no model text but a checked path | `triage.web.app`, `static/app.js` | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_a_finding_links_to_its_code`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file` |
@@ -147,6 +148,12 @@ A steered or wrong model:
 - Only the prompt keeps security words, and problems of the base branch, out of the public texts. A
   tag such as `tag: crash` on a PR that the model flags is public.
 - A visitor can see that a PR had a run whose texts the page hides, because an assignee is public.
+- A missing run id shows that a run is not public, but not why: it failed or runs, its PR is a draft,
+  or it has an injection verdict. If few runs fail, that is a weak cover.
+- A visitor who saved a run page sees it go when a later run of the PR gets an injection verdict. The
+  public PR page changes in the same way.
+- A public run page keeps PR text that someone later edits, hides or deletes on GitHub.
+- The tools, sizes, times and tokens of a public run can hint at what the model looked at.
 - A rule that routes PRs by label must look at the origin of the label in `run.labels`.
 
 Limits and leftovers:
@@ -350,8 +357,8 @@ its docs.
 The evidence comes first in the schema, so the model writes it first. `output.py` has the schema,
 and `config/prompt.md` the full rule of each field. `injection`, `security` and `serious_fix` are
 private: they go only on maintainer pages. `earlier` answers each finding of the last run (`fixed`,
-`still_there` or `wrong`), and only the run page shows it. A repository with `impact` has no
-`webgpu` field.
+`still_there` or `wrong`), and only the run page of a maintainer shows it. A repository with
+`impact` has no `webgpu` field.
 
 The prompt must keep these decisions:
 
@@ -588,16 +595,30 @@ dispatches and the audit log show the newest `views.LIMIT` rows and the row of t
 
 ### Public view
 
-Public pages get PR data only through `views.public_pr`, and queues only through
-`views.public_boards`. Both are allowlists: GitHub facts, the review with its model, date and
-commit, the reasons of the public fields, the weight with its factors, and the reviewers with their
-status. They never have `injection`, `security`, `serious_fix`, a transcript, a dispatch or usage
-data.
+Public pages get PR data only through `views.public_pr`, runs only through `views.public_run`, and
+queues only through `views.public_boards`. All are allowlists. A PR page has GitHub facts, the review
+with its model, date and commit, the reasons of the public fields, the weight with its factors, and
+the reviewers with their status. No public page has `injection`, `security`, `serious_fix`, a text of
+a transcript, a dispatch or the usage of the subscription.
 
 A draft shows the facts and its reviewers. A PR with no `ok` run and one with an injection verdict
 look the same: the facts only, with no reviewer, as only a PR with an `ok` run is dispatched. A run
 whose schema has no `authorship` shows its findings but no other text: its prompt told the model
 that they are private.
+
+A run page has the metadata, the cost, the tokens, the times, the system prompt, the schema, the
+complete input and the public part of the output. Of each attempt it has whether it failed and the
+tool calls in order: the tool, the times, an error mark and the size of the result. The errors of an
+attempt quote the output, so they are private.
+
+A run is public if it is `ok` with no injection verdict, its schema has `blocking`, and the public
+page of its PR shows a review: the PR is not a draft, and its classification has no injection
+verdict. For each other run, the page is the same 404 as for an unknown id, and the links to the
+previous and the next run go past it. These would show which PRs have an injection verdict:
+
+- A page of a failed run: only the runs with a verdict would be missing.
+- The triggers `head` and `retry`, which tell of an earlier run. A visitor sees `automatic`.
+- The names in `cuts` of private texts. A visitor sees only the names of public ones.
 
 A maintainer can see the public view: `/me` starts it, and the header of each page ends it, as `/me`
 gives 404 in it.

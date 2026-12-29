@@ -51,9 +51,10 @@ Run these at the root of the repository.
   wakes them for each new `audit` row. It imports nothing of the overseer.
 - Long work in a loop names its parts with `activity.step` and counts with `activity.advance`, so
   that the header shows its progress.
-- Public pages get PR data only through `triage.web.views.public_pr`, and queues only through
-  `public_boards`. The injection, security and serious-fix fields, and the transcript, go on
-  maintainer pages only.
+- Public pages get PR data only through `triage.web.views.public_pr`, runs only through
+  `public_run`, and queues only through `public_boards`. The injection, security and serious-fix
+  fields, the raw output, and the texts of the transcript go on maintainer pages only. Of the
+  transcript, only the tool calls are public: the tool, the times, the size and an error mark.
 - Each new safety moat gets a row in DESIGN.md, "Safety moats", and a test.
 
 ## Web UI

@@ -1,11 +1,13 @@
 {% extends "base.html.jinja" %}
 {% from "macros.html.jinja" import item with context %}
 {% block main %}
+{% if maintainer %}
 <h1>Service</h1>
 <nav class="tabs" aria-label="Service">
 {% for href, name in TABS.items() %}
 {{ item(href, name, href == tab) }}
 {% endfor %}
 </nav>
+{% endif %}
 {% block service %}{% endblock %}
 {% endblock %}

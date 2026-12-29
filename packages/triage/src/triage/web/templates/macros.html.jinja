@@ -490,10 +490,10 @@ context`. #}
 {% endmacro %}
 
 {# The output of an ok run from `views.model_said`: the summary, the verdicts, the findings and
-the related items. #}
+the related items. `views.public_run` can have no summary and no verdicts. #}
 {% macro model_said(s) %}
-<p class="summary">{{ s.summary }}</p>
-{{ verdict_rows(s.verdicts) }}
+{% if s.summary %}<p class="summary">{{ s.summary }}</p>{% endif %}
+{% if s.verdicts %}{{ verdict_rows(s.verdicts) }}{% endif %}
 {{ findings(s) }}
 {% endmacro %}
 

@@ -1,6 +1,8 @@
 {% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import item_link, run_link, usd, status_badge, empty, model_said, label_table with context %}
 {% block title %}Run {{ run.id }}{% endblock %}
+{# The data of a visitor, from `views.public_run`, has no key for a private text. #}
+{% set private = run.output is defined %}
 
 {# A button that copies the text of the element with id `target`. #}
 {% macro copy(target) -%}
@@ -15,6 +17,11 @@
 </details>
 {%- endmacro %}
 
+{# In place of a block of private text. It is on each public run page. #}
+{% macro closed(name) -%}
+<p class="closed">{{ name }} <span class="muted">not public</span></p>
+{%- endmacro %}
+
 {# A tool result: open if short. #}
 {% macro result(r, id) -%}
 <details class="result{% if r.error %} error-result{% endif %}"{% if r.short %} open{% endif %}>
@@ -25,12 +32,17 @@
 
 {# The time of a turn from the start of the attempt, and how long it took. #}
 {% macro times(t) -%}
-{% if t.at is defined %}<span class="times">{% if t.seconds is not none %}{{ t.seconds | duration }} · {% endif %}{{ "%d:%02d" | format(t.at // 60, t.at % 60) }}</span>{% endif %}
+{% if t.at is number %}<span class="times">{% if t.seconds is not none %}{{ t.seconds | duration }} · {% endif %}{{ "%d:%02d" | format(t.at // 60, t.at % 60) }}</span>{% endif %}
 {%- endmacro %}
 
 {# The MCP side of a tool call: the size of the result and the issues and PRs it gave. #}
 {% macro call_info(c) -%}
 <span class="muted">Server: {{ "{:,}".format(c.chars or 0) }} characters{% if c.get("items") %}, gave{% for i in c["items"] %} {{ item_link(i) }}{% endfor %}{% endif %}</span>
+{%- endmacro %}
+
+{# A tool call of `views.public_tools`. #}
+{% macro tool_shape(t) -%}
+<li><code>{{ t.tool }}</code> <span class="muted">{% if t.chars is not none %}{{ "{:,}".format(t.chars) }} characters{% endif %}{% if t.error %} <span class="badge bad">error</span>{% endif %}</span>{{ times(t) }}</li>
 {%- endmacro %}
 
 {% block service %}
@@ -58,7 +70,7 @@
 <dt>Prompt SHA-256</dt><dd><code>{{ run.prompt_sha }}</code></dd>
 <dt>Trees</dt><dd class="fields">{{ run.trees | fields }}</dd>
 <dt>Docs</dt><dd class="fields">{{ run.docs | fields }}</dd>
-<dt>Cuts</dt><dd>{{ "none" if run.cuts in (None, "[]") else run.cuts | compact }}</dd>
+<dt>{{ "Cuts" if private else "Public cuts" }}</dt><dd>{{ "none" if run.cuts in (None, "[]") else run.cuts | compact }}</dd>
 </dl>
 </details>
 
@@ -74,8 +86,12 @@
 {% else %}
 {% call empty() %}No validated output.{% endcall %}
 {% endif %}
+{% if private %}
 {{ block("Output JSON", run.output | pretty if run.output else "", "output", note="validated") }}
 {{ block("Labels JSON", run.labels | pretty if run.labels else "", "labels") }}
+{% else %}
+{{ closed("Output JSON") }}
+{% endif %}
 
 <h2>Input</h2>
 {{ block("System prompt", run.system_prompt, "system", note="exact text") }}
@@ -109,9 +125,20 @@
 
 {% for a in attempts %}
 {% set aid = "a" ~ a.n %}
-<section class="attempt{% if a.errors %} failed{% endif %}">
-<h2>Attempt {{ a.n }} {% if a.errors %}<span class="badge bad">failed</span>{% else %}<span class="badge ok">ok</span>{% endif %}</h2>
+<section class="attempt{% if a.failed %} failed{% endif %}">
+<h2>Attempt {{ a.n }} {% if a.failed %}<span class="badge bad">failed</span>{% else %}<span class="badge ok">ok</span>{% endif %}</h2>
 <p class="muted">{{ usd(a.cost_usd) }}{% if a.duration_ms is not none %} · {{ (a.duration_ms / 1000) | duration }}{% endif %}{% for name, value in a.tokens.items() %} · {{ "{:,}".format(value) }} {{ name }}{% endfor %}</p>
+{% if not private %}
+{{ closed("Errors, raw output, thinking, arguments and results") }}
+{% if a.tools %}
+<h3>Tool calls</h3>
+<ol class="shape">
+{% for t in a.tools %}
+{{ tool_shape(t) }}
+{% endfor %}
+</ol>
+{% endif %}
+{% else %}
 {% if a.errors %}
 <div class="error">
 <p><b>{{ a.errors | length }} {{ "error" if a.errors | length == 1 else "errors" }}</b></p>
@@ -156,6 +183,7 @@
 <li><b>{{ c.tool }}</b> <code class="json">{{ c.args | compact }}</code> {{ call_info(c) }}{% if c.get("error") %} <span class="badge bad">server error</span> <code>{{ c.get("error") }}</code>{% endif %}</li>
 {% endfor %}
 </ul>
+{% endif %}
 {% endif %}
 </section>
 {% endfor %}

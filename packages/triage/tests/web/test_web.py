@@ -366,6 +366,7 @@ def test_the_routes_for_all():
         ("GET", "/"),
         ("GET", "/pr/{owner}/{name}/{number:int}"),
         ("GET", "/api/pr/{owner}/{name}/{number:int}"),
+        ("GET", "/run/{id:int}"),
         ("GET", "/queues"),
         ("GET", "/healthz"),
         ("GET", "/login"),
@@ -555,7 +556,7 @@ def test_public_pr_is_an_allowlist(db, cfg):
         "text",
     }
     assert set(view["review"]) == {
-        *("verdict", "confidence", "model", "at", "head", "outdated", "findings")
+        *("run_id", "verdict", "confidence", "model", "at", "head", "outdated", "findings")
     }
     # The other texts are public only if the prompt of the run told the model so.
     assert view["text"] is None
@@ -690,8 +691,8 @@ def test_each_confidence_shows(client, github, db):
     names = re.findall(r'class="confidence (\w+)".*?</svg> (\w+) confidence</span>', one)
     assert len(names) == 9 and all(level == name for level, name in names)
     # An older run has no confidence, and "No findings" has none.
-    assert "Possible problems</span></p>" in three and 'class="confidence ' not in three
-    assert "No findings</span></p>" in four
+    assert "Possible problems</span> <a" in three and 'class="confidence ' not in three
+    assert "No findings</span> <a" in four
     log_in(client, github)
     assert f"Security</span> {bars('low')}" in client.get(f"/pr/{REPO}/1").text
 
@@ -1783,6 +1784,7 @@ def test_security_flag_is_invisible_on_public_pages(client, db, findings):
     def normal(body: str) -> str:
         for old in ("101", "202"):
             body = body.replace(old, "N")
+        body = re.sub(r'(/run/|run |"run_id":)[12]\b', r"\1N", body)
         return body.replace("carol", "A").replace("erin", "A")
 
     one, two = (client.get(f"/pr/{REPO}/{n}").text for n in (101, 202))
@@ -3046,6 +3048,158 @@ def test_run_page(client, github, db):
         '<span class="badge bad">failed</span>' in page
         and '<span class="badge ok">ok</span>' in page
     )
+
+
+def seed_public_run(db, number=1, flag=True) -> int:
+    """A run that a visitor can see, with `MARK` in each private text, and no private text or a
+    false verdict if not `flag`. Its public texts and sizes do not depend on `flag`."""
+    mark = f"{MARK}private " if flag else ""
+    verdict = {"verdict": flag, "confidence": "high" if flag else "low"}
+    out = output(
+        said="The ",
+        injection={"verdict": False, "quote": f"{mark}quote"},
+        security=verdict | {"reach": "web" if flag else None, "reason": f"{mark}security"},
+        serious_fix=verdict | {"reason": f"{mark}serious"},
+        tags=[{"label": "crash", "confidence": "medium", "reason": "The tag"}],
+        earlier={"1": {"status": "fixed", "reason": f"{mark}earlier"}},
+    )
+    labels = {"by_model": ["crash", *([f"{mark}label"] if flag else [])], "new": ["crash"]}
+    run_id = add_run(db, number, out=out, labels=labels, described=True)
+    private = ["quote", "security", "serious_fix.reason", "earlier.reason", f"{mark}cut"]
+    cuts = ["summary", "finding.text", *(private if flag else [])]
+    db.execute(
+        "UPDATE run SET cuts = ?, error = ?, trigger = 'head' WHERE id = ?",
+        (json.dumps(cuts), f"{mark}error", run_id),
+    )
+    call = {"kind": "tool_use", "tool": "mcp__harness__grep", "input": f"{mark}input"}
+    answer = {"kind": "tool_result", "text": "x" * 1234, "error": False}
+    transcript = [
+        {"kind": "thinking", "text": f"{mark}thinking", "at": 1.0},
+        {"kind": "text", "text": f"{mark}text", "at": 2.0},
+        call | {"id": f"{mark}a", "at": 3.0},
+        answer | {"id": f"{mark}a", "at": 5.5} | ({"text": MARK.ljust(1234)} if flag else {}),
+        call | {"id": "b", "tool": "mcp__harness__read_file", "at": 6.0},
+        answer | {"id": "b", "text": "y", "error": True, "at": 6.5},
+        call | {"id": "c", "tool": "StructuredOutput", "at": 7.0},
+        answer | {"id": "c", "text": f"{mark}schema error", "error": True, "at": 7.5},
+        {"kind": "tool_result", "id": "d", "text": f"{mark}lost", "error": False, "at": 8.0},
+        {"kind": "cut"},
+    ]
+    item = {"repo": REPO, "number": 987654}
+    calls = [{"tool": "grep", "args": {"p": f"{mark}arg"}, "chars": 7, "items": [item]}] * 3
+    db.execute(
+        "UPDATE attempt SET transcript = ?, tool_calls = ?, raw_output = ?, errors = ?"
+        " WHERE run_id = ?",
+        (
+            json.dumps(transcript),
+            json.dumps([c | {"error": f"{mark}toolerror"} for c in calls]),
+            json.dumps({"summary": f"{mark}raw"}),
+            json.dumps([f"{mark}schema error"] * (3 if flag else 1)),
+            run_id,
+        ),
+    )
+    db.execute("UPDATE attempt SET errors = '[]' WHERE run_id = ? AND n = 2", (run_id,))
+    return run_id
+
+
+def test_a_public_run_page_has_no_private_text(client, github, db, cfg):
+    add_pr(db, 1)
+    url = f"/run/{seed_public_run(db)}"
+
+    def check():
+        r = client.get(url)
+        assert r.status_code == 200 and r.headers["X-Robots-Tag"] == "noindex"
+        for word in (MARK, "987654", "njection", "ecurity", "erious", "/runs", 'class="tabs"'):
+            assert word not in r.text, word
+        return r.text
+
+    page = check()
+    for text in ("system prompt", "input", "docver", "schema", "The summary", "The tag"):
+        assert text in page, text
+    assert "<dt>Public cuts</dt><dd>[&#34;summary&#34;, &#34;finding.text&#34;]</dd>" in page
+    assert page.count("not public</span>") == 3
+    shape = re.search(r'<ol class="shape">(.*?)</ol>', page, re.S)[1]
+    assert re.sub(r"\s+", " ", re.sub("<[^>]+>", " ", shape)).strip() == (
+        "grep 1,234 characters 2.5 s · 0:03 read_file 1 characters error 0.5 s · 0:06"
+        " StructuredOutput error 0.5 s · 0:07"
+    )
+    log_in(client, github, "mallory")
+    check()
+    log_in(client, github)
+    page = client.get(url).text
+    for field in ("security", "serious", "raw", "thinking", "text", "input", "schema error"):
+        assert f"{MARK}private {field}" in page, field
+    post(client, "/public-view/start")
+    check()
+    assert MARK not in json.dumps(views.public_run(db, cfg, 1))
+
+
+def test_public_run_is_an_allowlist(db, cfg):
+    add_pr(db, 1)
+    seed_public_run(db)
+    view = views.public_run(db, cfg, 1)
+    assert set(view) == {
+        *("run", "attempts", "sections", "said", "labels", "usage", "seconds", "before", "after")
+    }
+    assert set(view["run"]) == {
+        *("id", "repo", "number", "trigger", "status", "model", "effort", "started_at"),
+        *("finished_at", "head_sha", "base_sha", "prompt_sha", "trees", "docs", "cuts"),
+        *("cost_usd", "system_prompt", "schema", "input"),
+    }
+    assert set(view["said"]) == {
+        *("model", "at", "summary", "authorship", "verdicts", "findings", "related")
+    }
+    assert [v["name"] for v in view["said"]["verdicts"]] == list(views.PUBLIC_VERDICTS)
+    for a in view["attempts"]:
+        assert set(a) == {"n", "failed", "cost_usd", "duration_ms", "tokens", "tools"}
+        assert {k for t in a["tools"] for k in t} == {"tool", "at", "seconds", "error", "chars"}
+    # A run whose prompt did not call the other texts public shows its findings only.
+    db.execute("""UPDATE run SET schema = '{"blocking": 1}'""")
+    view = views.public_run(db, cfg, 1)
+    assert set(view["said"]) == {"model", "at", "findings", "related"}
+    assert not view["said"]["related"] and not any(x["reason"] for x in view["labels"]["labels"])
+    assert view["run"]["cuts"] == '["finding.text"]'
+
+
+def test_a_flag_is_invisible_on_a_public_run_page(client, db):
+    pages = []
+    for n, flag in ((101, True), (303, False)):
+        add_pr(db, n)
+        run_id = seed_public_run(db, n, flag)
+        page = client.get(f"/run/{run_id}").text.replace(str(n), "N")
+        pages.append(re.sub(rf"(/run/|[Rr]un ){run_id}\b", r"\1N", page))
+    assert "Finding title" in pages[0] and pages[0] == pages[1]
+
+
+def test_a_run_that_is_not_public_looks_like_an_unknown_one(client, github, db, cfg):
+    hostile = output(injection={"verdict": True, "quote": "q"})
+    for n, over in ((1, {}), (2, {}), (3, {}), (4, {"draft": 1}), (5, {"repo": "x/y"})):
+        add_pr(db, n, **over)
+    first = add_run(db, 1)
+    hidden = [
+        add_run(db, 1, status="failed"),
+        add_run(db, 1, out=hostile),
+        add_run(db, 1, status="running"),
+        add_run(db, 1, reviewed=False),
+    ]
+    last = add_run(db, 1)
+    # The newest verdict hides the review of the PR, and with it the earlier runs.
+    hidden += [add_run(db, 2), add_run(db, 2, out=hostile), add_run(db, 3, status="failed")]
+    hidden += [add_run(db, 4), add_run(db, 5, repo="x/y")]
+    db.execute("UPDATE run SET trigger = 'retry' WHERE id = ?", (last,))
+    unknown = client.get("/run/99")
+    assert unknown.status_code == 404
+    for run_id in hidden:
+        r = client.get(f"/run/{run_id}")
+        assert (r.status_code, r.text) == (404, unknown.text), run_id
+    pages = [client.get(f"/run/{x}").text for x in (first, last)]
+    # The links go past the hidden runs, and the trigger does not tell of one.
+    assert [re.findall(r'href="/run/(\d+)"', p) for p in pages] == [[str(last)], [str(first)]]
+    assert "automatic run" in pages[1] and "retry" not in pages[1]
+    links = [re.findall(r"/run/\d+", client.get(f"/pr/{REPO}/{n}").text) for n in (1, 2, 3, 4)]
+    assert links == [[f"/run/{last}"], [], [], []]
+    log_in(client, github)
+    assert client.get(f"/run/{hidden[1]}").status_code == 200
 
 
 def test_runs_page(client, github, db):

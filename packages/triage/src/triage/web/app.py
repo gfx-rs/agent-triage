@@ -575,7 +575,8 @@ def api_pr(page: Page) -> Response:
 
 
 def run(page: Page) -> Response:
-    data = views.run_page(page.db, page.cfg, page.request.path_params["id"])
+    view = views.run_page if page.maintainer else views.public_run
+    data = view(page.db, page.cfg, page.request.path_params["id"])
     if data is None:
         return page.error(404, "Not found.")
     colors = views.label_colors(page.db).get(data["run"]["repo"], {})
@@ -1147,7 +1148,7 @@ ROUTES = [
     ("GET", "/pr/{owner}/{name}/{number:int}", pr, ALL),
     ("GET", API + "pr/{owner}/{name}/{number:int}", api_pr, ALL),
     ("GET", "/runs", runs, MAINTAINER),
-    ("GET", "/run/{id:int}", run, MAINTAINER),
+    ("GET", "/run/{id:int}", run, ALL),
     ("GET", "/queue", queue, MAINTAINER),
     ("POST", "/queue/one-more", dispatch_button("one_more"), MAINTAINER),
     ("POST", "/queue/fill", dispatch_button("fill"), MAINTAINER),

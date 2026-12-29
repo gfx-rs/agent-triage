@@ -6,8 +6,9 @@ Claude, an AI model, reviews the code and sorts the PR: bug or enhancement, WebG
 which labels fit. Later, the tool gives the PR to a maintainer, who does the real review on GitHub.
 When you have answered a review, re-request it on GitHub: that puts your PR back in the queue of the
 reviewer. Each PR has a public page with Claude's findings, the labels, the priority and the
-reviewers. Claude can be wrong, and it cannot comment on, approve, close or merge a PR. A few
-results, such as a possible security problem, are only for maintainers.
+reviewers, and a link to the prompt and the input of the review. Claude can be wrong, and it cannot
+comment on, approve, close or merge a PR. A few results, such as a possible security problem, are
+only for maintainers.
 
 The rest of this page is for the maintainers. The tool calls you a reviewer. To start, log in with
 GitHub, press your name in the header and uncheck **Paused**. To run or change the tool, see
@@ -164,7 +165,8 @@ this is off until a maintainer turns it on.
 | ------------------------------------------------------------------ | ----------------------------------------------------------------------- |
 | Findings, summary, labels and related PRs                          | **Security**: PRs that fix or reveal a security problem                 |
 | Category and weight, with the factors of the weight                | **Needs a look**, and the mark "Serious fix" for a fix of a serious bug |
-| What the PR says about AI: hand-written, AI-assisted or AI-written | Everything that Claude read and wrote in a review                       |
+| What the PR says about AI: hand-written, AI-assisted or AI-written | Reviews that failed or that saw an attempt to steer Claude              |
+| Prompt, input, tool names, tokens and cost of a review             | What Claude thought, asked its tools and got from them in a review      |
 | The reviewers, their queues and limits, and who is paused          | **History**, the dispatches, the audit log and the settings pages       |
 
 The public page of a draft has no review by Claude. To see the pages as a visitor does, press your

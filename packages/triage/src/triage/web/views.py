@@ -1,7 +1,8 @@
 """The data of each page, read from the database with plain SQL and `triage.assigner`.
 
 `public_pr` makes the only view of a PR that a public page gets, with `public_review`,
-`public_text`, `public_labels` and `priority_view`, and `public_boards` the only view of a queue.
+`public_text`, `public_labels` and `priority_view`, `public_run` the only view of a run, and
+`public_boards` the only view of a queue.
 The result of another function can hold private model text. The functions read `run.output` and
 `run.labels` with defaults, as rows from older code can lack newer keys.
 """
@@ -33,6 +34,11 @@ AUTHORSHIP = {
 CONFIDENCE = ("low", "medium", "high")
 # The rows of `verdicts` that are public.
 PUBLIC_VERDICTS = ("authorship", "type", "impact", "trivial")
+# The names in `run.cuts` that are public, but the finding texts: `output.validate` gives each name.
+PUBLIC_CUTS = (
+    *("summary", "related", "related.reason", "authorship.reason", "type.reason"),
+    *("webgpu.reason", "trivial.reason", "tag.reason", "drop.reason"),
+)
 FACTORS = ("size", "author", "concurrency", "wait")
 SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # The most rows that a list page shows.
@@ -434,6 +440,7 @@ def public_review(cfg: Config, pr, run, findings: list[dict]) -> dict | None:
         verdict = "No findings"
     levels = {f.get("confidence") for f in decide}
     return {
+        "run_id": int(run["id"]),
         "verdict": verdict,
         "confidence": next((x for x in ("high", "medium") if x in levels), None),
         "model": str(run["model"]),
@@ -474,6 +481,13 @@ def public_text(output: dict) -> dict:
     }
 
 
+def hidden(run) -> bool:
+    """Whether a run has no output for a public page: it has none, or an injection verdict."""
+    if run is None or not run["output"]:
+        return True
+    return store.loads(run["output"])["injection"]["verdict"] is not False
+
+
 def public_pr(
     pr: sqlite3.Row,
     run: sqlite3.Row | None,
@@ -509,9 +523,8 @@ def public_pr(
         "phase": None,
         "classified": False,
     }
-    output = store.loads(run["output"]) if run is not None and entry is not None else None
-    hidden = output is None or output["injection"]["verdict"] is not False
-    if view["draft"] or not hidden:
+    no_run = entry is None or hidden(run)
+    if view["draft"] or not no_run:
         view["reviewers"] = [
             {
                 "login": str(r["login"]),
@@ -520,8 +533,9 @@ def public_pr(
             }
             for r in (review["reviewers"] if review else ())
         ]
-    if view["draft"] or hidden:
+    if view["draft"] or no_run:
         return view
+    output = store.loads(run["output"])
     free, paths = _config_labels(cfg, view["repo"])
     tags = {t.get("label") for t in output.get("tags", []) if isinstance(t, dict)}
     found = store.loads(run["labels"] or "{}")
@@ -537,17 +551,17 @@ def public_pr(
         view |= {
             "review": public_review(cfg, pr, run, output["findings"]),
             "text": public_text(output) if run["described"] else None,
-            "label_table": public_labels(pr, run, cfg),
+            "label_table": public_labels(run, cfg, json.loads(pr["labels"])),
         }
     return view | priority_view(entry)
 
 
-def public_labels(pr: sqlite3.Row, run: sqlite3.Row, cfg: Config) -> dict:
-    """The public part of `run_labels`: the labels of the config and those on GitHub.
+def public_labels(run: sqlite3.Row, cfg: Config, github: list[dict] = ()) -> dict:
+    """The public part of `run_labels`: the labels of the config and those of `github`.
 
     The rows have the confidences and the reasons only if the run is `described`.
     """
-    repo = cfg.repo(pr["repo"])
+    repo = cfg.repo(run["repo"])
     known = {x.label for x in (*repo.tags, *repo.path_labels)}
     told = run["described"]
     return {
@@ -560,7 +574,7 @@ def public_labels(pr: sqlite3.Row, run: sqlite3.Row, cfg: Config) -> dict:
                 "confidence": _enum(x.get("confidence"), CONFIDENCE) if told else None,
                 "reason": str(x["reason"]) if told and x["reason"] else None,
             }
-            for x in run_labels(run, json.loads(pr["labels"]))["labels"]
+            for x in run_labels(run, github)["labels"]
             if x["label"] in known or x["human"] is not None
         ]
     }
@@ -928,9 +942,8 @@ def run_page(db, cfg: Config, run_id: int) -> dict | None:
         for key in ("errors", "transcript", "tool_calls", "usage"):
             attempt[key] = json.loads(a[key] or "null")
         attempt["usage"] = attempt["usage"] or {}
-        attempt["tokens"] = {
-            name: attempt["usage"][key] for key, name in TOKENS.items() if key in attempt["usage"]
-        }
+        attempt["tokens"] = token_counts(attempt["usage"])
+        attempt["failed"] = bool(attempt["errors"])
         attempt["turns"], attempt["unmatched"] = transcript_turns(
             attempt["transcript"], attempt["tool_calls"], lambda r, n: pr_href(db, cfg, r, n)
         )
@@ -954,6 +967,79 @@ def run_page(db, cfg: Config, run_id: int) -> dict | None:
         "seconds": seconds(run),
         "before": before,
         "after": after,
+    }
+
+
+def public_run(db, cfg: Config, run_id: int) -> dict | None:
+    """The public view of a run in a new dict, with the keys of `run_page` that are public, or None.
+
+    A run is public if it is `reviewed` and not `hidden`, and `public_pr` shows a review of its PR.
+    For each other run, the page is the one of an id that does not exist: a page of a failed run
+    would tell a visitor that the other missing ids have an injection verdict.
+    """
+    row = db.execute("SELECT repo, number FROM run WHERE id = ?", (run_id,)).fetchone()
+    if row is None or row["repo"] not in {r.slug for r in cfg.repos}:
+        return None
+    key = (row["repo"], row["number"])
+    pr = find_pr(db, *key)
+    if pr["draft"] or hidden(store.classification(db, *key)):
+        return None
+    query = f"SELECT id, output, {store.PUBLIC} FROM run WHERE repo = ? AND number = ? ORDER BY id"
+    ids = [r["id"] for r in store.texts(db, query, key) if r["reviewed"] and not hidden(r)]
+    if run_id not in ids:
+        return None
+    query = f"SELECT *, {store.PUBLIC} FROM run WHERE id = ?"
+    run = db.execute(query, (run_id,)).fetchone()
+    attempts = [
+        dict(a) | {k: json.loads(a[k] or "null") for k in ("usage", "tool_calls", "transcript")}
+        for a in db.execute("SELECT * FROM attempt WHERE run_id = ? ORDER BY n", (run_id,))
+    ]
+    for a in attempts:
+        a["usage"] = a["usage"] or {}
+    sections = input_sections(run["input"])
+    files = {s["path"]: s["id"] for s in sections if s["path"]}
+    output = json.loads(run["output"])
+    review = public_review(cfg, pr, run, output["findings"])
+    told = public_text(output) if run["described"] else {}
+    cuts = [
+        str(c)
+        for c in json.loads(run["cuts"] or "[]")
+        if c.startswith("finding.") or (run["described"] and c in PUBLIC_CUTS)
+    ]
+    texts = ("repo", "model", "effort", "status", "started_at", "finished_at", "head_sha")
+    texts += ("base_sha", "prompt_sha", "trees", "docs", "system_prompt", "schema", "input")
+    index = ids.index(run_id)
+    return {
+        "run": {k: str(run[k]) for k in texts}
+        | {
+            "id": int(run["id"]),
+            "number": int(run["number"]),
+            # `head` and `retry` tell of an earlier run, which can be one that is not public.
+            "trigger": "manual" if run["trigger"] == "manual" else "automatic",
+            "cost_usd": run["cost_usd"] and float(run["cost_usd"]),
+            "cuts": json.dumps(cuts),
+        },
+        "attempts": [
+            {
+                "n": int(a["n"]),
+                "failed": a["errors"] != "[]",
+                "cost_usd": a["cost_usd"] and float(a["cost_usd"]),
+                "duration_ms": a["duration_ms"] and int(a["duration_ms"]),
+                "tokens": token_counts(a["usage"]),
+                "tools": public_tools(a["transcript"]),
+            }
+            for a in attempts
+        ],
+        "sections": sections,
+        "said": {k: review[k] for k in ("model", "at")}
+        | {"findings": [f | {"anchor": files.get(f["path"])} for f in review["findings"]]}
+        | told
+        | {"related": linked(db, cfg, told.get("related", []))},
+        "labels": public_labels(run, cfg),
+        "usage": usage(attempts),
+        "seconds": seconds(run),
+        "before": ids[index - 1] if index else None,
+        "after": ids[index + 1] if index + 1 < len(ids) else None,
     }
 
 
@@ -1027,6 +1113,11 @@ TOKENS = {
     "cache_creation_input_tokens": "cache write",
     "cache_read_input_tokens": "cache read",
 }
+
+
+def token_counts(usage: dict) -> dict[str, int]:
+    """The counts of `TOKENS` in the `usage` of an attempt, by name."""
+    return {name: int(usage[key]) for key, name in TOKENS.items() if key in usage}
 
 
 def all_input(tokens: dict) -> int:
@@ -1204,6 +1295,31 @@ def transcript_turns(
             }
         )
     return turns, [_call(c, href) for c in free]
+
+
+def public_tools(transcript: list[dict]) -> list[dict]:
+    """The tool calls of a transcript in order, with nothing that the model or a tool wrote: the
+    tool, `at`, `seconds` and `error` as `transcript_turns` has them, and `chars`, the size of the
+    result. The result of `StructuredOutput` has no size: an error there quotes the output.
+    """
+    results = {e.get("id"): e for e in transcript if e["kind"] == "tool_result"}
+    tools = []
+    for e in transcript:
+        if e["kind"] != "tool_use":
+            continue
+        tool = MCP_PREFIX.sub("", e["tool"], count=1)
+        result = results.get(e["id"])
+        sized = result is not None and tool != "StructuredOutput"
+        tools.append(
+            {
+                "tool": tool,
+                "at": e.get("at"),
+                "seconds": _seconds(e.get("at"), result and result.get("at")),
+                "error": result is not None and result.get("error") is True,
+                "chars": len(result.get("text", "")) if sized else None,
+            }
+        )
+    return tools
 
 
 def _seconds(start: float | None, end: float | None) -> float | None:

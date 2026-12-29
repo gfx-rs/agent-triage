@@ -76,7 +76,7 @@
 {% if review or items %}
 <details class="block" id="findings" open>
 <summary>Automated review <span class="muted">{{ plural(items | length, "finding") }}</span></summary>
-<p>{% if review %}{{ verdict_line(review) }}{% endif %}{% if private %} {{ run_link(said.run_id) }}{% endif %}</p>
+<p>{% if review %}{{ verdict_line(review) }}{% endif %} {{ run_link((review or said).run_id) }}</p>
 {{ review_note(review or said) }}
 {{ verdict_rows(said.verdicts | selectattr("name", "equalto", "authorship")) if said }}
 {% if items %}{{ finding_list(items) }}{% endif %}
