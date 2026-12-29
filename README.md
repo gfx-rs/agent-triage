@@ -1,285 +1,150 @@
 # agent-triage
 
-Tools to triage the PRs of `gfx-rs/wgpu` and `gfx-rs/wgpu-native`. An LLM (`claude -p`) reads each
-PR that is ready for review and classifies it: bug or enhancement, WebGPU or native (each
-wgpu-native PR is native), free tags, a security flag. A fixed formula turns that and the PR facts
-into a weight, and a weighted random dispatch gives PRs to reviewers. The LLM also reviews the code,
-for the public PR page. The model cannot write, assign or set a priority. At the start,
-nothing writes to GitHub: a maintainer turns on the label writes in the settings, and the assignment
-writes for each reviewer.
+This tool helps the maintainers of [wgpu](https://github.com/gfx-rs/wgpu) and
+[wgpu-native](https://github.com/gfx-rs/wgpu-native) review PRs. When your PR is ready for review,
+Claude, an AI model, reviews the code and sorts the PR: bug or enhancement, WebGPU or native, and
+which labels fit. Later, the tool gives the PR to a maintainer, who does the real review on GitHub.
+When you have answered a review, re-request it on GitHub: that puts your PR back in the queue of the
+reviewer. Each PR has a public page with Claude's findings, the labels, the priority and the
+reviewers. Claude can be wrong, and it cannot comment on, approve, close or merge a PR. A few
+results, such as a possible security problem, are only for maintainers.
 
-`DESIGN.md` is the full contract. This file is the short tour.
+The rest of this page is for the maintainers. The tool calls you a reviewer. To start, log in with
+GitHub, press your name in the header and uncheck **Paused**. To run or change the tool, see
+[DEVELOPMENT.md](DEVELOPMENT.md).
 
-## How it works
-
-A review:
+## How Claude reviews a PR
 
 ![Claude reviews a PR. The findings go to a public page, the labels to GitHub, and the category to the pool.](docs/review.svg)
 
-The states of a PR, and the actions that move it:
+Claude reviews each open PR that is not a draft. After a push it reviews the PR again, by default at
+most once in 24 hours. It reads the diff, the code around it, related issues and PRs, CI logs and
+the specs. After its first review, the PR can enter the **pool**: the PRs that wait for a reviewer.
+
+- **Blocking**: Claude thinks that the PR must not merge until this is fixed.
+- **Outdated**: the review is of an older commit. Press **Triage now** on the PR page to ask for
+  another one.
+- **Runs held**, in the header: a usage limit is reached, so Claude's reviews wait.
+
+## How a PR moves
 
 ![The states of a PR: pool, review requested, waiting for author, approved. The arrows are the actions that move it between them.](docs/allocation.svg)
 
-New commits bring a PR back only after "Request changes". After a comment or an approval, only a new
-review request does.
+You review on GitHub, as always. The tool reads GitHub about every 10 minutes, except while Claude
+is reviewing PRs. Press **Refresh** to read it at once.
 
-## What the model sees and what it can do
+### A PR is in your queue
 
-The model gets three inputs, and nothing else:
+**My queue** has 3 slots by default. A PR that waits for your review uses one.
 
-1. The system prompt: `config/prompt.md`, `config/prompt-webgpu.md` (not for wgpu-native), the
-   tag descriptions of `config/triage.toml`, and the guidance file of the repository.
-2. One user message of sections: a JSON block of the PR facts and the names of the trees and docs
-   that the tools can read, then the body, each comment, review and thread, the patch of each file
-   and the findings of the last run on the PR, as plain text. Only the header of a section can start
-   with `===== triage:`.
-3. The results of its tool calls: read-only git, doc and GitHub reads. The prompt tells it to read
-   the code around the diff and to search GitHub for related PRs and issues in each run.
+| What you do                   | Where the PR goes         | What brings it back to you                                |
+| ----------------------------- | ------------------------- | --------------------------------------------------------- |
+| **Request changes** on GitHub | Waiting for author        | A re-request, or new commits after 14 days                |
+| **Comment** on GitHub         | Waiting for author        | A re-request                                              |
+| **Approve** on GitHub         | Approved                  | A re-request                                              |
+| **Return**                    | The pool, but not for you | **Assign**, **Reassign**, or **Unblock** and a later pick |
+| **Reassign**                  | The reviewer you select   | **Reassign**, or a later pick from the pool               |
+| Nothing for 21 days           | The pool                  | A later pick from the pool                                |
 
-What it can change: the labels that it proposes (only from the config list), the path labels of the
-PR that it drops (they do not go on, and none comes off GitHub), the `type` and `webgpu` fields that
-pick the priority category (a wgpu-native PR has no `webgpu` field), the injection verdict that
-hides its texts from the public, and the texts of its output, most of which are public.
+A re-request is a review request on GitHub that a person makes for you, not for a team. The 14 and
+the 21 days are defaults: "Days before new commits count" and "Days to take back" in the settings.
 
-To see the exact text for a PR, with no model run:
+- New commits bring a PR back only after **Request changes**, not after a comment or an approval. A
+  later comment cancels neither your approval nor your request for changes.
+- The 14 days count from your last review or the date of the newest commit, whichever is later, so
+  each commit starts them again. The badge **New commits** shows at once.
+- Each review that you submit on GitHub counts, even a single comment on a line of the diff. A
+  comment in the conversation or a reply in a thread does not.
+- A PR that comes back is under **Re-review** and uses a slot, even if your queue is full.
+- The 21 days start when you get the PR, when it comes back, or when it leaves draft. In the last 7
+  days, your queue shows when it expires. A PR that a person gave you, with **Assign** or as an
+  assignee on GitHub, does not expire.
+- PRs under **Waiting for author**, **Approved** and **Draft** use no slot, but they stay yours
+  until they close. If you are done with one, press **Return**. It enters the pool only when it
+  needs a reviewer again.
+- **Unblock**, on the PR page, takes back a **Return**.
 
-```sh
-uv run triage run gfx-rs/wgpu 1234 --dry-run
-```
+If another maintainer with write access reviews a PR in your queue before you do, it goes to
+**Reviewed by someone else**, where it uses no slot and does not expire. **Transfer** gives it to
+them, with their review. **Keep** leaves it with you, and you still have to review it. The 21 days
+then count from their review.
 
-After a run, the run page of the web UI (`/run/{id}`) shows the exact system prompt, the input, the
-raw output, and the transcript of the model: its text, each tool call and each tool result.
+### How a PR gets to you
 
-To test a change of the prompt, replay stored runs by their ids into a new database. This starts the
-model for each run, and neither the run budget nor the usage limits stop it:
+- **Refill.** On your refill days, the tool fills your free slots from the pool. The default time is
+  03:00 in your time zone, or later if Claude is still reviewing PRs.
+- **Fill** does the same at once. **One more** gives you one PR, even if your queue is full.
+- **Assign**, on the page of a PR with no reviewer, gives it to you or to the reviewer you select.
 
-```sh
-uv run python scripts/compare_prompts.py var/triage.sqlite var/compare.sqlite 257 301 --at-once 4
-```
+The pool never gives you your own PR, or one that you returned. The tool sends no messages, so look
+at your queue, or turn on **Apply assignments to GitHub** to get a review request there.
 
-The table shows the findings, the blocking findings and the cost, old and new. With `--earlier`, a
-run whose input has no earlier findings gets its own findings as the earlier ones.
+### Why you got this one
 
-## What you can change
+For each pick, the tool first takes a category at random. By default, half of the picks are PRs by
+maintainers, a third are bugs and a sixth are enhancements. Bugs and enhancements are split evenly
+between WebGPU and native. A category with no PR in the pool is left out. Then the tool takes a PR
+of that category at random. The chance of a PR is its **weight**, which is higher if:
 
-For what config and settings are, see `DESIGN.md`, "Config".
+- the PR changes few source lines;
+- the author has many merged PRs;
+- the author has no older PR open;
+- the PR has been ready for review for a long time.
 
-| File or place                          | Controls                                                                                                |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `config/prompt.md`                     | The instructions, the output rules, and the meaning of each field.                                      |
-| `config/prompt-webgpu.md`              | The meaning of the `webgpu` field. A repository with `impact` does not get it.                          |
-| `config/guidance/*.md`                 | What to look for in a PR of a repository, and what a serious fix is.                                    |
-| `[[repo.tag]]` in `config/triage.toml` | Each label, its description for GitHub (`triage labels`), and its text in the prompt.                   |
-| `[[repo.path_label]]`                  | Labels that a changed path adds. The model can add a tag that no path shows.                            |
-| `impact` in `[[repo]]`                 | `"native"`: each PR of the repository is native, and the model gets no `webgpu` field.                  |
-| `[[reviewer]]`                         | The maintainers, their GitHub account IDs, write access and start time zone.                            |
-| Top-level keys                         | The retries, model, effort and token limits.                                                            |
-| `[defaults]`                           | The start values of the settings.                                                                       |
-| Web UI, `/settings`                    | The settings: priority, queue limit, dispatch hour, expiry, limits of the runs, GitHub writes.          |
-| Web UI, `/me`                          | Your own queue limit, time zone, refill days, pause, theme and switches for the assignments on GitHub.  |
-| Web UI, `/reviewers`                   | The same for each reviewer, but not the theme.                                                          |
-| Web UI, `/queues`                      | Fill or clear all queues.                                                                               |
+A PR that a reviewer without write access approved is picked before all others, for a reviewer with
+write access.
 
-## Why it is safe
+The PR page shows the weight under **Priority**. The link next to your name shows the **dispatch**:
+the picks that the tool made for you, and the whole pool at that time. If you do not know why a PR
+came back, look at **History**.
 
-The design assumes that a PR author steers the model. These hold even then:
+If Claude is wrong about bug or enhancement, set the label `type: bug` or `type: enhancement` on
+GitHub (`bug` or `enhancement` in wgpu-native). A label that a person sets wins.
 
-- The tools are an MCP server in its own process and package (`triage_mcp`), which imports nothing
-  else. It has no write, no shell and no access to the database.
-- Each tool is a fixed read. The model picks arguments only: a tree, a path, a pattern. It cannot
-  pick a host, a URL, a query or a path on disk. GraphQL goes through a client that refuses a
-  mutation.
-- No PR code runs. Git reads objects of bare mirrors, with no hooks, no config of the machine and
-  no diff programs.
-- Token split: the MCP server gets the token that can only read (of the GitHub App, or
-  `GH_READ_TOKEN`), through a 0600 file. The `claude` process gets no token, no built-in tools and
-  no settings. With no app and no `GH_READ_TOKEN`, the MCP server gets your own token, which can
-  possibly write.
-- Each GitHub write is off at the start. Two have a setting: one sets the descriptions of the labels
-  of the config, and one adds labels to PRs: only labels of the config, never a virtual label, never
-  a label that changes a CI guard or the merge (`config.FORBIDDEN_LABELS`), and only the path labels
-  while the run has an injection verdict. The others have a switch for each reviewer, "Apply
-  assignments to GitHub": they add and remove the reviewer as an assignee, and make and remove the
-  review request. The bot removes only what it added. One object (`github.Writer`) makes all writes,
-  only with a GitHub App, and asks for a token that can write only while the setting or the switch
-  is on.
-- No child process inherits the login secrets or the key of the GitHub App.
-- Private fields stay private: the injection, security and serious-fix fields, and the transcript, are
-  on maintainer pages only.
-- At most `max_runs_per_day` runs (a setting, 100 at the start) start in 24 hours. `triage run` counts,
-  but the limit does not stop it.
-- Usage limits: no run starts while the Claude subscription's session or weekly window is at or
-  over its setting (80% at the start). With no reading, or an old one under the limits, they are off.
-  `triage run` goes on if the reading is over 30 minutes old.
-- On a server, `triage web` and `triage work` are two processes with two users, so the web UI cannot
-  read the Claude login or the key of the GitHub App. The tools of `triage work` run in a sandbox
-  (`bwrap`) with no database, key or login.
+## Your settings
 
-Each of these rules has a test. See the table in `DESIGN.md`, "Safety moats", and its known gaps.
-The largest gap: `triage serve` has no sandbox, and its web UI is in the process that holds the
-Claude login and the key of the GitHub App. So code execution in it or in the tools reaches both.
+Press your name in the header.
 
-## Run it
+| Setting                         | What it does                                                                                                   |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Queue limit**                 | The number of slots. A lower limit takes no PR away.                                                           |
+| **Time zone**                   | The time zone of your refills.                                                                                 |
+| **Refill**                      | Every day, Monday to Friday, Monday and Thursday, Monday, or never.                                            |
+| **Paused**                      | On at the start. No refills, and nobody else can press **Fill** for you.                                       |
+| **Inherit assignments**         | Off at the start. A PR that a person assigns to you on GitHub goes into your queue, even if it is full.        |
+| **Apply assignments to GitHub** | Off at the start. The bot of the tool makes you an assignee of the PRs in your queue and requests your review. |
 
-You need `uv`, `git`, the `claude` CLI logged in, and a GitHub token. Run the commands in this
-folder. Each model run reports the use of the Claude subscription, which `/status` shows and the
-usage limits use. The [CodexBar](https://github.com/steipete/CodexBar) CLI `codexbar` is optional: if
-it is on `PATH`, `serve`, `work` and `poll` read the use from it instead, also between the runs.
+To get fewer PRs, lower the queue limit or select fewer refill days. For a holiday, use **Paused**.
+Your PRs still expire and come back in that time, and others can still assign one to you.
 
-```sh
-uv sync
-uv run triage docs                                # fetch the specs that changed into var/docs/
-uv run triage run gfx-rs/wgpu 1234 --dry-run
-uv run triage run gfx-rs/wgpu 1234                # one run, prints the output and labels
-uv run triage poll                                # refresh the PR facts, make the due runs
-uv run triage poll --max-runs 3                   # the same, but at most 3 runs
-uv run triage poll --max-concurrent-runs 8        # at most 8 runs at one time
-uv run triage labels                              # compare the label descriptions of GitHub
-uv run triage serve --port 8000                   # the service: the web UI on 127.0.0.1 (--host to
-                                                  # change), and poll, assign, sleep in a loop
-uv run triage web                                 # only the web UI of the service
-uv run triage work                                # only the loop of the service
-```
+To give up a PR, press **Return**. If you only remove yourself on GitHub, the PR stays in your
+queue. A PR from **Inherit assignments** is the exception: you can change it only on GitHub.
 
-`GET /api/pr/gfx-rs/wgpu/1234` gives a PR as JSON. With `Authorization: Bearer <token>`, or
-with `--dev-login`, it also has the private part. A reviewer makes the token at `/me`.
+You can also act on the queues of others, and change their settings (**Queues**, then **Reviewers**)
+and those of the tool (**Service**, then **Settings**). **Clear all queues** empties the queue of
+everyone, except for PRs from **Inherit assignments**. The audit log shows who changed what.
 
-Only one `serve`, `work`, `poll` or `run` can run at a time; `web` can run beside each. Ctrl-C stops
-the service and its model runs. Each new reviewer starts paused: end the pause at `/me` to get the
-scheduled dispatches.
+## What Claude and the tool can do
 
-To write to GitHub, set up a GitHub App (below). Then turn on the label writes at `/settings`,
-"GitHub writes", and "Apply assignments to GitHub" of a reviewer at `/me` or `/reviewers`. A change
-applies at the next write, with no restart. To put the service on a server, see `deploy/README.md`.
+Claude can only read. It cannot run the code of a PR, write to GitHub, choose a reviewer or see the
+queues. It decides if a PR is a bug or an enhancement, WebGPU or native, and most labels.
 
-The daemon loop of the service refreshes the specs once a day (`docs_hours`).
-The package `agent-docs` of the wgpu repository has the list of the specs and fetches them;
-`packages/triage/pyproject.toml` pins its commit. To use a local copy, run
-`uv run --with-editable <wgpu>/agent-docs triage docs`.
+The text of a PR can try to steer Claude, so check a finding before you rely on it. If Claude sees
+such an attempt, its review is not public, but the PR can still enter the pool. **Needs a look**
+lists these PRs, and those that Claude failed to review.
 
-The first poll makes a run for each open PR and takes hours. At most `max_concurrent_runs` runs (a
-setting, 5 at the start; `poll --max-concurrent-runs N` replaces it) go at one time. The daemon
-makes the scheduled dispatches after the due runs of a loop. It sleeps when no run is due, when a
-limit holds the due runs, and after an error. `/status` shows when the daemon last checked in and
-when each job is next. `GET /healthz` gives 200 or 503, for a monitor.
+The tool writes to GitHub as a bot, never in your name. It can add labels, set their descriptions,
+and add assignees and review requests. It removes only assignees and requests that it added. All of
+this is off until a maintainer turns it on.
 
-| Variable                                           | Content                                                                                             |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `TRIAGE_APP_CLIENT_ID`                             | The client ID of a GitHub App. Its tokens replace `GH_READ_TOKEN` and `GH_TOKEN`.                   |
-| `TRIAGE_APP_KEY_FILE`                              | The path of the private key of the GitHub App.                                                      |
-| `TRIAGE_APP_KEY`                                   | The private key itself, in place of `TRIAGE_APP_KEY_FILE`.                                          |
-| `GH_READ_TOKEN`                                    | With no app, and for `web`: the token of all reads and of the tools, with public read access only.  |
-| `GH_TOKEN` or `GITHUB_TOKEN`, else `gh auth token` | The same, if there is no `GH_READ_TOKEN`. The tools then get a token that can possibly write.       |
-| `CLAUDE_CODE_OAUTH_TOKEN`                          | The token of `claude setup-token`, in place of the login of `claude auth login`.                    |
-| `TRIAGE_OAUTH_CLIENT_SECRET`                       | `serve`, `web`: a client secret of the GitHub App or OAuth App. Needed without `--dev-login`.       |
-| `TRIAGE_SESSION_SECRET`                            | `serve`, `web`: the key of the session cookie, 32 characters or more. Needed without `--dev-login`. |
-| `TRIAGE_BASE_URL`                                  | `serve`, `web`: replaces `web.base_url` of the config.                                              |
-| `TRIAGE_OAUTH_CLIENT_ID`                           | `serve`, `web`: replaces `web.github_client_id` of the config.                                      |
+## What is public
 
-### GitHub App
+| Everyone sees                                                      | Only maintainers see                                                    |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| Findings, summary, labels and related PRs                          | **Security**: PRs that fix or reveal a security problem                 |
+| Category and weight, with the factors of the weight                | **Needs a look**, and the mark "Serious fix" for a fix of a serious bug |
+| What the PR says about AI: hand-written, AI-assisted or AI-written | Everything that Claude read and wrote in a review                       |
+| The reviewers, their queues and limits, and who is paused          | **History**, the dispatches, the audit log and the settings pages       |
 
-One GitHub App gives the service its tokens and the web UI its login. The GitHub writes need it.
-
-1. Create the app (Developer settings, GitHub Apps) in the settings of the organization that owns the
-   repositories. In your own settings, select "Any account", or it cannot go on the organization.
-   Use these values:
-   - Callback URL: `<base url of the web UI>/auth/callback`. Webhook: not active.
-   - Repository permissions: Issues and Pull requests "Read and write"; Actions, Checks, Commit
-     statuses and Contents "Read-only". No other permissions.
-2. Generate a private key, and make the file readable only by the user of the service
-   (`chmod 600`).
-3. Install the app on the repositories of `[[repo]]`.
-4. Set these variables:
-
-   ```sh
-   export TRIAGE_APP_CLIENT_ID=<client id of the app>
-   export TRIAGE_APP_KEY_FILE=<path of the private key>
-   ```
-
-To keep the key in 1Password and not on the disk, put references in a file, such as `var/app.env`,
-and start the service with `op run`:
-
-```sh
-TRIAGE_APP_CLIENT_ID=<client id of the app>
-TRIAGE_APP_KEY=op://<vault>/<item>/<field>
-```
-
-```sh
-op run --env-file var/app.env -- uv run triage serve
-```
-
-For the login of the web UI, generate a client secret and set the variables of "Local web UI".
-
-### Local web UI
-
-```sh
-uv run triage poll --max-runs 0                   # makes var/triage.sqlite, with the PR facts
-uv run triage web --dev-login <your login>
-```
-
-Then open `http://127.0.0.1:8000/`. `web` makes no model run and no GitHub write; `serve` is the
-whole service. The login must be in `[[reviewer]]`. Dev login skips the login app and its secrets,
-and logs in each request as that login: each request that reaches the port is a maintainer.
-
-`/` lists each open PR: the classified PRs by category and weight, then the others, with the time
-when the PR list was last read. "Triage now" on a PR asks for a run of it in any state, and
-wakes the daemon loop, which makes the run.
-
-The button in the header shows what the service does now, such as "Read the changed PRs of
-gfx-rs/wgpu 120 of 214". It opens the state of each loop, the model runs and the Claude limits.
-`/log` is the live log; the page "Service" (`/status`) links to it, to the runs, the dispatches, the
-audit log and the settings.
-
-To open it from a phone on the same network, add `--host 0.0.0.0` and open
-`http://<address of the computer>:8000/`.
-
-On a page with a long list, "/" goes to the filter box, and a click on a column header sorts the
-rows.
-
-To test the real login:
-
-1. Create a GitHub App (see "GitHub App") or an OAuth App with the callback URL
-   `http://127.0.0.1:8000/auth/callback`.
-2. Set the variables, then start the service.
-
-   ```sh
-   export TRIAGE_BASE_URL=http://127.0.0.1:8000
-   export TRIAGE_OAUTH_CLIENT_ID=<client id of the app>
-   export TRIAGE_OAUTH_CLIENT_SECRET=<a client secret of the app>
-   export TRIAGE_SESSION_SECRET=$(openssl rand -hex 32)
-   uv run triage web
-   ```
-
-3. Open `http://127.0.0.1:8000/`, the host of `TRIAGE_BASE_URL`: a session cookie of `localhost`
-   does not go to `127.0.0.1`.
-
-The session cookie is `Secure` only if the base URL starts with `https://`.
-
-## How priority and assignment work
-
-Each pick draws a category by its share, from the categories that have a PR: maintainer 6/12, WebGPU
-bug 2/12, native bug 2/12, WebGPU enhancement 1/12, native enhancement 1/12. In a category, a PR has
-a chance in proportion to its weight:
-
-`weight = size × author × concurrency × wait`
-
-The shares are settings. A wgpu-native PR is native from the config.
-
-Each reviewer has one queue for both repositories, with a limit. On the refill days of the reviewer,
-and when the reviewer presses "One more" or "Fill", a dispatch picks PRs from the pool. A PR that a
-reviewer with no write access approved goes first to one with write access. Each dispatch stores its
-seed and pool, so it can be replayed. On `/queue` and on a PR page, a maintainer can return a PR to
-the pool, which blocks its reviewer from it until a maintainer clears the block on the PR page,
-reassign it, or assign a PR. For a reviewer with "Inherit assignments" on, a PR that a
-person assigned to them on GitHub is in their queue. If another maintainer reviews the PR first, its
-reviewer transfers it to them or keeps it. For a reviewer with "Apply assignments to GitHub" on, the
-assignee and the review request on GitHub follow the assignments. `/queue/<login>` is the queue of
-another maintainer. See `DESIGN.md`, "Priority", "Pool" and "Assignment".
-
-## Checks
-
-```sh
-uv run pytest
-uv run ruff check
-uv run ruff format --check
-```
+The public page of a draft has no review by Claude. Press **Public view** in the header to see a
+page as a visitor does.

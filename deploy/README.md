@@ -70,8 +70,9 @@ and with new other secrets.
    ln -s /var/lib/triage /opt/triage/app/var
    ```
 
-4. Put the secrets in `/etc/triage`, each file with the mode 0600. `README.md` of the repository,
-   "GitHub App", makes the app. Its callback URL is `<TRIAGE_BASE_URL>/auth/callback`.
+4. Put the secrets in `/etc/triage`, each file with the mode 0600. See
+   [GitHub App](../DEVELOPMENT.md#github-app) for how to make the app. Its callback URL is
+   `<TRIAGE_BASE_URL>/auth/callback`.
 
    `web.env`:
 

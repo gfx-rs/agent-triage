@@ -2,7 +2,8 @@
 
 `DESIGN.md` is the contract between the code (`packages/*/src`), the prompt and guidance
 (`config/`) and the config (`config/triage.toml`). Keep them in step with it.
-`README.md` is the short tour; keep it true too.
+`README.md` is for the maintainers who use the tool. `DEVELOPMENT.md` tells how to run, change and
+test it: read "Working on the code" before you change code. Keep both true.
 
 Two words name the two kinds of values: **config** is `config/triage.toml` in the repository (a PR
 changes it), and **settings** are the values in the database (the web UI changes them, and the
