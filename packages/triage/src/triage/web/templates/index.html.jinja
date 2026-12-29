@@ -10,7 +10,7 @@
 {% if prs or others or maintainer %}
 <div data-filter="PRs">
 {% for s in categories if s.prs or maintainer %}
-<details class="category" id="{{ s.id }}">
+<details class="category" id="{{ s.id }}" data-q-category="{{ s.name[0] | upper }}{{ s.name[1:] }}">
 <summary>
 <h2>{{ s.name[0] | upper }}{{ s.name[1:] }}</h2>
 <span><b>{{ share(s) }}</b> of picks</span>
@@ -27,7 +27,7 @@
 <thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader" class="num">Source</th><th role="columnheader" class="num">Wait</th><th role="columnheader">Review</th><th role="columnheader" class="num">Weight</th></tr></thead>
 <tbody role="rowgroup"{% if maintainer %} data-rows="{{ s.name }}"{% endif %}>
 {% for p in s.prs %}
-<tr role="row"{{ key(p) }}>
+<tr role="row"{{ key(p) }}{{ qualifiers(p.qualifiers) }}>
 {% set x = p.lines.Source -%}
 {{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, chips=p.chips) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
@@ -42,7 +42,7 @@
 {% endfor %}
 {% if others or maintainer %}
 {% set drafts = others | selectattr("draft") | list | length %}
-<details class="category" id="not-classified">
+<details class="category" id="not-classified" data-q-category="Not classified">
 <summary>
 <h2>Not classified</h2>
 <span></span>
@@ -56,7 +56,7 @@
 <thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader" class="num">Source</th><th role="columnheader" class="state">State</th>{% if maintainer %}<th role="columnheader">Run</th>{% endif %}</tr></thead>
 <tbody role="rowgroup"{% if maintainer %} data-rows=""{% endif %}>
 {% for p in others %}
-<tr role="row"{{ key(p) }}>
+<tr role="row"{{ key(p) }}{{ qualifiers(p.qualifiers) }}>
 {% set x = p.lines.Source -%}
 {{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, draft=p.draft) }}
 {% if maintainer %}{% set r = reasons[(p.repo, p.number)] %}

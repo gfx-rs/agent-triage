@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import run_link, empty %}
+{% from "macros.html.jinja" import run_link, empty, pr_q %}
 {% block title %}Needs a look{% endblock %}
 {% block main %}
 <h1>Needs a look</h1>
@@ -9,7 +9,7 @@
 <thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Kind</th><th role="columnheader">Run</th><th role="columnheader">Quote or error</th></tr></thead>
 <tbody role="rowgroup">
 {% for i in items %}
-<tr role="row">
+<tr role="row" data-q-kind="{{ i.kind }}"{{ pr_q(i.repo, i.number) }}>
 <td role="cell" class="head title">{{ pr_link(i.repo, i.number, i.title) }}</td>
 <td role="cell" data-label="Kind"><span class="badge{{ ' bad' if i.kind == 'injection' else ' warn' }}">{{ i.kind }}</span></td>
 <td role="cell" data-label="Run">{{ run_link(i.run_id) }}</td>

@@ -19,6 +19,10 @@ const TIME = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23",
   timeZoneName: "short",
 });
+// Compares text with the numbers in it as numbers, case ignored.
+const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+// The qualifiers that a number alone also matches. They have no menu.
+const NUMBERS = ["id", "pr"];
 
 localTimes(document);
 labelColors(document);
@@ -119,61 +123,187 @@ function labelColors(root) {
 }
 
 /**
- * Adds a box before `target` that hides each row whose text does not hold each word of the box, and
- * shows the count of the rows shown. `target` is a table, or an element with one table in each
- * child: the `<h2>` of the child then counts as text of its rows. A table or child with no row shown
- * hides. `data-filter` names the rows. If rows have a `data-state`, a select also hides each row of
- * another state. A `rows` event of `target` tells that its rows changed.
+ * Adds a search before `target` that hides each row that does not match, with a menu for each
+ * qualifier of the rows, and the count of the rows. `data-filter` names the rows. `data-q-author` of
+ * a row or its section has the values of `author:`, joined with `|`. `target` is a table, or an
+ * element with a table in each child, whose `<h2>` counts as text of its rows. A table or child
+ * with no match hides. A search opens the `<details>` children with a match. It is in the URL, as
+ * `q`, or as `q2` for a second `target`. A `rows` event of `target` tells that its rows changed.
  */
-function filter(target) {
+function filter(target, index) {
   const outer = target.closest(".scroll") || target;
   const parts = target.matches("table") ? [outer] : [...target.children];
-  const rows = () =>
-    parts.flatMap((part) => {
-      const name = part.querySelector("h2")?.textContent ?? "";
-      return [...part.querySelectorAll("tbody tr")].map((row) => ({ part, name, row }));
-    });
-  const box = document.createElement("div");
+  const sections = parts.filter((part) => part.matches("details"));
+  const box = document.createElement("form");
   box.className = "filter";
+  box.setAttribute("role", "search");
   const input = document.createElement("input");
   input.type = "search";
+  input.name = index ? `q${index + 1}` : "q";
+  input.value = new URLSearchParams(location.search).get(input.name) ?? "";
   input.placeholder = `Filter ${target.dataset.filter}`;
   input.setAttribute("aria-label", input.placeholder);
   const count = document.createElement("span");
   count.className = "muted";
   count.setAttribute("aria-live", "polite");
-  box.append(input);
-  const states = [...new Set(rows().map(({ row }) => row.dataset.state).filter(Boolean))];
-  const state = document.createElement("select");
-  state.setAttribute("aria-label", "State");
-  for (const value of ["", ...states.sort()]) state.add(new Option(value || "All states", value));
-  if (states.length) box.append(state);
-  box.append(count);
+  const side = document.createElement("div");
+  side.append(count);
+  box.append(input, side);
   const none = document.createElement("p");
   none.className = "empty";
   none.textContent = "Nothing matches the filter.";
   outer.before(box, none);
-  const update = () => {
-    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const items = rows();
-    for (const { name, row } of items) {
-      const text = `${name} ${row.textContent}`.toLowerCase();
-      const other = state.value && row.dataset.state !== state.value;
-      row.hidden = other || !words.every((word) => text.includes(word));
+  // The qualifiers of the rows, and the select of each one that has a menu.
+  let known = new Set();
+  const menus = new Map();
+  let items = [];
+  // The sections that were open before the search.
+  let opened = null;
+  let timer = 0;
+
+  function read() {
+    items = parts.flatMap((part) => {
+      const name = part.querySelector("h2")?.textContent ?? "";
+      return [...part.querySelectorAll("tbody tr")].map((row) => ({
+        part,
+        row,
+        text: `${name} ${row.textContent}`.toLowerCase(),
+        values: qualifiers(part, row),
+      }));
+    });
+    known = new Set(items.flatMap(({ values }) => [...values.keys()]));
+    for (const name of known) {
+      if (NUMBERS.includes(name)) continue;
+      if (!menus.has(name)) menus.set(name, menu(name));
+      const select = menus.get(name);
+      // New options close an open menu.
+      if (select === document.activeElement) continue;
+      const values = new Set(items.flatMap((item) => item.values.get(name) ?? []));
+      const title = name[0].toUpperCase() + name.slice(1);
+      const options = [...values].sort(COLLATOR.compare).map((x) => new Option(x, x));
+      select.replaceChildren(new Option(title, ""), ...options);
+      select.setAttribute("aria-label", title);
+      select.hidden = values.size < 2;
     }
-    const shown = items.filter(({ row }) => !row.hidden);
-    for (const part of parts) part.hidden = !shown.some((item) => item.part === part);
-    none.hidden = shown.length > 0;
-    count.textContent = `${shown.length} of ${items.length} shown`;
-  };
-  input.addEventListener("input", update);
-  state.addEventListener("change", update);
-  target.addEventListener("rows", update);
-  update();
+    show();
+  }
+
+  function menu(name) {
+    const select = document.createElement("select");
+    count.before(select);
+    select.addEventListener("change", () => {
+      const { value } = select;
+      const rest = input.value.replace(new RegExp(`(^|\\s)${name}:("[^"]*"?|\\S*)`, "gi"), "");
+      const term = value && `${name}:${/\s/.test(value) ? `"${value}"` : value}`;
+      input.value = `${rest.trim()} ${term}`.trim();
+      search();
+    });
+    return select;
+  }
+
+  /** Applies the search. Gives true if it has a term. */
+  function show() {
+    const terms = parse(input.value, known);
+    for (const item of items) {
+      item.row.hidden = !terms.every((term) => matches(term, item) !== term.not);
+    }
+    for (const part of parts) {
+      const own = items.filter((item) => item.part === part);
+      const shown = own.filter(({ row }) => !row.hidden).length;
+      part.hidden = terms.length > 0 && !shown;
+      if (sections.includes(part)) mark(part, terms.length ? `${shown} of ${own.length}` : "");
+    }
+    const shown = items.filter(({ row }) => !row.hidden).length;
+    none.hidden = !terms.length || shown > 0;
+    const total = `${items.length} ${target.dataset.filter}`;
+    count.textContent = terms.length ? `${shown} of ${total}` : total;
+    for (const [name, select] of menus) {
+      const term = terms.find((x) => x.name === name && !x.not);
+      const option = [...select.options].find((x) => term && same(x.value) === term.value);
+      select.value = option?.value ?? "";
+    }
+    return terms.length > 0;
+  }
+
+  function search() {
+    const active = show();
+    opened ??= sections.filter((section) => section.open);
+    for (const section of sections) {
+      section.open = active ? !section.hidden : opened.includes(section);
+    }
+    if (!active) opened = null;
+    // Safari allows 100 changes of the URL in 30 s.
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const url = new URL(location);
+      if (input.value.trim()) url.searchParams.set(input.name, input.value.trim());
+      else url.searchParams.delete(input.name);
+      history.replaceState(null, "", url);
+    }, 300);
+  }
+
+  input.addEventListener("input", search);
+  target.addEventListener("rows", read);
+  read();
+  if (input.value) {
+    reveal(box);
+    search();
+  }
 }
 
-// Compares text with the numbers in it as numbers, case ignored.
-const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+/** The values of each `data-q-` attribute of `nodes`, by its qualifier. */
+function qualifiers(...nodes) {
+  const attributes = nodes.flatMap((node) => [...node.attributes]);
+  return new Map(
+    attributes
+      .filter(({ name }) => name.startsWith("data-q-"))
+      .map(({ name, value }) => [name.slice(7), value.split("|").filter(Boolean)]),
+  );
+}
+
+/** Text as a qualifier compares it: `changes_requested` is the same as "Changes requested". */
+function same(text) {
+  return text.toLowerCase().replaceAll("_", " ");
+}
+
+/**
+ * The terms of a search: words, `"quoted text"` and `name:value` for a `name` of `known`, each with
+ * a minus to exclude. A number that is not in quotes is a term of `NUMBERS`. Another `name:` is text.
+ */
+function parse(text, known) {
+  const terms = [];
+  const pattern = /(-?)(?:([a-z]+):)?(?:"([^"]*)"?|(\S*))/g;
+  for (const [, minus, name, quoted, word] of text.toLowerCase().matchAll(pattern)) {
+    const not = minus === "-";
+    const value = quoted ?? word;
+    if (known.has(name)) {
+      const last = name === "repo" ? value.split("/").pop() : value.replace(/^#/, "");
+      if (value) terms.push({ name, value: same(last), not });
+    } else if (!name && /^#?\d+$/.test(word)) {
+      terms.push({ number: word.replace("#", ""), not });
+    } else if (name || value) {
+      terms.push({ text: name ? `${name}:${value}` : value, not });
+    }
+  }
+  return terms;
+}
+
+/** True if a row of `filter` matches a term of `parse`. */
+function matches({ name, value, number, text }, item) {
+  if (name) return (item.values.get(name) ?? []).some((x) => same(x) === value);
+  if (number) return NUMBERS.some((key) => item.values.get(key)?.includes(number));
+  return item.text.includes(text);
+}
+
+/** Shows `text` after the name of a section, or removes it. */
+function mark(section, text) {
+  section.querySelector(".matches")?.remove();
+  if (!text) return;
+  const badge = document.createElement("span");
+  badge.className = "badge info matches";
+  badge.textContent = text;
+  section.querySelector("h2").after(badge);
+}
 
 /**
  * Makes each header of `table` a button that sorts the rows by the column, ascending first, then
@@ -353,7 +483,7 @@ function updateRows(page) {
       if (mine?.parentNode !== body) return body.insertBefore(row, body.rows[i] ?? null);
       old.delete(row.dataset.key);
       if (inUse(mine)) return (all = false);
-      if (row.dataset.state !== undefined) mine.dataset.state = row.dataset.state;
+      Object.assign(mine.dataset, row.dataset);
       [...row.cells].forEach((cell, n) => {
         if (!mine.cells[n].isEqualNode(cell)) swap(mine.cells[n], cell);
       });

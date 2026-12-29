@@ -80,6 +80,8 @@ CHANGES_END = 600
 REFRESH_SECONDS = 60
 # Path ids above this get 404. It is a round number below 2^63 - 1, the largest SQLite integer.
 MAX_ID = 10**18 - 1
+# `id:12` in a search.
+SEARCHED_ID = re.compile(r"(?:^|\s)id:#?([0-9]{1,18})(?:\s|$)", re.I)
 # Unicode categories that `plain` shows as escapes: controls, format (such as bidi controls),
 # private use, surrogates, and line and paragraph separators.
 HIDDEN = {"Cc", "Cf", "Co", "Cs", "Zl", "Zp"}
@@ -98,7 +100,7 @@ TABS = {
     "/settings": "Settings",
 }
 # The macros of `links.html.jinja`. A page has hundreds of each.
-LINKS = ("github_link", "pr_link", "user", "chip", "pr_cells", "run_row")
+LINKS = ("github_link", "pr_link", "user", "chip", "qualifiers", "pr_cells", "run_row")
 
 # The access of a route. Names, not strings, in `ROUTES`: a typo fails at import, not open.
 ALL = "all"
@@ -494,6 +496,8 @@ def index(page: Page) -> Response:
     for v in prs:
         found = colors.get(v["repo"], {})
         v["chips"] = tuple((x, found.get(config.label_key(x))) for x in v["labels"])
+    for v in prs + others:
+        v["qualifiers"] = views.qualifiers(v)
     reasons, requests = {}, {}
     if page.maintainer:
         requests = store.requests(page.db)
@@ -1011,16 +1015,23 @@ def settings_post(page: Page) -> Response:
     return answer(errors, changed=changed)
 
 
+def searched_id(page: Page) -> int | None:
+    """The number of `id:` in the search `?q=`. A table shows its row even if it is an old one."""
+    found = SEARCHED_ID.search(page.request.query_params.get("q", ""))
+    return int(found[1]) if found else None
+
+
 def runs(page: Page) -> Response:
-    return page.render("runs.html.jinja", runs=views.runs(page.db))
+    return page.render("runs.html.jinja", runs=views.runs(page.db, searched_id(page)))
 
 
 def audit(page: Page) -> Response:
-    return page.render("audit.html.jinja", rows=views.audit(page.db))
+    return page.render("audit.html.jinja", rows=views.audit(page.db, searched_id(page)))
 
 
 def dispatches(page: Page) -> Response:
-    return page.render("dispatches.html.jinja", dispatches=views.dispatches(page.db))
+    found = views.dispatches(page.db, searched_id(page))
+    return page.render("dispatches.html.jinja", dispatches=found)
 
 
 def dispatch(page: Page) -> Response:

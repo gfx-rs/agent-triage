@@ -528,6 +528,12 @@ same name. URLs, `data-key` and the API have the full name.
 `/` has a closed `<details>` for each category and for the PRs with no public classification. Its
 summary has statistics of the public view only. `/#webgpu-bug` opens a category.
 
+Each table with `data-filter` has a search with the qualifiers of GitHub, which runs in the browser.
+Their values are the `data-q-` attributes of the rows, never parsed text; those of `/` come from the
+public view (`views.qualifiers`). A bare number is an ID or a PR number, and a name that no row has
+is plain text. The search is in the URL, as `?q=`. The server reads only its `id:`: the runs, the
+dispatches and the audit log show the newest `views.LIMIT` rows and the row of that ID.
+
 ### Access
 
 - The login is the web flow of an OAuth App with no scopes, with `state` and PKCE. Its token can only

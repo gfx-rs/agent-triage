@@ -1604,7 +1604,7 @@ def test_index_groups(client, github, db, cfg):
     # Each category with a PR has its own table, closed, with its share and its statistics.
     def summaries() -> dict[str, str]:
         found = re.findall(
-            r'<details class="category" id="([^"]+)">\n<summary>(.*?)</summary>',
+            r'<details class="category" id="([^"]+)"[^>]*>\n<summary>(.*?)</summary>',
             client.get("/").text,
             re.S,
         )
@@ -1724,7 +1724,7 @@ def test_reason_is_invisible_on_public_pages(client, github, db):
         answers = {normal(client.get(f"/api/pr/{REPO}/{n}").text) for n in numbers}
         assert len(answers) == 1 and MARK not in answers.pop()
         body = client.get("/").text
-        rows = re.findall(r"<tr role=\"row\">\n<td.*?</tr>", body, re.S)
+        rows = re.findall(r"<tr role=\"row\"[^>]*>\n<td.*?</tr>", body, re.S)
         assert len(rows) == 5 and len({normal(r) for r in rows}) == 1
         assert MARK not in body
         body = client.get("/queues").text
@@ -2436,12 +2436,61 @@ def test_filter_boxes(client, github, db):
     }
     pages |= {"/me": 0, "/status": 0, "/queues": 0, "/reviewers": 0, "/settings": 0}
     for path, count in pages.items():
-        assert client.get(path).text.count(" data-filter=") == count, path
+        page = client.get(path).text
+        assert page.count(" data-filter=") == count, path
+        # Each row has its values for the search.
+        rows = re.findall(r'<tr role="row"[^>]*>\s*<td', page)
+        assert not count or (rows and all("data-q-" in row for row in rows)), path
     # The weight sorts by its number; `/me` has the time zone button of the script.
     cells = re.findall(r"<td [^>]*>", client.get("/").text)
     assert any('data-label="Weight"' in c and re.search(r'data-sort="[0-9.]+"', c) for c in cells)
     zone = re.search(r"<button [^>]*\bdata-zone\b[^>]*>", client.get("/me").text)
     assert zone and " hidden" in zone[0]
+
+
+def test_the_qualifiers_of_a_pr(client, db):
+    reviews = [{"by": "Bob", "at": "2026-12-16T00:00:00Z", "state": "CHANGES_REQUESTED"}]
+    assignees = [{"login": x, "by": "alice", "at": None, "human": True} for x in ("Bob", "erin")]
+    add_pr(db, 1, reviews=reviews, assignees=assignees)
+    labels = {"by_path": ["area: core"], "by_model": [f"{MARK}label", "crash", "type: bug"]}
+    add_run(db, 1, text=MARK, labels=labels | {"new": []})
+    add_assignment(db, 1, "Bob", state="reviewed")
+    add_pr(db, 2, draft=1, author="erin")
+    page = client.get("/").text
+    assert re.findall(r'data-q-category="([^"]+)"', page) == ["WebGPU bug", "Not classified"]
+    rows = [dict(re.findall(r'data-q-(\w+)="([^"]*)"', row)) for row in re.findall("<tr .*", page)]
+    assert [row for row in rows if row] == [
+        {
+            "author": "carol",
+            "label": "area: core|crash",
+            "review": "Waiting for author|Changes requested",
+            "reviewer": "Bob",
+            "assignee": "Bob|erin",
+            "repo": REPO.split("/")[1],
+            "is": "",
+            "pr": "1",
+        },
+        dict.fromkeys(("label", "review", "reviewer", "assignee"), "")
+        | {"author": "erin", "repo": REPO.split("/")[1], "is": "draft", "pr": "2"},
+    ]
+
+
+def test_the_search_for_an_id_finds_an_old_row(client, github, db, cfg, monkeypatch):
+    monkeypatch.setattr(web.views, "LIMIT", 2)
+    add_pr(db, 1)
+    for n in range(1, 5):
+        add_run(db, 1)
+        assigner.dispatch(db, cfg, "alice", "fill", "alice", store.now())
+        assigner.set_settings(db, {"wait_days": n}, "alice")
+    log_in(client, github)
+
+    def ids(path: str) -> list[str]:
+        return re.findall(r'data-q-id="(\d+)"', client.get(path).text)
+
+    for path in ("/runs", "/dispatches", "/audit"):
+        first, second = ids(path)
+        assert ids(f"{path}?q=id:1") == [first, second, "1"], path
+        assert ids(f"{path}?q=kind:fill+-id:1+pr:1") == ids(f"{path}?q=1") == [first, second], path
 
 
 def test_live_regions_are_on_maintainer_pages_only(client, github, db):
@@ -2598,7 +2647,7 @@ def test_index_shows_the_phase_and_the_reviewers(client, github, db):
     assert f"{phase}</span>" in client.get(f"/pr/{REPO}/1").text
     assert cell() == f"<div>{phase}</div><div>{reviewer('Bob')} {commented}</div>"
     page = client.get("/").text
-    assert f'<tr role="row" data-key="{REPO}#1">' in page
+    assert f'<tr role="row" data-key="{REPO}#1" data-q-author=' in page
     assert "<b>1</b> Waiting for author<" in page
 
 
@@ -2881,7 +2930,7 @@ def test_runs_page(client, github, db):
     log_in(client, github)
     page = client.get("/runs").text
     rows = re.findall(
-        r'<tr role="row" data-state="(\w+)">\n<td role="cell" class="head">(.*?)</td>', page
+        r'<tr [^>]*data-q-state="(\w+)"[^>]*>\n<td role="cell" class="head">(.*?)</td>', page
     )
     # Newest first, each with its state and a link to its page.
     got = [(state, re.sub("<[^>]+>", "", link)) for state, link in rows]

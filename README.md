@@ -111,6 +111,17 @@ came back, look at **History**.
 If Claude is wrong about bug or enhancement, set the label `type: bug` or `type: enhancement` on
 GitHub (`bug` or `enhancement` in wgpu-native). A label that a person sets wins.
 
+## Search
+
+The filter of each table takes words and the qualifiers of GitHub, such as
+`label:"backend: vulkan" -author:kpreid`. A minus excludes. A number finds that PR or that ID only:
+put it in quotes to find it in the text. The URL holds the search, so you can share it.
+
+- **PRs**: `category:`, `author:`, `label:`, `review:`, `reviewer:`, `assignee:`, `repo:`, `pr:` and
+  `is:draft`.
+- **Audit**: `id:`, `actor:`, `kind:`, `reviewer:` and `pr:`. The table has the newest 500 rows.
+  For an older one, type its `id:` and press Enter. This also works for **Runs** and **Dispatches**.
+
 ## Your settings
 
 Press your name in the header.

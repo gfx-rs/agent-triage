@@ -631,6 +631,24 @@ def index(
     return classified, others, left
 
 
+def qualifiers(view: dict) -> tuple[tuple[str, str], ...]:
+    """The values of a `public_pr` for the qualifiers of the search, joined with `|`. `review` has
+    the phase, and also "Changes requested" if a reviewer has that status.
+    """
+    changes = REVIEW_STATES["CHANGES_REQUESTED"]
+    review = [changes] if any(r["status"] == changes for r in view["reviewers"]) else []
+    return (
+        ("author", view["author"]),
+        ("label", "|".join(view.get("labels", ()))),
+        ("review", "|".join([view["phase"] or "", *review])),
+        ("reviewer", "|".join(r["login"] for r in view["reviewers"])),
+        ("assignee", "|".join(view["assignees"])),
+        ("repo", view["repo"].split("/")[1]),
+        ("is", "draft" if view["draft"] else ""),
+        ("pr", str(view["number"])),
+    )
+
+
 def categories(prs: list[dict], shares: list[dict]) -> list[dict]:
     """Each of `shares` with its `prs` of the first group of `index`, the count of them in each of
     its `phases`, and the longest `wait` in days."""
@@ -1490,17 +1508,18 @@ def subscription(db, now: datetime) -> dict | None:
     }
 
 
-def runs(db) -> list[dict]:
-    """The newest `LIMIT` runs with the title of the PR, the seconds, and the tokens of `TOKENS`
-    summed over the attempts, as `tokens_in` (all input) and `tokens_out`.
+def runs(db, also: int | None = None) -> list[dict]:
+    """The newest `LIMIT` runs, and the run `also`, with the title of the PR, the seconds, and the
+    tokens of `TOKENS` summed over the attempts, as `tokens_in` (all input) and `tokens_out`.
     """
     sums = ", ".join(f"sum(json_extract(a.usage, '$.{key}')) AS {key}" for key in TOKENS)
     rows = db.execute(
         "SELECT run.id, run.repo, run.number, run.status, run.trigger, run.model, run.effort,"
         f" run.started_at, run.finished_at, run.cost_usd, run.error, pr.title, {sums}"
         " FROM run LEFT JOIN pr USING (repo, number) LEFT JOIN attempt a ON a.run_id = run.id"
-        " GROUP BY run.id ORDER BY run.id DESC LIMIT ?",
-        (LIMIT,),
+        " WHERE run.id IN (SELECT id FROM run ORDER BY id DESC LIMIT ?) OR run.id = ?"
+        " GROUP BY run.id ORDER BY run.id DESC",
+        (LIMIT, also),
     )
     out = []
     for r in rows:
@@ -1517,24 +1536,27 @@ def audit_columns(rows: list[dict]) -> list[str]:
     return [key for key in ("old", "new", "reason") if any(r[key] for r in rows)]
 
 
-def audit(db) -> list[dict]:
-    """The newest audit rows. An assignment row also has the `repo`, `number` and `reviewer` of
-    its assignment, or None for each.
+def audit(db, also: int | None = None) -> list[dict]:
+    """The newest `LIMIT` audit rows, and the row `also`. An assignment row also has the `repo`,
+    `number` and `reviewer` of its assignment, or None for each.
     """
     rows = db.execute(
         "SELECT audit.*, a.repo, a.number, a.reviewer FROM audit LEFT JOIN assignment a"
         " ON audit.kind = 'assignment' AND audit.subject = CAST(a.id AS TEXT)"
-        " ORDER BY audit.id DESC LIMIT ?",
-        (LIMIT,),
+        " WHERE audit.id IN (SELECT id FROM audit ORDER BY id DESC LIMIT ?) OR audit.id = ?"
+        " ORDER BY audit.id DESC",
+        (LIMIT, also),
     )
     return [dict(r) for r in rows]
 
 
-def dispatches(db) -> list[dict]:
+def dispatches(db, also: int | None = None) -> list[dict]:
+    """The newest `LIMIT` dispatches, and the dispatch `also`."""
     rows = db.execute(
         "SELECT id, reviewer, actor, at, kind, local_date, wanted, picks FROM dispatch"
-        " ORDER BY id DESC LIMIT ?",
-        (LIMIT,),
+        " WHERE id IN (SELECT id FROM dispatch ORDER BY id DESC LIMIT ?) OR id = ?"
+        " ORDER BY id DESC",
+        (LIMIT, also),
     )
     return [dict(r) | {"picks": json.loads(r["picks"])} for r in rows]
 

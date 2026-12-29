@@ -1,5 +1,5 @@
 {# The macros of `app.LINKS`. `app` keeps their results: each uses its arguments only. #}
-{% from "macros.html.jinja" import error_text, run_link, source_cell, status_badge, usd %}
+{% from "macros.html.jinja" import error_text, pr_q, run_link, source_cell, status_badge, usd %}
 
 {# The logo of GitHub (style.css) as the link to an issue or a PR there. #}
 {% macro github_link(repo, number, url=None) -%}
@@ -23,6 +23,11 @@ color. #}
 <span class="chip{{ ' dropped' if dropped }}"{% if color %} data-color="{{ color }}"{% endif %}>{{ label }}</span>
 {%- endmacro %}
 
+{# The result of `views.qualifiers` as the attributes of a row. #}
+{% macro qualifiers(pairs) -%}
+{% for name, value in pairs %} data-q-{{ name }}="{{ value }}"{% endfor %}
+{%- endmacro %}
+
 {# The first cells of a PR in a table: the PR with its labels, the author, and the source lines of
 `views.changed_lines`. `chips` holds the arguments of each `chip`. #}
 {% macro pr_cells(repo, number, title, author, author_class, size, added, removed, draft=False, chips=()) -%}
@@ -33,7 +38,7 @@ color. #}
 
 {# The row of a run. `started` is an element, as `when` reads the time zone of the page. #}
 {% macro run_row(id, repo, number, title, status, trigger, model, effort, started, seconds, cost_usd, tokens_in, tokens_out, error) -%}
-<tr role="row" data-state="{{ status }}">
+<tr role="row" data-q-id="{{ id }}" data-q-state="{{ status }}" data-q-trigger="{{ trigger }}" data-q-model="{{ model }}"{{ pr_q(repo, number) }}>
 <td role="cell" class="head">{{ run_link(id) }}</td>
 <td role="cell" data-label="PR" class="title">{{ pr_link(repo, number, title) }}</td>
 <td role="cell" data-label="State">{{ status_badge(status) }}</td>

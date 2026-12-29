@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import run_link, empty %}
+{% from "macros.html.jinja" import run_link, empty, pr_q %}
 {% block title %}Security{% endblock %}
 {% block main %}
 <h1>Security</h1>
@@ -9,7 +9,7 @@
 <thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Reach</th><th role="columnheader">Run</th><th role="columnheader">Reason</th></tr></thead>
 <tbody role="rowgroup">
 {% for i in items %}
-<tr role="row">
+<tr role="row" data-q-reach="{{ i.reach }}"{{ pr_q(i.repo, i.number) }}>
 <td role="cell" class="head title">{{ pr_link(i.repo, i.number, i.title) }}</td>
 <td role="cell" data-label="Reach">{% if i.reach %}<span class="badge{{ " bad" if i.reach == "web" }}">{{ i.reach }}</span>{% endif %}</td>
 <td role="cell" data-label="Run">{{ run_link(i.run_id) }}</td>

@@ -1,5 +1,8 @@
 {# Shared parts of pages. #}
 
+{# The number and the repository of a PR as attributes of a row for the search of app.js. #}
+{% macro pr_q(repo, number) %} data-q-pr="{{ number }}" data-q-repo="{{ repo.split("/")[1] }}"{% endmacro %}
+
 {# An item of a nav: `under` is true for a page below it. #}
 {% macro item(href, name, under=False) -%}
 <a href="{{ href }}" data-text="{{ name }}"{% if path == href %} aria-current="page"{% elif under %} aria-current="true"{% endif %}>{{ name }}</a>

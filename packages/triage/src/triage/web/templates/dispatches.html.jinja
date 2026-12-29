@@ -8,7 +8,7 @@
 <thead role="rowgroup"><tr role="row"><th role="columnheader">Dispatch</th><th role="columnheader">At</th><th role="columnheader">Reviewer</th><th role="columnheader">Actor</th><th role="columnheader">Kind</th><th role="columnheader">Local date</th><th role="columnheader" class="num">Wanted</th><th role="columnheader" class="num">Picks</th></tr></thead>
 <tbody role="rowgroup">
 {% for d in dispatches %}
-<tr role="row">
+<tr role="row" data-q-id="{{ d.id }}" data-q-reviewer="{{ d.reviewer }}" data-q-actor="{{ d.actor }}" data-q-kind="{{ d.kind }}">
 <td role="cell" class="head"><a href="/dispatches/{{ d.id }}">Dispatch {{ d.id }}</a></td>
 <td role="cell" data-label="At" class="nowrap">{{ d.at | when }}</td>
 <td role="cell" data-label="Reviewer">{{ user(d.reviewer) }}</td>

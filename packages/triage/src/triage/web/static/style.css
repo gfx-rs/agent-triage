@@ -760,6 +760,15 @@ td.title {
   display: contents;
 }
 
+/* The count of the matches of a search is in place of the share. */
+.category .matches {
+  justify-self: start;
+}
+
+.category .matches + span {
+  display: none;
+}
+
 .category .scroll {
   border: 0;
 }
@@ -781,14 +790,18 @@ td.title {
     top: 0;
     z-index: 1;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 6rem 4rem 7.5rem 9rem 9.5rem 6rem 9.5rem;
+    grid-template-columns: minmax(0, 1fr) 5.5rem 3.5rem 7rem 8.5rem 9rem 5.5rem 9.5rem;
     column-gap: 0.6rem;
     height: 2.75rem;
     padding-block: 0;
     align-items: center;
   }
 
-  .category > summary :empty {
+  .category .stats > :empty {
+    display: inline;
+  }
+
+  .category h2 + :empty {
     display: inline;
   }
 
@@ -1280,7 +1293,7 @@ form.settings legend {
   }
 }
 
-/* The filter box of `app.js` before a table or a select. */
+/* The filter box of `app.js` before a table or the log, and the menus of a table. */
 
 .filter {
   display: flex;
@@ -1293,6 +1306,26 @@ form.settings legend {
 .filter input {
   width: 100%;
   max-width: 32rem;
+}
+
+form.filter input {
+  flex: 1 1 20rem;
+  width: 0;
+  max-width: none;
+}
+
+.filter div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* The box has the whole text of the choice. */
+.filter select {
+  width: 7.25rem;
+  padding-inline: 0.5rem 0;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 720px) {
