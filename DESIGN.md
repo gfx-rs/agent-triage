@@ -11,8 +11,9 @@ can see why a result happened.
 
 This file is the contract between the code (`packages/`), the prompt and guidance (`config/`) and
 the config (`config/triage.toml`): the rules, and the reasons that the code does not show. The code
-has the exact caps, routes, columns and messages. `README.md` tells how to run it and what a
-maintainer can change; `deploy/README.md` how to run a server.
+has the exact caps, routes, columns and messages. `README.md` is for the maintainers who use the
+tool, `DEVELOPMENT.md` tells how to run, change and test it, and `deploy/README.md` how to run a
+server.
 
 ## Layout
 

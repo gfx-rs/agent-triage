@@ -31,8 +31,7 @@
   <text class="s" x="197" y="224">no review in 21 days</text>
 
   <path class="l" d="M352 112V92q0-8 8-8H400q8 0 8 8V110" marker-end="url(#a)"/>
-  <rect class="r" x="300" y="52" width="74" height="22" rx="6"/><text class="rt" x="337" y="67.5">Transfer</text>
-  <rect class="r" x="382" y="52" width="78" height="22" rx="6"/><text class="rt" x="421" y="67.5">Reassign</text>
+  <rect class="r" x="341" y="52" width="78" height="22" rx="6"/><text class="rt" x="380" y="67.5">Reassign</text>
   <text class="s" x="380" y="42">to another reviewer</text>
 
   <path class="l" d="M460 138H474q8 0 8-8V66q0-8 8-8H728" marker-end="url(#a)"/>
