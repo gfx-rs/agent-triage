@@ -104,7 +104,7 @@ def test_a_reviewer_with_an_assignment_is_not_someone_else(db, cfg, add_pr, now)
     want = ("alice", "active", None)
     assert rows(db) == [want, ("Bob", "reviewed", None)]
     # Bob returns the PR: the review does not give it back.
-    assigner.give_back(db, cfg, bob, "Bob", now)
+    assigner.return_pr(db, cfg, bob, "Bob", now)
     assigner.sync(db, cfg, now)
     assert rows(db) == [want, ("Bob", "ended", None)] and since(db)[0] == SINCE
 
@@ -176,7 +176,7 @@ def test_the_end_and_a_move_clear_it(db, cfg, add_pr, add_run, now, how):
         add_pr(1, state="merged", reviews=[review("Bob")])
         assigner.sync(db, cfg, now)
     elif how == "return":
-        assigner.give_back(db, cfg, a, "alice", now)
+        assigner.return_pr(db, cfg, a, "alice", now)
     elif how == "leave":
         assigner.leave(db, cfg, a, "alice", now)
         assert reasons(db)[-1] == "left to Bob by alice"
@@ -202,7 +202,7 @@ def test_the_reviewer_has_the_pr_alone_when_the_other_goes(db, cfg, add_pr, now,
     assigner.sync(db, cfg, now)
     [bob] = db.execute("SELECT id FROM assignment WHERE reviewer = 'Bob'").fetchone()
     if how == "return":
-        assigner.give_back(db, cfg, bob, "Bob", now)
+        assigner.return_pr(db, cfg, bob, "Bob", now)
     elif how == "leave":
         assigner.leave(db, cfg, bob, "Bob", now)
         assert "left to alice by Bob" in reasons(db)
@@ -227,7 +227,7 @@ def test_leave_is_for_a_pr_that_another_reviewer_has(db, cfg, add_pr, now):
     assert rows(db) == [("alice", "active", None), ("Bob", "ended", None)]
 
 
-@pytest.mark.parametrize("how", ["give_back", "leave", "move"])
+@pytest.mark.parametrize("how", ["return_pr", "block", "leave", "move"])
 def test_a_review_before_the_end_does_not_bring_the_pr_back(db, cfg, add_pr, now, how):
     """Bob reviews again and leaves, before the facts have the second review."""
     add_pr(1, reviews=[review("Bob")])
@@ -240,7 +240,7 @@ def test_a_review_before_the_end_does_not_bring_the_pr_back(db, cfg, add_pr, now
     add_pr(1, reviews=[review("Bob"), second])
     assigner.sync(db, cfg, now + timedelta(minutes=3))
     assert open_rows(db) == [("alice", "active", None), *((x, "active", None) for x in to)]
-    # A review after the end does, and ends the block of a return.
+    # A review after the end does, and ends a block.
     add_pr(1, reviews=[second, review("Bob", store.ts(now + timedelta(minutes=4)))])
     assigner.sync(db, cfg, now + timedelta(minutes=5))
     others = [(x, "active", "Bob") for x in ("alice", *to)]

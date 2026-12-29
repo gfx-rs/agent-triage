@@ -45,7 +45,7 @@
 {% endif %}
 {% for b in private.blocked %}
 <div class="act">
-<b>{{ user(b.login) }}</b> <span class="badge">Returned</span> <span class="muted">{{ b.at | when }}</span>
+<b>{{ user(b.login) }}</b> <span class="badge">Blocked</span> <span class="muted">{{ b.at | when }}</span>
 <button type="button" class="btn small" data-act="/pr/{{ pr.repo }}/{{ pr.number }}/unblock/{{ b.login }}">Unblock</button>
 <span class="act-error" role="alert"></span>
 </div>
@@ -155,7 +155,7 @@
 <td role="cell" data-label="Kind">{{ kind_link(a.source, a.dispatch_id) }}</td>
 <td role="cell" data-label="Created" class="nowrap">{{ a.created_at | when }}</td>
 <td role="cell" data-label="Ended" class="nowrap">{{ a.ended_at | when }}</td>
-<td role="cell" data-label="Reason">{{ "returned" if a.end_reason == "given_back" else a.end_reason }}</td>
+<td role="cell" data-label="Reason">{{ "returned and blocked" if a.end_reason == "given_back" else a.end_reason }}</td>
 </tr>
 {% endfor %}
 </tbody>

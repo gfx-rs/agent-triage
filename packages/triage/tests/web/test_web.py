@@ -2085,7 +2085,7 @@ def test_the_queue_of_another_maintainer(client, github, db, cfg):
     assert reviewer("Bob") in client.get("/queues").text
     page = client.get("/queue/bob").text
     assert "<title>Bob&#39;s queue " in page and "<h1>Bob&#39;s queue " in page
-    assert f'data-act="/assignment/{a}/give-back"' in page
+    assert f'data-act="/assignment/{a}/return"' in page
     assert 'data-dispatch="/queues/Bob/fill"' in page and "one-more" not in page
     assigner.set_reviewer(db, cfg, "Bob", paused=True, actor="test")
     page = client.get("/queue/Bob").text
@@ -2198,7 +2198,7 @@ def test_keep_and_leave(client, github, db):
         ("alice", "active", None, None),
         ("Bob", "ended", "returned", None),
     ]
-    returns = [(str(a), "give-back", "Return"), (str(a), *move)]
+    returns = [(str(a), "return", "Return"), (str(a), "block", "Return and block"), (str(a), *move)]
     assert buttons("/queue") == returns and buttons("/queue/Bob") == []
     r = post(client, f"/assignment/{a}/leave", {}, token)
     assert r.status_code == 422 and "nobody else has the PR" in r.json()["errors"]["assignment"]
@@ -2649,7 +2649,7 @@ def test_a_review_with_no_assignment_shows(client, github, db):
     a = add_assignment(db, 1, "alice")
     assert f"{reviewer('Bob')} {approved}" in client.get("/queue").text
     page = client.get(f"/pr/{REPO}/1").text
-    assert f"/assignment/{a}/give-back" in page and f"{reviewer('Bob')}</b> {approved}" in page
+    assert f"/assignment/{a}/return" in page and f"{reviewer('Bob')}</b> {approved}" in page
     assert 'data-state="Review requested"' in client.get("/").text
 
 
@@ -2854,9 +2854,9 @@ def test_assignment_changes(client, github, db):
     assert "Assigned on GitHub" in queue and "/assignment/" not in queue
     db.execute("UPDATE assignment SET state = 'reviewed' WHERE id = ?", (a,))
     page = client.get(f"/pr/{REPO}/1").text
-    assert f'data-act="/assignment/{a}/give-back"' in page and "/1/assign" not in page
+    assert f'data-act="/assignment/{a}/return"' in page and "/1/assign" not in page
     # app.js sends the select of the `.act` box of a button: the give back box has none.
-    [box] = re.findall(r'<div class="act">(?:(?!</div>).)*give-back.*?</div>', page, re.S)
+    [box] = re.findall(r'<div class="act">(?:(?!</div>).)*/return.*?</div>', page, re.S)
     assert "<select" not in box
     page = client.get(f"/pr/{REPO}/2").text
     assert "Assigned on GitHub" in page
@@ -2870,7 +2870,7 @@ def test_assignment_changes(client, github, db):
     [a] = db.execute(query).fetchone()
     rows = db.execute("SELECT reviewer, source FROM assignment WHERE state != 'ended' ORDER BY id")
     assert [tuple(x) for x in rows] == [("Bob", "human"), ("dan", "dispatch")]
-    r = post(client, f"/assignment/{a}/give-back", {}, token)
+    r = post(client, f"/assignment/{a}/return", {}, token)
     assert r.json() == {"ok": True}
     actors = db.execute("SELECT DISTINCT actor FROM audit WHERE kind = 'assignment'").fetchall()
     assert [x[0] for x in actors] == ["Bob"]
@@ -2889,16 +2889,16 @@ def test_assignment_changes(client, github, db):
     )
     # Refusals are a 422 with the message.
     for path, body, message in [
-        (f"/assignment/{human}/give-back", {}, "comes from a GitHub assignee"),
+        (f"/assignment/{human}/return", {}, "comes from a GitHub assignee"),
         (f"/assignment/{a}/move", {"reviewer": "Bob"}, f"assignment {a} is ended"),
         (f"/assignment/{new}/move", {"reviewer": "eve"}, "eve is not a reviewer"),
-        ("/assignment/99/give-back", {}, "no assignment 99"),
+        ("/assignment/99/return", {}, "no assignment 99"),
         (f"/pr/{REPO}/1/assign", {"reviewer": "Bob"}, "active assignment of alice"),
     ]:
         r = post(client, path, body, token)
         assert r.status_code == 422 and message in r.json()["errors"]["assignment"], path
     # No CSRF token, no change.
-    assert post(client, f"/assignment/{new}/give-back", {}, "wrong").status_code == 403
+    assert post(client, f"/assignment/{new}/return", {}, "wrong").status_code == 403
     assert db.execute("SELECT state FROM assignment WHERE id = ?", (new,)).fetchone()[0] == (
         "active"
     )
@@ -3414,6 +3414,22 @@ def test_the_runs_a_day_show_why_runs_are_held(client, github, db, cfg):
     assert "Runs held" not in client.get("/status").text
 
 
+def test_the_confirmation_names_another_reviewer(client, github, db):
+    for n, login in ((1, "alice"), (2, "Bob")):
+        add_pr(db, n)
+        add_assignment(db, n, login)
+    log_in(client, github)
+
+    def confirms(path) -> list[str]:
+        found = r'/assignment/[^>]* data-(?:confirm|ask)="([^"]+)"'
+        return re.findall(found, client.get(path).text)
+
+    ask = f"Return {REPO}#2 from the queue of Bob"
+    others = [f"{ask}?", f"{ask}, and block Bob from it?"]
+    assert confirms("/queue") == confirms(f"/pr/{REPO}/1") == ["Confirm", "Confirm"]
+    assert confirms("/queue/Bob") == confirms(f"/pr/{REPO}/2") == others
+
+
 def test_return_and_clear_the_block(client, github, db):
     add_pr(db, 1)
     add_run(db, 1)
@@ -3421,13 +3437,16 @@ def test_return_and_clear_the_block(client, github, db):
     log_in(client, github, "Bob")
     token = csrf(client)
     page = client.get(f"/pr/{REPO}/1").text
-    assert page.count("/assignment/") == 2  # Return and Reassign.
-    assert post(client, f"/assignment/{a}/give-back", {}, token).json() == {"ok": True}
+    assert page.count("/assignment/") == 3  # Return, Return and block, and Reassign.
+    assert post(client, f"/assignment/{a}/block", {}, token).json() == {"ok": True}
     page = client.get(f"/pr/{REPO}/1").text
-    assert f'{user("alice")}</b> <span class="badge">Returned</span>' in page
-    assert 'data-label="Reason">returned</td>' in page
+    assert f'{user("alice")}</b> <span class="badge">Blocked</span>' in page
+    assert 'data-label="Reason">returned and blocked</td>' in page
     assert f'data-act="/pr/{REPO}/1/unblock/alice"' in page
     assert post(client, f"/pr/{REPO}/1/unblock/alice", {}, token).json() == {"ok": True}
+    assert "/unblock/" not in client.get(f"/pr/{REPO}/1").text
+    b = add_assignment(db, 1, "alice")
+    assert post(client, f"/assignment/{b}/return", {}, token).json() == {"ok": True}
     assert "/unblock/" not in client.get(f"/pr/{REPO}/1").text
     r = post(client, f"/pr/{REPO}/1/unblock/alice", {}, token)
     assert r.status_code == 422 and "alice is not blocked" in r.text

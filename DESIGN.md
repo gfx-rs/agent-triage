@@ -460,12 +460,19 @@ PRs with an injection verdict and those with `max_failures` failed runs.
   an `other_reviewer`.
 - `other_reviewer` is another write reviewer who has the PR too, and reviewed it while this reviewer
   did not. "Keep" clears it.
-- `reviewed`: the reviewer reviewed after `active_since`. It uses no slot and keeps the PR out of
-  the pool.
+- `reviewed`: the reviewer reviewed after `active_since`, or an earlier review counts. It
+  uses no slot and keeps the PR out of the pool.
 - `ended`, with its reason. "Reassign" ends an assignment and makes one for the other reviewer.
-  `given_back` ("Return") blocks the reviewer from the PR until a maintainer clears the block or
-  assigns it again, or the reviewer reviews it as in rule 4. "Leave" replaces "Return" while another
-  write reviewer has the PR too, and does not block.
+  "Return" gives `returned`, and the reviewer can get the PR again. "Return and block" gives
+  `given_back`, which blocks the reviewer from the PR until a maintainer clears the block or assigns
+  it again, or the reviewer reviews it as in rule 4. "Leave" replaces both while another write
+  reviewer has the PR too, and does not block.
+- "Assign", "Reassign" and rule 6 make a `reviewed` assignment if an earlier review of the reviewer
+  counts. An approval or a request for changes counts, unless it is dismissed, a person requested a
+  review after it, or new commits as in "Pool" follow a request for changes. A comment counts only
+  if it is of the current head and the reviewers assign the PR to themselves.
+- The `active_since` of "Assign" and "Reassign" is the time of the PR facts, so that a review that
+  the facts do not have yet counts.
 - The `source` is `dispatch`, `manual` or `human` (from GitHub, "Inherit assignments").
 
 ### Dispatch
@@ -481,7 +488,7 @@ A scheduled dispatch is due at `dispatch_hour` in the time zone of the reviewer,
 schedule. Missed days give one dispatch, and a day during a pause is not missed. The reviewers go in
 a random order, so that no one always gets the first choice.
 
-A maintainer can return, keep, leave, reassign and assign, also over the limit, and clear all
+A maintainer can return, block, keep, leave, reassign and assign, also over the limit, and clear all
 queues. None of these writes to GitHub; the push does. A `human` assignment changes only on GitHub.
 
 ### Sync

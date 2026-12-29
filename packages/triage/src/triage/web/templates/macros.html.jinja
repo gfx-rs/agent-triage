@@ -284,12 +284,20 @@ keeps its size at each width. A point shows on hover. #}
 {%- for r in reviewers if r.login | lower not in out %}<option value="{{ r.login }}"{{ " selected" if r.login == selected }}>{{ r.login }}{{ " (paused)" if r.paused }}</option>{% endfor %}
 {%- endmacro %}
 
+{# How a button asks to confirm: `question` in a dialog, or a second click for one's own queue. #}
+{% macro sure_of(mine, question) -%}
+{% if mine %}data-confirm="Confirm"{% else %}data-ask="{{ question }}?"{% endif %}
+{%- endmacro %}
+
 {# The buttons that return an assignment to the pool or give it to one of `reviewers`, less the
 `author` of the PR. If another reviewer has the PR too, the PR does not go to the pool. #}
 {% macro assignment_actions(a, reviewers, author) -%}
 {% if a.source == "human" -%}
 <span class="muted">Assigned on GitHub</span>
 {%- else -%}
+{% set mine = a.reviewer | lower == maintainer | lower -%}
+{% set pr = a.repo ~ "#" ~ a.number -%}
+{% set take = "Return " ~ pr ~ " from the queue of " ~ a.reviewer -%}
 {% if a.other_reviewer -%}
 <div class="act">
 <button type="button" class="btn small" data-act="/assignment/{{ a.id }}/keep">Keep</button>
@@ -298,9 +306,13 @@ keeps its size at each width. A point shows on hover. #}
 {% endif -%}
 <div class="act">
 {% if a.shared_with -%}
-<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/leave" data-confirm="Confirm">Leave to {{ a.shared_with }}</button>
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/leave" {{ sure_of(mine, "Take " ~ pr ~ " out of the queue of " ~ a.reviewer) }}>Leave to {{ a.shared_with }}</button>
 {%- else -%}
-<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/give-back" data-confirm="Confirm">Return</button>
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/return" {{ sure_of(mine, take) }}>Return</button>
+<span class="act-error" role="alert"></span>
+</div>
+<div class="act">
+<button type="button" class="btn small" data-act="/assignment/{{ a.id }}/block" {{ sure_of(mine, take ~ ", and block " ~ a.reviewer ~ " from it") }}>Return and block</button>
 {%- endif %}
 <span class="act-error" role="alert"></span>
 </div>

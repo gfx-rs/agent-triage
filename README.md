@@ -44,7 +44,8 @@ seconds later. If one does not, press **Refresh**.
 | **Request changes** on GitHub | Waiting for author        | A re-request, or new commits after 14 days                |
 | **Comment** on GitHub         | Waiting for author        | A re-request                                              |
 | **Approve** on GitHub         | Approved                  | A re-request                                              |
-| **Return**                    | The pool, but not for you | **Assign**, **Reassign**, or **Unblock** and a later pick |
+| **Return**                    | The pool                  | A later pick from the pool                                |
+| **Return and block**          | The pool, but not for you | **Assign**, **Reassign**, or **Unblock** and a later pick |
 | **Reassign**                  | The reviewer you select   | **Reassign**, or a later pick from the pool               |
 | Nothing for 21 days           | The pool                  | A later pick from the pool                                |
 
@@ -64,14 +65,17 @@ the 21 days are defaults: "Days before new commits count" and "Days to take back
 - PRs under **Waiting for author**, **Approved** and **Draft** use no slot, but they stay yours
   until they close. If you are done with one, press **Return**. It enters the pool only when it
   needs a reviewer again.
-- **Unblock**, on the PR page, takes back a **Return**.
+- **Unblock**, on the PR page, ends the block of **Return and block**.
+- If you approved the PR or requested changes before you get it with **Assign**, **Reassign** or on
+  GitHub, that review counts: the PR is under **Approved** or **Waiting for author**.
+- An earlier comment counts only if you assign the PR to yourself and it has no newer commits.
 
 If another maintainer with write access reviews a PR in your queue before you do, it is in both
 queues. In yours, it is under **Reviewed by someone else**, where it uses no slot and does not
 expire. If nobody presses a button, it stays in both queues.
 
-- **Leave to**, in both queues, takes the PR out of that queue only. It replaces **Return** while
-  another maintainer with write access has the PR too.
+- **Leave to**, in both queues, takes the PR out of that queue only. It replaces **Return** and
+  **Return and block** while another maintainer with write access has the PR too.
 - **Keep**, in your queue, is for a PR that you still want to review. It uses a slot again, and the
   21 days start again.
 
@@ -82,8 +86,8 @@ expire. If nobody presses a button, it stays in both queues.
 - **Fill** does the same at once. **One more** gives you one PR, even if your queue is full.
 - **Assign**, on the page of a PR with no reviewer, gives it to you or to the reviewer you select.
 
-The pool never gives you your own PR, or one that you returned. The tool sends no messages, so look
-at your queue, or turn on **Apply assignments to GitHub** to get a review request there.
+The pool never gives you your own PR, or one that you are blocked from. The tool sends no messages,
+so look at your queue, or turn on **Apply assignments to GitHub** to get a review request there.
 
 ### Why you got this one
 

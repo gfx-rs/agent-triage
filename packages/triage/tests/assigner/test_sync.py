@@ -229,7 +229,7 @@ def test_rule_6_ends_nothing_over_the_limit(db, cfg, add_pr, add_run, now):
     assigner.sync(db, cfg, now)
     (h, _) = db.execute("SELECT * FROM assignment WHERE source = 'human' ORDER BY number")
     assert (h["state"], h["active_since"]) == ("reviewed", "2026-12-15T00:00:00Z")
-    assert reason(db, h["id"])[1] == "rule 2: review of alice at 2026-12-15T06:00:00Z"
+    assert reason(db, h["id"])[0].endswith("; the review of alice counts")
     assert get(db, kept)["state"] == "active"
     assert assigner.reviewer(db, cfg, "alice")["free"] == -1
 

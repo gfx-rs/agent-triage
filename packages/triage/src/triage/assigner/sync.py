@@ -119,6 +119,22 @@ def _changes_made(pr, cfg, login: str, s: dict, now: datetime) -> bool:
     return new_commits(pr, newest, s, now)
 
 
+def still_counts(pr, cfg, login: str, by: str, s: dict, now: datetime) -> bool:
+    """Whether an earlier review of the reviewer `login` answers an assignment that `by` makes.
+
+    An approval or a request for changes does, unless it is dismissed or rule 3 asks for another
+    review. A comment on the current head does only if the reviewer takes the PR.
+    """
+    me = login.lower()
+    mine = [x for x in json.loads(pr["reviews"]) if x["by"].lower() == me]
+    if not mine or _asked_at(pr, me) > mine[-1]["at"]:
+        return False
+    if any(r.login.lower() == me and x["state"] != "DISMISSED" for r, x in decisions(pr, cfg)):
+        return not _changes_made(pr, cfg, me, s, now)
+    comment = mine[-1]["state"] == "COMMENTED" and mine[-1].get("head") == pr["head_sha"]
+    return comment and by.lower() == me
+
+
 def _share(db, cfg, pr, at: str) -> list[int]:
     """Rule 4: give the PR also to each write reviewer that reviewed it, and make the newest one the
     `other_reviewer` of the active assignments. Returns the ids of the new assignments.
@@ -252,11 +268,17 @@ def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
             held = open_assignments(db, pr["repo"], pr["number"])
             if any(a["reviewer"].lower() == r.login.lower() for a in held):
                 continue
-            new_id = insert_assignment(db, pr, r.login, "human", at, active_since=x["at"] or at)
+            state = (
+                "reviewed" if still_counts(pr, cfg, r.login, x["by"] or "", s, now) else "active"
+            )
+            cols = {"active_since": x["at"] or at, "state": state}
+            new_id = insert_assignment(db, pr, r.login, "human", at, **cols)
             if x["at"]:
                 reason = f"rule 6: GitHub assignee, set by {x['by']} at {x['at']}"
             else:
                 reason = "rule 6: GitHub assignee, the assign event is unknown"
+            if state == "reviewed":
+                reason += f"; the review of {r.login} counts"
             audit(db, at, ACTOR, "assignment", new_id, None, assignment(db, new_id), reason)
             _apply_rules(db, cfg, pr["repo"], pr["number"], s, now, at)
 

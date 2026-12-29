@@ -1,5 +1,5 @@
-"""The changes that a maintainer makes: give back, keep, leave, move, assign, unblock and clear, and
-the run requests.
+"""The changes that a maintainer makes: return, block, keep, leave, move, assign, unblock and
+clear, and the run requests.
 
 Each function runs in one `BEGIN IMMEDIATE` transaction and writes an `audit` row with the login of
 the maintainer for each change. It raises `ValueError` with a message for the user if it refuses,
@@ -10,21 +10,30 @@ import sqlite3
 from datetime import datetime
 
 from .. import store
-from .sync import alone, clear_block, end, shared_with
+from .sync import alone, clear_block, end, shared_with, still_counts
 from .tables import (
     assignment,
     audit,
     find_pr_row,
     insert_assignment,
     open_assignments,
+    settings,
 )
 
 
-def give_back(db: sqlite3.Connection, cfg, assignment_id: int, actor: str, now: datetime) -> None:
+def return_pr(db: sqlite3.Connection, cfg, assignment_id: int, actor: str, now: datetime) -> None:
+    """End an assignment as `returned`, with no block for the reviewer."""
+    at = store.ts(now)
+    with store.write(db):
+        end(db, cfg, _open(db, assignment_id), "returned", f"returned by {actor}", at, actor)
+
+
+def block(db: sqlite3.Connection, cfg, assignment_id: int, actor: str, now: datetime) -> None:
     """End an assignment as `given_back`, which blocks the reviewer from the PR until `unblock`."""
     at = store.ts(now)
     with store.write(db):
-        end(db, cfg, _open(db, assignment_id), "given_back", f"given back by {actor}", at, actor)
+        a = _open(db, assignment_id)
+        end(db, cfg, a, "given_back", f"returned and blocked by {actor}", at, actor)
 
 
 def keep(db: sqlite3.Connection, assignment_id: int, actor: str, now: datetime) -> None:
@@ -99,8 +108,7 @@ def move(
         reason = f"moved by {actor} from {a['reviewer']} to {to.login}"
         end(db, cfg, a, "returned", reason, at, actor)
         cols = {"dispatch_id": a["dispatch_id"], "weight": a["weight"]}
-        new_id = insert_assignment(db, pr, to.login, a["source"], at, **cols)
-        audit(db, at, actor, "assignment", new_id, None, assignment(db, new_id), reason)
+        new_id = _give(db, cfg, pr, to.login, a["source"], reason, actor, now, **cols)
     return new_id
 
 
@@ -126,9 +134,7 @@ def assign(
             raise ValueError(f"the PR has a {held[0]['state']} assignment of {held[0]['reviewer']}")
         to = _target(db, cfg, pr, login)
         clear_block(db, pr, to.login, f"block cleared: assigned by {actor}", at, actor)
-        new_id = insert_assignment(db, pr, to.login, "manual", at)
-        new = assignment(db, new_id)
-        audit(db, at, actor, "assignment", new_id, None, new, f"assigned by {actor}")
+        new_id = _give(db, cfg, pr, to.login, "manual", f"assigned by {actor}", actor, now)
     return new_id
 
 
@@ -162,6 +168,23 @@ def request_run(
             (repo, number, actor, at),
         )
         audit(db, at, actor, "request", f"{repo}#{number}", None, None, f"run requested by {actor}")
+
+
+def _give(db, cfg, pr, login: str, source: str, reason: str, actor: str, now, **cols) -> int:
+    """Insert an assignment of `pr` for `login` and return its id. It is `reviewed` if an earlier
+    review of `login` `still_counts`.
+
+    `active_since` is the time of the PR facts, so a review that they do not have yet counts too.
+    """
+    at = store.ts(now)
+    known = [pr["seen_at"], *(x["at"] for x in store.loads(pr["reviews"]))]
+    cols["active_since"] = min(at, max(known))
+    if still_counts(pr, cfg, login, actor, settings(db), now):
+        cols["state"] = "reviewed"
+        reason += f"; the review of {login} counts"
+    new_id = insert_assignment(db, pr, login, source, at, **cols)
+    audit(db, at, actor, "assignment", new_id, None, assignment(db, new_id), reason)
+    return new_id
 
 
 def _open(db, assignment_id: int) -> dict:

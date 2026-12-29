@@ -590,10 +590,21 @@ def queue(page: Page) -> Response:
     return page.render("queue.html.jinja", me=board, reviewers=everyone, fresh=fresh)
 
 
-def give_back(page: Page) -> Response:
-    """Return the PR of the assignment of the path."""
+def return_pr(page: Page) -> Response:
+    """End the assignment of the path."""
     try:
-        assigner.give_back(
+        assigner.return_pr(
+            page.db, page.cfg, page.request.path_params["id"], page.maintainer, store.now()
+        )
+    except ValueError as e:
+        return answer({"assignment": str(e)})
+    return answer({})
+
+
+def block(page: Page) -> Response:
+    """End the assignment of the path, and block its reviewer from the PR."""
+    try:
+        assigner.block(
             page.db, page.cfg, page.request.path_params["id"], page.maintainer, store.now()
         )
     except ValueError as e:
@@ -1087,7 +1098,8 @@ ROUTES = [
     ("POST", "/queue/one-more", dispatch_button("one_more"), MAINTAINER),
     ("POST", "/queue/fill", dispatch_button("fill"), MAINTAINER),
     ("GET", "/queue/{login}", queue, MAINTAINER),
-    ("POST", "/assignment/{id:int}/give-back", give_back, MAINTAINER),
+    ("POST", "/assignment/{id:int}/return", return_pr, MAINTAINER),
+    ("POST", "/assignment/{id:int}/block", block, MAINTAINER),
     ("POST", "/assignment/{id:int}/keep", keep, MAINTAINER),
     ("POST", "/assignment/{id:int}/leave", leave, MAINTAINER),
     ("POST", "/assignment/{id:int}/move", move, MAINTAINER),
