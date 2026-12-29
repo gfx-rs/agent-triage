@@ -763,10 +763,10 @@ function dispatchButtons() {
 }
 
 /**
- * Makes each `[data-act]` button POST to its URL, with the reviewer of its `data-reviewer` or of the
- * `select` of its `.act` box, if it has one, or with the order of the rows of the list whose id is
- * its `data-order`. A button with `data-confirm` first shows that text, and
- * sends on a second click within 3 s, but not on the second click of a double-click. A button with
+ * Makes each `[data-act]` button POST to its URL. It sends the reviewer of its `data-reviewer` or of
+ * the `select` of its `.act` box, if any. With a `data-order`, it sends the order of the rows of the
+ * list with that id. A button with `data-confirm` first shows that text, and sends on a second click
+ * within 3 s, but not on the second click of a double-click. A button with
  * `data-ask` asks that text in a dialog. The page then loads again, or the one of `data-to` loads, or
  * the box shows the error. The listener is on the document, so it also works for the buttons of a new
  * live region.

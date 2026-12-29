@@ -2695,6 +2695,30 @@ def test_nobody_else_orders_the_prs_of_a_contributor(client, github, db):
     refused(200)
 
 
+def test_an_order_with_no_effect_is_not_shown(client, github, db):
+    owned(db)
+    log_in(client, github, "carol")
+    assert post(client, ORDER, {"order": "3 1 2"}).json() == {"ok": True}
+    # Each PR became ready again after the save.
+    db.execute("UPDATE pr SET ready_at = '2999-01-01T00:00:00Z'")
+    page = page_of(client)
+    assert shown_order(client) == [1, 2, 3] and "Order set by" not in page and RESET not in page
+
+
+def test_only_a_pr_of_the_config_gives_an_author_a_page(client, github, db):
+    owned(db, repo="x/y")
+    log_in(client, github, "carol")
+    assert "/contributor/" not in client.get("/").text
+
+
+def test_orders_do_not_push_other_rows_out_of_the_audit_log(db, monkeypatch):
+    monkeypatch.setattr(views, "LIMIT", 2)
+    insert = "INSERT INTO audit (at, actor, kind, subject) VALUES ('', 'a', ?, '')"
+    for kind in ("setting", "setting", "setting", "order", "order", "order"):
+        db.execute(insert, (kind,))
+    assert [r["kind"] for r in views.audit(db)] == ["order", "order", "setting", "setting"]
+
+
 def test_the_limits_of_a_contributor(client, github, db, monkeypatch):
     owned(db)
     clock = SimpleNamespace(monotonic=lambda: clock.now, now=0.0)
@@ -3301,7 +3325,7 @@ def test_run_page(client, github, db):
 
 def seed_public_run(db, number=1, flag=True) -> int:
     """A run that a visitor can see, with `MARK` in each private text, and no private text or a
-    false verdict if not `flag`. Its public texts and sizes do not depend on `flag`."""
+    false verdict if not `flag`. Its public texts do not depend on `flag`."""
     mark = f"{MARK}private " if flag else ""
     verdict = {"verdict": flag, "confidence": "high" if flag else "low"}
     out = output(
@@ -3365,12 +3389,11 @@ def test_a_public_run_page_has_no_private_text(client, github, db, cfg):
     page = check()
     for text in ("system prompt", "input", "docver", "schema", "The summary", "The tag"):
         assert text in page, text
-    assert "<dt>Public cuts</dt><dd>[&#34;summary&#34;, &#34;finding.text&#34;]</dd>" in page
+    assert "<dt>Cuts" not in page and "head run" not in page
     assert page.count("not public</span>") == 3
     shape = re.search(r'<ol class="shape">(.*?)</ol>', page, re.S)[1]
     assert re.sub(r"\s+", " ", re.sub("<[^>]+>", " ", shape)).strip() == (
-        "grep 1,234 characters 2.5 s · 0:03 read_file 1 characters error 0.5 s · 0:06"
-        " StructuredOutput error 0.5 s · 0:07"
+        "grep 2.5 s · 0:03 read_file error 0.5 s · 0:06 StructuredOutput error 0.5 s · 0:07"
     )
     log_in(client, github, "mallory")
     check()
@@ -3391,8 +3414,9 @@ def test_public_run_is_an_allowlist(db, cfg):
         *("run", "attempts", "sections", "said", "labels", "usage", "seconds", "before", "after")
     }
     assert set(view["run"]) == {
-        *("id", "repo", "number", "trigger", "status", "model", "effort", "started_at"),
-        *("finished_at", "head_sha", "base_sha", "prompt_sha", "trees", "docs", "cuts"),
+        *("id", "repo", "number", "status", "model", "effort", "started_at"),
+        *("finished_at", "head_sha", "base_sha", "prompt_sha", "trees", "docs"),
+        "prompt_version",
         *("cost_usd", "system_prompt", "schema", "input"),
     }
     assert set(view["said"]) == {
@@ -3401,13 +3425,12 @@ def test_public_run_is_an_allowlist(db, cfg):
     assert [v["name"] for v in view["said"]["verdicts"]] == list(views.PUBLIC_VERDICTS)
     for a in view["attempts"]:
         assert set(a) == {"n", "failed", "cost_usd", "duration_ms", "tokens", "tools"}
-        assert {k for t in a["tools"] for k in t} == {"tool", "at", "seconds", "error", "chars"}
+        assert {k for t in a["tools"] for k in t} == {"tool", "at", "seconds", "error"}
     # A run whose prompt did not call the other texts public shows its findings only.
     db.execute("""UPDATE run SET schema = '{"blocking": 1}'""")
     view = views.public_run(db, cfg, 1)
     assert set(view["said"]) == {"model", "at", "findings", "related"}
     assert not view["said"]["related"] and not any(x["reason"] for x in view["labels"]["labels"])
-    assert view["run"]["cuts"] == '["finding.text"]'
 
 
 def test_a_flag_is_invisible_on_a_public_run_page(client, db):
@@ -3442,9 +3465,9 @@ def test_a_run_that_is_not_public_looks_like_an_unknown_one(client, github, db, 
         r = client.get(f"/run/{run_id}")
         assert (r.status_code, r.text) == (404, unknown.text), run_id
     pages = [client.get(f"/run/{x}").text for x in (first, last)]
-    # The links go past the hidden runs, and the trigger does not tell of one.
+    # The links go past the hidden runs, and no trigger tells of one.
     assert [re.findall(r'href="/run/(\d+)"', p) for p in pages] == [[str(last)], [str(first)]]
-    assert "automatic run" in pages[1] and "retry" not in pages[1]
+    assert "retry" not in pages[1]
     links = [re.findall(r"/run/\d+", client.get(f"/pr/{REPO}/{n}").text) for n in (1, 2, 3, 4)]
     assert links == [[f"/run/{last}"], [], [], []]
     log_in(client, github)

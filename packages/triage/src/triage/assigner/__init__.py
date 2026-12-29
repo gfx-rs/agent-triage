@@ -6,7 +6,7 @@ It reads and writes `var/triage.sqlite` only: no network, no GitHub token, no mo
 from .dispatch import dispatch, dispatch_order, due_day, replay, scheduled_dispatches
 from .github_changes import Change, applies_to_github, github_changes, store_change
 from .manual import assign, block, clear, keep, leave, move, request_run, return_pr, unblock
-from .order import author_prs, is_author, orders, set_order
+from .order import author_prs, is_author, is_placed, orders, set_order
 from .pool import first_for_prompt, needs_look, pool, pool_reason, rank, ranks, waits_on_author
 from .priority import author_factor, concurrency_factor, priority, size_factor, wait_factor
 from .sync import BY_A_PERSON, shared_with, sync
@@ -49,6 +49,7 @@ __all__ = [
     "github_changes",
     "init",
     "is_author",
+    "is_placed",
     "keep",
     "leave",
     "limit",

@@ -158,7 +158,7 @@ class Page:
             data["changes"] = self.changes
         else:
             zone = "UTC"
-            data["own_page"] = contributor_url(views.own_author(self.db, self.user_id))
+            data["own_page"] = contributor_url(views.own_author(self.db, self.cfg, self.user_id))
         return render(
             self.request, template, status, self.login, self.maintainer, zone=zone, **data
         )
@@ -1204,7 +1204,7 @@ def callback(page: Page) -> Response:
     except auth.LoginError as e:
         return page.error(400, str(e))
     page.login, maintainer = identify(page.request)
-    own = contributor_url(views.own_author(page.db, page.user_id))
+    own = contributor_url(views.own_author(page.db, page.cfg, page.user_id))
     return RedirectResponse("/queue" if maintainer else own or "/", status_code=303)
 
 

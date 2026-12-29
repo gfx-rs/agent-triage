@@ -42,7 +42,7 @@
 
 {# A tool call of `views.public_tools`. #}
 {% macro tool_shape(t) -%}
-<li><code>{{ t.tool }}</code> <span class="muted">{% if t.chars is not none %}{{ "{:,}".format(t.chars) }} characters{% endif %}{% if t.error %} <span class="badge bad">error</span>{% endif %}</span>{{ times(t) }}</li>
+<li><code>{{ t.tool }}</code> {% if t.error %} <span class="badge bad">error</span>{% endif %}{{ times(t) }}</li>
 {%- endmacro %}
 
 {% block service %}
@@ -50,7 +50,7 @@
 {% if before %} · <a href="/run/{{ before }}">← run {{ before }}</a>{% endif %}
 {% if after %} · <a href="/run/{{ after }}">run {{ after }} →</a>{% endif %}</p>
 <h1>Run {{ run.id }} {{ status_badge(run.status) }}</h1>
-<p class="meta">{{ run.trigger }} run · {{ run.model }}, effort {{ run.effort }} · started {{ run.started_at | when }}{% if run.finished_at %} · finished {{ run.finished_at | when }}{% endif %}</p>
+<p class="meta">{% if private %}{{ run.trigger }} run · {% endif %}{{ run.model }}, effort {{ run.effort }} · started {{ run.started_at | when }}{% if run.finished_at %} · finished {{ run.finished_at | when }}{% endif %}</p>
 {% if run.error %}<p class="error fields">{{ run.error }}</p>{% endif %}
 
 <div class="stats">
@@ -71,7 +71,7 @@
 <dt>Prompt SHA-256</dt><dd><code>{{ run.prompt_sha }}</code></dd>
 <dt>Trees</dt><dd class="fields">{{ run.trees | fields }}</dd>
 <dt>Docs</dt><dd class="fields">{{ run.docs | fields }}</dd>
-<dt>{{ "Cuts" if private else "Public cuts" }}</dt><dd>{{ "none" if run.cuts in (None, "[]") else run.cuts | compact }}</dd>
+{% if private %}<dt>Cuts</dt><dd>{{ "none" if run.cuts in (None, "[]") else run.cuts | compact }}</dd>{% endif %}
 </dl>
 </details>
 

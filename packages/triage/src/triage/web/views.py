@@ -34,11 +34,6 @@ AUTHORSHIP = {
 CONFIDENCE = ("low", "medium", "high")
 # The rows of `verdicts` that are public.
 PUBLIC_VERDICTS = ("authorship", "type", "impact", "trivial")
-# The names in `run.cuts` that are public, but the finding texts: `output.validate` gives each name.
-PUBLIC_CUTS = (
-    *("summary", "related", "related.reason", "authorship.reason", "type.reason"),
-    *("webgpu.reason", "trivial.reason", "tag.reason", "drop.reason"),
-)
 FACTORS = ("size", "author", "concurrency", "wait")
 SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # The most rows that a list page shows.
@@ -740,13 +735,14 @@ def categories(prs: list[dict], shares: list[dict]) -> list[dict]:
     return out
 
 
-def own_author(db, user_id: int | None) -> str | None:
-    """The author of the open PRs of a GitHub account, or None if it has none."""
+def own_author(db, cfg: Config, user_id: int | None) -> str | None:
+    """The author of the open PRs of a GitHub account, or None if it has none in the config."""
     if user_id is None:
         return None
-    query = "SELECT author FROM pr WHERE author_id = ? AND state = 'open' ORDER BY updated_at DESC"
-    row = db.execute(query, (user_id,)).fetchone()
-    return row and row["author"]
+    query = "SELECT repo, author FROM pr WHERE author_id = ? AND state = 'open'"
+    query += " ORDER BY updated_at DESC"
+    slugs = {r.slug for r in cfg.repos}
+    return next((r["author"] for r in db.execute(query, (user_id,)) if r["repo"] in slugs), None)
 
 
 def contributor(
@@ -762,8 +758,8 @@ def contributor(
 
     `repos` has each repository with a PR of the author: its count of `merged` PRs, None for a bot,
     the public view of each open PR that is not a draft, in the order of the ranks, and of each
-    draft. `order` is the stored order, or None. `can_order` is whether the account `user_id` can
-    change it.
+    draft. `order` is the stored order, or None if it has no effect. `can_order` is whether the
+    account `user_id` can change it.
     """
     query = (
         "SELECT repo, number, author, author_class, author_merged, state FROM pr"
@@ -785,6 +781,7 @@ def contributor(
             continue
         ranked = assigner.author_prs(db, repo, author)
         may = maintainer or assigner.is_author(ranked, user_id)
+        order = orders.get((repo, author.lower()))
         # The count of a PR is of its last read, so a PR that merged after it is not in it.
         merged = sum(p["state"] == "merged" for p in found)
         merged = max(merged, *(p["author_merged"] or 0 for p in found))
@@ -794,7 +791,9 @@ def contributor(
                 "merged": None if author_class == "bot" else merged,
                 "prs": [shown[repo, p["number"]] for p in ranked],
                 "drafts": [v for k, v in shown.items() if k[0] == repo and v["draft"]],
-                "order": orders.get((repo, author.lower())),
+                "order": order
+                if any(order and assigner.is_placed(p, order) for p in ranked)
+                else None,
                 "can_order": may and len(ranked) > 1 and author_class == "contributor",
             }
         )
@@ -1054,7 +1053,8 @@ def public_run(db, cfg: Config, run_id: int) -> dict | None:
         return None
     key = (row["repo"], row["number"])
     pr = find_pr(db, *key)
-    if pr["draft"] or hidden(store.classification(db, *key)):
+    current = store.classification(db, *key)
+    if pr["draft"] or hidden(current) or not current["reviewed"]:
         return None
     query = f"SELECT id, output, {store.PUBLIC} FROM run WHERE repo = ? AND number = ? ORDER BY id"
     ids = [r["id"] for r in store.texts(db, query, key) if r["reviewed"] and not hidden(r)]
@@ -1073,11 +1073,6 @@ def public_run(db, cfg: Config, run_id: int) -> dict | None:
     output = json.loads(run["output"])
     review = public_review(cfg, pr, run, output["findings"])
     told = public_text(output) if run["described"] else {}
-    cuts = [
-        str(c)
-        for c in json.loads(run["cuts"] or "[]")
-        if c.startswith("finding.") or (run["described"] and c in PUBLIC_CUTS)
-    ]
     texts = ("repo", "model", "effort", "status", "started_at", "finished_at", "head_sha")
     texts += ("base_sha", "prompt_sha", "trees", "docs", "system_prompt", "schema", "input")
     index = ids.index(run_id)
@@ -1086,10 +1081,8 @@ def public_run(db, cfg: Config, run_id: int) -> dict | None:
         | {
             "id": int(run["id"]),
             "number": int(run["number"]),
-            # `head` and `retry` tell of an earlier run, which can be one that is not public.
-            "trigger": "manual" if run["trigger"] == "manual" else "automatic",
+            "prompt_version": run["prompt_version"] and int(run["prompt_version"]),
             "cost_usd": run["cost_usd"] and float(run["cost_usd"]),
-            "cuts": json.dumps(cuts),
         },
         "attempts": [
             {
@@ -1371,8 +1364,8 @@ def transcript_turns(
 
 def public_tools(transcript: list[dict]) -> list[dict]:
     """The tool calls of a transcript in order, with nothing that the model or a tool wrote: the
-    tool, `at`, `seconds` and `error` as `transcript_turns` has them, and `chars`, the size of the
-    result. The result of `StructuredOutput` has no size: an error there quotes the output.
+    tool, and `at`, `seconds` and `error` as `transcript_turns` has them. The size of a result is
+    not public: it can identify the file that the model read, such as `SECURITY.md`.
     """
     results = {e.get("id"): e for e in transcript if e["kind"] == "tool_result"}
     tools = []
@@ -1381,14 +1374,12 @@ def public_tools(transcript: list[dict]) -> list[dict]:
             continue
         tool = MCP_PREFIX.sub("", e["tool"], count=1)
         result = results.get(e["id"])
-        sized = result is not None and tool != "StructuredOutput"
         tools.append(
             {
                 "tool": tool,
                 "at": e.get("at"),
                 "seconds": _seconds(e.get("at"), result and result.get("at")),
                 "error": result is not None and result.get("error") is True,
-                "chars": len(result.get("text", "")) if sized else None,
             }
         )
     return tools
@@ -1830,15 +1821,17 @@ def audit_columns(rows: list[dict]) -> list[str]:
 
 
 def audit(db, also: int | None = None) -> list[dict]:
-    """The newest `LIMIT` audit rows, and the row `also`. An assignment row also has the `repo`,
+    """The newest `LIMIT` audit rows, as many of the kind `order`, and the row `also`. Contributors
+    write `order` rows, which must not push the others out. An assignment row also has the `repo`,
     `number` and `reviewer` of its assignment, or None for each.
     """
     rows = db.execute(
         "SELECT audit.*, a.repo, a.number, a.reviewer FROM audit LEFT JOIN assignment a"
         " ON audit.kind = 'assignment' AND audit.subject = CAST(a.id AS TEXT)"
-        " WHERE audit.id IN (SELECT id FROM audit ORDER BY id DESC LIMIT ?) OR audit.id = ?"
-        " ORDER BY audit.id DESC",
-        (LIMIT, also),
+        " WHERE audit.id IN (SELECT id FROM audit WHERE kind != 'order' ORDER BY id DESC LIMIT ?)"
+        " OR audit.id IN (SELECT id FROM audit WHERE kind = 'order' ORDER BY id DESC LIMIT ?)"
+        " OR audit.id = ? ORDER BY audit.id DESC",
+        (LIMIT, LIMIT, also),
     )
     return [dict(r) for r in rows]
 

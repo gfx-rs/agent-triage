@@ -151,11 +151,12 @@ A steered or wrong model:
   tag such as `tag: crash` on a PR that the model flags is public.
 - A visitor can see that a PR had a run whose texts the page hides, because an assignee is public.
 - A missing run id shows that a run is not public, but not why: it failed or runs, its PR is a draft,
-  or it has an injection verdict. If few runs fail, that is a weak cover.
+  or it has an injection verdict. Few runs fail, and the runs next to it are of PRs with near
+  numbers. So a visitor can often tell which PR has an injection verdict.
 - A visitor who saved a run page sees it go when a later run of the PR gets an injection verdict. The
   public PR page changes in the same way.
 - A public run page keeps PR text that someone later edits, hides or deletes on GitHub.
-- The tools, sizes, times and tokens of a public run can hint at what the model looked at.
+- The tools, times and tokens of a public run can hint at what the model looked at.
 - A rule that routes PRs by label must look at the origin of the label in `run.labels`.
 
 Limits and leftovers:
@@ -168,6 +169,8 @@ Limits and leftovers:
 - An error of a push is only in the log: the header does not warn of it.
 - If a person assigns a reviewer with "Inherit assignments" on to a PR that another reviewer has,
   both have it until a person ends one.
+- An author can move a PR that has a reviewer to the bottom. The next PR then gets rank 1, so
+  `concurrency` does not hold it back.
 - The facts use the last 100 timeline events of each kind. A PR with more loses the older ones, and
   then a value of the bot can count as one of a person.
 - `overlapping_prs` is as fresh as the last facts refresh. `triage run` on a database that no poll
@@ -301,11 +304,11 @@ fix must not start new runs. A PR whose current head has an `ok` run of an older
 - `prompt_runs_per_day` is their limit in the last 24 hours. They count for `max_runs_per_day` too.
 - The Claude account also does other work. So they run only while the session window is under
   `store.PROMPT_SESSION_PERCENT`, and the weekly use in percent is less than the part of the week that
-  is over. A use that is not known holds them. After the reset of a window its use is 0, so one run can
-  start and give a new reading.
-- "Pause" at `/status` sets `prompt_paused`. A run in progress ends.
-- A failed one gives no `retry`: the PR stays due for a `prompt` run until `max_failures`. The old
-  review stays the classification of the PR until a new run is `ok`.
+  is over. A use that is not known holds them. After the reset of a window its use is 0 until a run
+  gives a new reading.
+- "Pause" at `/status` sets `prompt_paused`. A run in progress continues.
+- A failed one gives no `retry`: the PR stays due for a `prompt` run until `max_failures` runs of the
+  current prompt failed. The old review stays the classification of the PR until a new run is `ok`.
 - They do not count for `retriage_hours`, so a push gets its `head` run at the usual time. A PR with
   a new head gets no `prompt` run.
 - They change no assignment.
@@ -591,7 +594,8 @@ Each table with `data-filter` has a search with the qualifiers of GitHub, which 
 Their values are the `data-q-` attributes of the rows, never parsed text; those of `/` come from the
 public view (`views.qualifiers`). A bare number is an ID or a PR number, and a name that no row has
 is plain text. The search is in the URL, as `?q=`. The server reads only its `id:`: the runs, the
-dispatches and the audit log show the newest `views.LIMIT` rows and the row of that ID.
+dispatches and the audit log show the newest `views.LIMIT` rows and the row of that ID. The audit log
+has as many `order` rows in addition, so that contributors cannot push the others out.
 
 ### Access
 
@@ -648,17 +652,16 @@ that they are private.
 
 A run page has the metadata, the cost, the tokens, the times, the system prompt, the schema, the
 complete input and the public part of the output. Of each attempt it has whether it failed and the
-tool calls in order: the tool, the times, an error mark and the size of the result. The errors of an
-attempt quote the output, so they are private.
+tool calls in order: the tool, the times and an error mark. The errors of an attempt quote the
+output, so they are private. So is the size of a result: it can identify the file that the model read,
+and the model reads `SECURITY.md` more often for a security verdict.
 
 A run is public if it is `ok` with no injection verdict, its schema has `blocking`, and the public
 page of its PR shows a review: the PR is not a draft, and its classification has no injection
 verdict. For each other run, the page is the same 404 as for an unknown id, and the links to the
-previous and the next run go past it. These would show which PRs have an injection verdict:
-
-- A page of a failed run: only the runs with a verdict would be missing.
-- The triggers `head` and `retry`, which tell of an earlier run. A visitor sees `automatic`.
-- The names in `cuts` of private texts. A visitor sees only the names of public ones.
+previous and the next run go past it. With a page of a failed run, only the runs with a verdict would
+be missing. The trigger is private, as it can tell of an earlier run, and `cuts` has the names of
+private texts.
 
 A maintainer can see the public view: `/me` starts it, and the header of each page ends it, as `/me`
 gives 404 in it.

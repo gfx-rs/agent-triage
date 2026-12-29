@@ -17,14 +17,15 @@ REQUEST_AGE = timedelta(days=21)
 def rank(db: sqlite3.Connection, pr) -> int:
     """The rank of a PR among the open non-draft PRs of its author in its repository, from 1.
 
-    The order is of `in_order`.
+    `in_order` gives the order.
     """
     others = [p for p in author_prs(db, pr["repo"], pr["author"]) if p["number"] != pr["number"]]
     return ranks([*others, pr], orders(db))[pr["repo"], pr["number"]]
 
 
 def ranks(prs, orders: dict) -> dict[tuple[str, int], int]:
-    """The `rank` of each of `prs`, all the open PRs, by `(repo, number)`. `orders`: of `orders`."""
+    """The `rank` of each of `prs`, all the open PRs, by `(repo, number)`. `orders` is the result of
+    `order.orders`."""
     before, out = Counter(), {}
     for pr in in_order(prs, orders):
         author = pr["repo"], pr["author"].lower()

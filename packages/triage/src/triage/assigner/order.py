@@ -13,16 +13,20 @@ def orders(db: sqlite3.Connection) -> dict[tuple[str, str], sqlite3.Row]:
     return {(r["repo"], r["author"].lower()): r for r in db.execute("SELECT * FROM pr_order")}
 
 
+def is_placed(pr, order) -> bool:
+    """Whether a row of `orders` has the PR. A PR that became ready after the save has no place."""
+    return pr["number"] in store.loads(order["numbers"]) and pr["ready_at"] <= order["at"]
+
+
 def in_order(prs, orders: dict) -> list:
     """`prs` in the order of their ranks: those of the stored order of their author, then the
-    others, oldest `ready_at` first. A PR that became ready after the save is one of the others.
+    others, oldest `ready_at` first.
     """
 
     def key(pr) -> tuple:
         row = orders.get((pr["repo"], pr["author"].lower()))
         numbers = store.loads(row["numbers"]) if row else []
-        placed = pr["number"] in numbers and pr["ready_at"] <= row["at"]
-        place = numbers.index(pr["number"]) if placed else len(numbers)
+        place = numbers.index(pr["number"]) if row and is_placed(pr, row) else len(numbers)
         return place, pr["ready_at"], pr["number"]
 
     return sorted(prs, key=key)
