@@ -455,10 +455,14 @@ def folder_size(path: Path) -> int:
 
 
 def measure(db: sqlite3.Connection, cfg: Config) -> None:
-    """Store the sizes of the folders that `/status` shows. The walk is too slow for a request."""
-    sizes = folder_size(cfg.var / "git"), folder_size(cfg.var / "docs")
-    with store.write(db):
-        db.execute("UPDATE daemon SET git_bytes = ?, docs_bytes = ?", sizes)
+    """Store the sizes of the folders that `/status` shows. The walk is too slow for a request. An
+    error is only logged, and the old values stay."""
+    try:
+        sizes = folder_size(cfg.var / "git"), folder_size(cfg.var / "docs")
+        with store.write(db):
+            db.execute("UPDATE daemon SET git_bytes = ?, docs_bytes = ?", sizes)
+    except Exception as e:
+        log.warning("the sizes of the folders are not known: %r", e)
 
 
 def daemon(
@@ -522,12 +526,13 @@ def daemon(
                 activity.step("Read the Claude usage")
                 read_usage(False)
                 read_login(db)
-                measure(db, cfg)
                 # No run is in flight here. A run can stay `running` if the write of its end failed.
                 interrupt(db)
                 facts.refresh(db, cfg, client, store.now())
                 assigner.sync(db, cfg, store.now())
                 wake_push.set()
+                activity.step("Measure the folders")
+                measure(db, cfg)
             if "PRs" not in failed:
                 # The error can hold the output of the CLI: a repr, and no traceback.
                 with step("runs", "the runs stopped", trace=False):

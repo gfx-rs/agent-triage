@@ -98,7 +98,8 @@ def test_times():
     assert store.ts(NOW) == "2026-12-17T12:00:00Z"
     assert store.ts(NOW.astimezone(ZoneInfo("Asia/Tokyo"))) == "2026-12-17T12:00:00Z"
     assert store.parse("2026-12-17T12:00:00Z") == NOW
-    for text in ("2026-12-17", "2026-12-17T12:00:00", "2026-12-17T12:00+00:00Z", "x" * 20):
+    bad = ("2026-12-17", "2026-12-17T12:00:00", "2026-12-17T12:00+00:00Z", "x" * 20)
+    for text in (*bad, "2026-W01-1T12:00:00Z", "2026-12-17T120000.5Z"):
         with pytest.raises(ValueError):
             store.parse(text)
     with pytest.raises(ValueError):

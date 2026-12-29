@@ -184,7 +184,7 @@ def connect(path: Path) -> sqlite3.Connection:
     db.execute("PRAGMA journal_mode = WAL")
     db.execute("PRAGMA busy_timeout = 5000")
     db.execute("PRAGMA foreign_keys = ON")
-    # A new connection has an empty cache. With a map, it reads the file with no system calls.
+    # A new connection has an empty cache. With a map, it reads the file from the cache of the OS.
     db.execute(f"PRAGMA mmap_size = {2**30}")
     return db
 
@@ -341,7 +341,7 @@ def ts(dt: datetime) -> str:
 def parse(text: str) -> datetime:
     """Return the UTC time of a text of the form of `ts`. Raise `ValueError` for another form."""
     # `fromisoformat` is much faster than `strptime`, but takes other forms too.
-    if len(text) != 20 or text[10] != "T" or text[19] != "Z":
+    if len(text) != 20 or text[4] + text[7] + text[10] + text[13] + text[16] + text[19] != "--T::Z":
         raise ValueError(f"{text!r} is not a time")
     return datetime.fromisoformat(text)
 

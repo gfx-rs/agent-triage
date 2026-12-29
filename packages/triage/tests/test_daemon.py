@@ -940,6 +940,34 @@ def test_the_end_of_the_claude_login_stays_until_the_next_good_read(cfg, db, mon
     assert stored() is None
 
 
+def test_a_failed_measure_of_the_folders_does_not_stop_the_daemon(cfg, db, monkeypatch, caplog):
+    def sizes():
+        return tuple(db.execute("SELECT git_bytes, docs_bytes FROM daemon").fetchone())
+
+    def loop():
+        with pytest.raises(Stop):
+            daemon.daemon(db, cfg, None, "t", OFF, wake(stop), threading.Event())
+
+    def stop(seconds):
+        raise Stop
+
+    def fail(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(facts, "refresh", lambda *a: None)
+    monkeypatch.setattr(usage, "update", lambda db, last: None)
+    monkeypatch.setattr(claude, "login_ends", lambda: None)
+    monkeypatch.setattr(docs, "stale", lambda cfg, now: False)
+    loop()
+    # The docs folder of the tests can have files.
+    assert sizes()[0] == 0
+    before = sizes()
+    monkeypatch.setattr(daemon, "folder_size", fail)
+    loop()
+    assert sizes() == before and "PermissionError" in caplog.text
+    assert db.execute("SELECT failed FROM daemon").fetchone()[0] == "{}"
+
+
 def test_a_failed_check_in_does_not_stop_the_daemon(cfg, db, caplog):
     db.execute("DROP TABLE daemon")
     daemon.checker(db, cfg)("runs")
