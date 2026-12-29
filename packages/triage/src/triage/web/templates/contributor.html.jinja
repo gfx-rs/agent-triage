@@ -5,7 +5,7 @@
 {% block width %} narrow{% endblock %}
 {% block main %}
 {% set contributor = author.author_class == "contributor" %}
-{# A PR of the author. The place of a `ranked` one shows, with the buttons to move it if `move`. #}
+{# A PR of the author. The place of a `ranked` one shows, with the button and the handle to move it if `move`. #}
 {% macro pr_item(p, ranked=False, move=False) %}
 {% set ref = p.repo | short_repos ~ "#" ~ p.number %}
 <li{% if ranked %} class="ranked" data-number="{{ p.number }}"{% endif %}>
@@ -19,7 +19,8 @@
 </div>
 {% if move %}
 <div class="moves">
-{% for to, sign, name in (("top", "⤒", "to the top"), ("up", "↑", "up"), ("down", "↓", "down")) %}<button type="button" class="btn small" data-move="{{ to }}" title="Move {{ name }}" aria-label="Move {{ ref }} {{ name }}">{{ sign }}</button>{% endfor %}
+<button type="button" class="btn small top" title="Move to the top" aria-label="Move {{ ref }} to the top">⤒</button>
+<button type="button" class="btn small drag" title="Drag, or press ↑ or ↓" aria-label="Move {{ ref }} with the up and down keys"><svg viewBox="0 0 10 16" aria-hidden="true"><path d="M2 2h2v2H2zM6 2h2v2H6zM2 7h2v2H2zM6 7h2v2H6zM2 12h2v2H2zM6 12h2v2H6z"/></svg></button>
 </div>
 {% endif %}
 </li>

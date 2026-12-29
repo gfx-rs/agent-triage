@@ -2556,7 +2556,7 @@ def test_the_page_of_a_contributor(client, db, cfg):
     assert 'WebGPU bug · concurrency <span title="1">1.00</span>' in page
     assert page.count("Not classified") == 2
     assert page.index("PR 3") < page.index("Drafts") < page.index("PR 4")
-    for word in ("data-act", "data-move", "Order set"):
+    for word in ("data-act", "btn small drag", "Order set"):
         assert word not in page, word
     assert client.get("/contributor/nobody").status_code == 404
     # A PR that merged after the last read of the count of its author counts.
@@ -2576,7 +2576,7 @@ def test_the_page_of_a_maintainer_or_a_bot_has_no_order(client, github, db):
         owned(db, **over)
         page = page_of(client, name)
         assert "PR 3" in page and shown_order(client, name) == []
-        for word in ("data-move", "concurrency", "ranked"):
+        for word in ("btn small drag", "concurrency", "ranked"):
             assert word not in page, (name, word)
         assert ("merged" in page) == (merged is not None)
         assert ("https://github.com/renovate" in page) is False
@@ -2607,7 +2607,11 @@ def test_a_contributor_orders_their_prs(client, github, db, cfg):
         add_run(db, n)
     log_in(client, github, "carol")
     page = page_of(client)
-    assert page.count("data-move") == 9 and f'data-act="{ORDER}"' in page and RESET not in page
+    assert (
+        page.count("btn small drag") == page.count("btn small top") == 3
+        and f'data-act="{ORDER}"' in page
+        and RESET not in page
+    )
     assert post(client, ORDER, {"order": "3 1 2"}).json() == {"ok": True}
     assert shown_order(client) == [3, 1, 2]
     page = page_of(client)
@@ -2643,12 +2647,12 @@ def test_a_maintainer_orders_the_prs_of_others(client, github, db):
     # The account of a PR is not known until a read of its facts.
     db.execute("UPDATE pr SET author_id = NULL")
     log_in(client, github)
-    assert "data-move" in page_of(client)
+    assert "btn small drag" in page_of(client)
     assert post(client, ORDER, {"order": "2 1 3"}).json() == {"ok": True}
     assert f"Order set by {user('alice')}" in page_of(client)
     post(client, "/public-view/start")
     page = page_of(client)
-    assert 'data-act="/contributor' not in page and "data-move" not in page
+    assert 'data-act="/contributor' not in page and "btn small drag" not in page
     for url in (ORDER, RESET):
         assert post(client, url, {"order": "1 2 3"}).status_code == 404
     assert orders_in_audit(db) == [("alice", "[2, 1, 3]", None)]
@@ -2668,7 +2672,7 @@ def test_nobody_else_orders_the_prs_of_a_contributor(client, github, db):
     # A visitor has no CSRF token.
     assert client.post(ORDER, json={"order": "3 2 1"}).status_code == 404
     log_in(client, github, "dora")
-    assert "data-move" not in page_of(client) and "data-move" in page_of(client, "dora")
+    assert "btn small drag" not in page_of(client) and "btn small drag" in page_of(client, "dora")
     refused(404)
     other = "/contributor/dora/{}/order"
     refused(404, "9 8", [other.format("o/none")])
@@ -2679,7 +2683,7 @@ def test_nobody_else_orders_the_prs_of_a_contributor(client, github, db):
     # Another account took the login of `carol` after a rename.
     github.ids["carol"] = 7
     log_in(client, github, "carol")
-    assert "data-move" not in page_of(client)
+    assert "btn small drag" not in page_of(client)
     refused(404)
     assert orders_in_audit(db) == [] and not assigner.orders(db)
     # The account of `carol` has another login, and its PRs are still its own.

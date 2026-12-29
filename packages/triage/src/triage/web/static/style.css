@@ -1952,24 +1952,13 @@ ul.flags {
   font-size: 0.9rem;
 }
 
-/* A PR of an author: the rank, the PR, and the buttons that move it. */
+/* A PR of an author: the rank, the PR, and the button and the handle that move it. */
 .queue > li.ranked {
   grid-template-columns: 1.6rem minmax(0, 1fr) auto;
   column-gap: 0.5rem;
   align-items: center;
   counter-increment: rank;
   scroll-margin-top: 4rem;
-}
-
-@media (max-width: 720px) {
-  .queue > li.ranked {
-    grid-template-columns: 1.6rem minmax(0, 1fr);
-  }
-
-  .moves {
-    grid-column: 2;
-    justify-content: flex-end;
-  }
 }
 
 .queue > li.ranked::before {
@@ -1983,6 +1972,34 @@ ul.flags {
 .moves {
   display: flex;
   gap: 0.25rem;
+}
+
+/* A touch on the handle drags the row and does not scroll the page. */
+.drag {
+  cursor: grab;
+  touch-action: none;
+}
+
+.drag svg {
+  display: block;
+  width: 0.65rem;
+  height: 1.05rem;
+  margin: auto;
+  fill: currentcolor;
+}
+
+.queue > li.dragged {
+  background: var(--accent-soft);
+}
+
+.dragged .drag {
+  cursor: grabbing;
+}
+
+@media (max-width: 720px) {
+  .moves {
+    flex-direction: column;
+  }
 }
 
 .queue .priority {

@@ -33,7 +33,7 @@ document.querySelector("select[name=theme]")?.addEventListener("change", showThe
 dispatchButtons();
 changeButtons();
 writeForm();
-moveButtons();
+movable();
 closeBoxes();
 document.querySelector("[data-logout]")?.addEventListener("click", logout);
 document.querySelectorAll("[data-filter]").forEach(filter);
@@ -848,23 +848,85 @@ function writeForm(error = "") {
 }
 
 /**
- * Makes each `[data-move]` button move its row of a list up, down or to the top, and enables the
- * button that saves the order of the list.
+ * Makes the rows of a list with a `data-order` button movable: by a drag of the `.drag` handle, by
+ * the arrow keys on it, and to the top by the `.top` button. The `data-order` button is enabled while
+ * the order is not the one of the page load, and then the browser asks before it leaves the page.
+ * A move of a row moves its neighbor in the DOM, as a row that moves loses the focus and the pointer.
  */
-function moveButtons() {
-  document.addEventListener("click", (event) => {
-    const button = event.target.closest?.("[data-move]");
-    if (!button) return;
-    const row = button.closest("li");
-    const list = row.parentElement;
-    const to = button.dataset.move;
-    if (to === "top") list.prepend(row);
-    else if (to === "up") row.previousElementSibling?.before(row);
-    else row.nextElementSibling?.after(row);
-    document.querySelector(`[data-order="${CSS.escape(list.id)}"]`).disabled = false;
-    // A row that moves loses the focus.
-    button.focus({ preventScroll: true });
-    row.scrollIntoView({ block: "nearest" });
+function movable() {
+  const up = (row) => row.previousElementSibling && row.after(row.previousElementSibling);
+  const down = (row) => row.nextElementSibling && row.before(row.nextElementSibling);
+  const middle = (row) => {
+    const { top, height } = row.getBoundingClientRect();
+    return top + height / 2;
+  };
+  for (const save of document.querySelectorAll("[data-order]")) {
+    const list = document.getElementById(save.dataset.order);
+    const loaded = [...list.children];
+    const moved = () => (save.disabled = loaded.every((row, i) => row === list.children[i]));
+    let dragged = null;
+    let y = null;
+
+    // Moves the dragged row to the pointer.
+    function place() {
+      const { previousElementSibling: previous, nextElementSibling: next } = dragged;
+      if (previous && y < middle(previous)) up(dragged);
+      else if (next && y > middle(next)) down(dragged);
+      else return;
+      place();
+    }
+
+    // Runs for each frame of a drag, so that the page scrolls while the pointer stays at an edge.
+    function follow() {
+      if (!dragged) return;
+      const edge = 80;
+      if (y < edge) scrollBy(0, (y - edge) / 8);
+      if (y > innerHeight - edge) scrollBy(0, (y - innerHeight + edge) / 8);
+      place();
+      requestAnimationFrame(follow);
+    }
+
+    list.addEventListener("pointerdown", (event) => {
+      const handle = event.target.closest(".drag");
+      if (!handle || event.button || dragged) return;
+      handle.setPointerCapture(event.pointerId);
+      dragged = handle.closest("li");
+      dragged.classList.add("dragged");
+      y = null;
+      handle.onpointermove = (move) => {
+        const first = y === null;
+        y = move.clientY;
+        if (first) follow();
+      };
+      handle.onlostpointercapture = () => {
+        handle.onpointermove = handle.onlostpointercapture = null;
+        if (y !== null) place();
+        dragged.classList.remove("dragged");
+        dragged = null;
+        moved();
+      };
+    });
+    list.addEventListener("keydown", (event) => {
+      const move = { ArrowUp: up, ArrowDown: down }[event.key];
+      if (!move || !event.target.closest(".drag")) return;
+      event.preventDefault();
+      const row = event.target.closest("li");
+      move(row);
+      row.scrollIntoView({ block: "nearest" });
+      moved();
+    });
+    list.addEventListener("click", (event) => {
+      const button = event.target.closest(".top");
+      if (!button) return;
+      const row = button.closest("li");
+      list.prepend(row);
+      button.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+      moved();
+    });
+  }
+  addEventListener("beforeunload", (event) => {
+    if (document.querySelector("[data-order]:enabled")) event.preventDefault();
   });
 }
 
