@@ -32,8 +32,8 @@ the specs. After its first review, the PR can enter the **pool**: the PRs that w
 
 ![The states of a PR: pool, review requested, waiting for author, approved. The arrows are the actions that move it between them.](docs/allocation.svg)
 
-You review on GitHub, as always. The tool reads GitHub about every 10 minutes, except while Claude
-is reviewing PRs. Press **Refresh** to read it at once.
+You review on GitHub, as always. Your open pages with an "updated" time follow a few
+seconds later. If one does not, press **Refresh**.
 
 ### A PR is in your queue
 

@@ -10,11 +10,12 @@
 {% set labels = private.labels if private else pr.label_table %}
 {% set entry = private.entry if private else pr if pr.classified %}
 {% set phase = phase_badge(pr.phase, pr.reviewers) %}
-<p class="meta">{{ user(pr.author, pr.author_class) }} <span class="muted">({{ pr.author_class }}{% if pr.author_merged is not none %}, {{ pr.author_merged }} merged{% endif %})</span> · {{ "draft" if pr.draft else pr.state }} · {{ lines(pr.lines) }}{% if not pr.draft %} · ready {{ pr.ready_at | age }} ago{% endif %} · updated {{ pr.updated_at | age }} ago{% for x in pr.assignees %}{{ " · assigned to " if loop.first else ", " }}{{ user(x) }}{% endfor %}{% if entry %} · {{ entry.impact }} {{ entry.type }}{% endif %}{% if pr.text and pr.text.authorship %} · {{ pr.text.authorship }}{% endif %}{% if phase %} · {{ phase }}{% endif %}</p>
+<p class="meta"{% if private %} data-live="meta"{% endif %}>{{ user(pr.author, pr.author_class) }} <span class="muted">({{ pr.author_class }}{% if pr.author_merged is not none %}, {{ pr.author_merged }} merged{% endif %})</span> · {{ "draft" if pr.draft else pr.state }} · {{ lines(pr.lines) }}{% if not pr.draft %} · ready {{ pr.ready_at | age }} ago{% endif %} · updated {{ pr.updated_at | age }} ago{% for x in pr.assignees %}{{ " · assigned to " if loop.first else ", " }}{{ user(x) }}{% endfor %}{% if entry %} · {{ entry.impact }} {{ entry.type }}{% endif %}{% if pr.text and pr.text.authorship %} · {{ pr.text.authorship }}{% endif %}{% if phase %} · {{ phase }}{% endif %}</p>
 {% if said %}<p class="summary">{{ said.summary }}</p>{% endif %}
 {% if review %}<p>{% if review.outdated %}<span class="badge">Outdated</span> {% endif %}<code>{{ review.head[:10] }}</code></p>{% endif %}
 
 {% if private %}
+<div data-live="reviewers">
 {% set current = private.assignments | rejectattr("state", "equalto", "ended") | list %}
 {% set ended = private.assignments | selectattr("state", "equalto", "ended") | list %}
 {% if current or private.other_reviews or private.can_assign or private.blocked %}
@@ -46,6 +47,7 @@
 <span class="act-error" role="alert"></span>
 </div>
 {% endfor %}
+</div>
 {% if said and said.flags %}
 <div class="card">
 <ul class="flags">

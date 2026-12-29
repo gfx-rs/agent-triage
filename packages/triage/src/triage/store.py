@@ -84,6 +84,16 @@ CREATE TABLE IF NOT EXISTS refresh_request (
   ok INTEGER                       -- NULL until the refresh loop answers, then 0 or 1
 );
 
+CREATE TABLE IF NOT EXISTS pr_event (
+  -- A PR that a webhook names, until the refresh loop has read it. A new event of the PR replaces
+  -- the row with one of a new id.
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,        -- updated_at of the PR in the event
+  UNIQUE (repo, number)
+);
+
 CREATE TABLE IF NOT EXISTS request (
   repo TEXT NOT NULL,
   number INTEGER NOT NULL,
@@ -286,9 +296,13 @@ def _step_6(db: sqlite3.Connection) -> None:
             db.execute(f"ALTER TABLE daemon ADD COLUMN {name} INTEGER")
 
 
+def _step_7(db: sqlite3.Connection) -> None:
+    """`SCHEMA` makes the new table `pr_event`."""
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6]
+STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6, _step_7]
 
 
 def version(db: sqlite3.Connection) -> int:
@@ -402,6 +416,26 @@ def open_files(db: sqlite3.Connection, slug: str) -> list[dict]:
     query = "SELECT number, title, draft, author, files FROM pr WHERE repo = ? AND state = 'open'"
     rows = db.execute(query, (slug,)).fetchall()
     return [dict(r) | {"draft": bool(r["draft"]), "files": json.loads(r["files"])} for r in rows]
+
+
+def changes(db: sqlite3.Connection) -> str:
+    """Return a text that is another one after each change that an open page of the web UI shows: of
+    the facts of an open PR, of a run, and each change with an `audit` row."""
+    query = """SELECT count(*), sum(unixepoch(seen_at)),
+      (SELECT max(id) FROM audit),
+      (SELECT max(id) FROM run), (SELECT count(*) FROM run WHERE status = 'running')
+      FROM pr WHERE state = 'open'"""
+    return "-".join(str(x or 0) for x in tuple(db.execute(query).fetchone()))
+
+
+def add_pr_event(db: sqlite3.Connection, repo: str, number: int, updated_at: str) -> None:
+    """Ask the refresh loop to read a PR. A PR has one row, with a new id after each event and the
+    newest time."""
+    old = "SELECT updated_at FROM pr_event WHERE repo = :repo AND number = :number"
+    sql = f"""INSERT OR REPLACE INTO pr_event (repo, number, updated_at)
+      SELECT :repo, :number, max(:at, coalesce(({old}), ''))"""
+    with write(db):
+        db.execute(sql, {"repo": repo, "number": number, "at": updated_at})
 
 
 def requests(db: sqlite3.Connection) -> dict[tuple[str, int], sqlite3.Row]:

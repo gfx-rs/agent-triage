@@ -33,6 +33,7 @@ def test_scripts_come_only_from_the_static_file():
     assert re.findall(r"\bfetch\(([^,)]*)", script) == ["url", "url"]
     loads = set(re.findall(r"\bload\(([^)]*)\)", script))
     assert loads == {"url", "location.href", "`/activity?after=${after}`"}
+    assert re.findall(r"\bEventSource\(([^)]*)", script) == ['"/changes"']
     posts = set(re.findall(r"\bpost\(([^,)]*)", script))
     assert posts == {
         "url",

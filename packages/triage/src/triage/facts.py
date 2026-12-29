@@ -3,7 +3,8 @@
 import logging
 import re
 import sqlite3
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 
 from triage_mcp.github import login
 
@@ -45,6 +46,10 @@ COLUMNS = (
 COLOR = re.compile(r"[0-9A-Fa-f]{6}")
 # The failed PR reads of one repository that, with more than half failed, stop the poll.
 OUTAGE_ERRORS = 3
+# The most reads of a PR that GitHub gives in an older state than its webhook, one each second.
+READ_TRIES = 5
+# How long after its last change a PR gets one more read.
+SETTLED = timedelta(minutes=1)
 
 
 class Outage(RuntimeError):
@@ -55,6 +60,8 @@ UPSERT = (
     f"INSERT INTO pr ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})"
     " ON CONFLICT (repo, number) DO UPDATE SET "
     + ", ".join(f"{c} = excluded.{c}" for c in COLUMNS[2:])
+    # Two loops can read a PR at one time. The older facts must not win.
+    + " WHERE excluded.updated_at >= pr.updated_at"
 )
 
 
@@ -283,7 +290,7 @@ def _refresh_repo(
 ) -> tuple[int, int]:
     """Refresh the `pr` rows of one repository. Return the count of PR reads and of failed ones."""
     slug = repo.slug
-    query = "SELECT number, node_id, state, updated_at, additions FROM pr WHERE repo = ?"
+    query = "SELECT number, node_id, state, updated_at, seen_at, additions FROM pr WHERE repo = ?"
     rows = {r["number"]: r for r in db.execute(query, (slug,))}
     activity.step(f"List the open PRs of {slug}", unit="PR")
     listed = github.open_prs(client, slug)
@@ -294,6 +301,8 @@ def _refresh_repo(
         or old["updated_at"] != item["updatedAt"]
         or old["state"] != "open"
         or old["additions"] is None
+        # A second change in the same second does not change `updatedAt`.
+        or store.parse(old["seen_at"]) - store.parse(old["updated_at"]) < SETTLED
     ]
     changed = {item["number"] for item in stale}
     same = [(store.ts(now), slug, x["number"]) for x in listed if x["number"] not in changed]
@@ -382,3 +391,32 @@ def refresh_pr(
         return False
     _write(db, client, slug, row(cfg, cfg.repo(slug), node, viewer, store.now()), {})
     return True
+
+
+def refresh_event(
+    db: sqlite3.Connection, cfg: Config, client: github.Client, event: sqlite3.Row, viewer: str
+) -> None:
+    """Refresh the `pr` row of a `pr_event`, with one request to GitHub if the PR has a row.
+
+    Just after a webhook, GitHub can still give the old state of the PR: read again until it is as
+    new as the event. Raise `ValueError` if it is not after `READ_TRIES` reads. The merged count of
+    the author stays.
+    """
+    slug, number = event["repo"], event["number"]
+    for i in range(READ_TRIES):
+        if i:
+            time.sleep(1)
+        now = store.now()
+        node = github.pr_facts(client, slug, number)
+        if node is None:
+            return
+        if node["updatedAt"] >= event["updated_at"]:
+            break
+    else:
+        raise ValueError(f"GitHub gives facts that are older than {event['updated_at']}")
+    values = row(cfg, cfg.repo(slug), node, viewer, now)
+    query = "SELECT author_merged FROM pr WHERE repo = ? AND number = ?"
+    old = db.execute(query, (slug, number)).fetchone()
+    known = old and old["author_merged"] is not None
+    merged = {values["author"].casefold(): old["author_merged"]} if known else {}
+    _write(db, client, slug, values, merged)

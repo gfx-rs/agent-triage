@@ -93,7 +93,8 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Maintainer routes give 404 to others; the account ID checked at each request | `triage.web.app.guard` | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id` |
 | An API token opens only the `/api/` routes, and one that is not valid gets 401, not the public view | `triage.web.app.guard` | `test_web::test_the_api_gives_the_private_part_to_a_maintainer_only` |
 | Escaping, CSP and script rules; links hold no model text but a checked path | `triage.web.app`, `static/app.js` | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_a_finding_links_to_its_code`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file` |
-| CSRF token header and JSON body on each POST | `triage.web.app` | `test_web::test_post_without_csrf_fails` |
+| CSRF token header and JSON body on each POST but `/webhook` | `triage.web.app` | `test_web::test_post_without_csrf_fails` |
+| A webhook needs the signature of GitHub, and gives only the number and the time of a PR to read: its content is not used | `triage.web.app.webhook`, `signed` | `test_web::test_the_signature_of_a_webhook`, `test_web::test_only_a_signed_webhook_is_taken`, `test_web::test_a_webhook_asks_for_a_read_of_its_pr` |
 | The `usage` row holds no account data | `triage.usage.parse` | (triage) `test_usage::test_update_stores_the_read_without_the_account`, `test_usage::test_report_stores_the_usage_of_a_run` |
 | Only `--dev-login` turns dev login on, with a login of `[[reviewer]]` | `triage.cli.main`, `triage.web.app.create_app` | `test_cli::test_no_variable_turns_dev_login_on`, `test_web::test_dev_login_startup_refusals` |
 | Dispatches are replayable | `triage.assigner.dispatch` | `test_dispatch::test_replay_gives_the_same_picks`, `test_replay_uses_the_stored_shares` |
@@ -182,8 +183,17 @@ runs.
   sleep until `poll_minutes` or a wake. A failure is logged. After a failed refresh, the steps that
   need its facts wait for the next loop. A failure of the runs does not stop the dispatches.
 - The push loop runs after each sync and each change of a maintainer, so it does not wait for runs.
-- The refresh loop answers "Refresh" with a read of the PR facts and a sync. It does not wait for
-  runs either.
+- The refresh loop answers "Refresh" with a read of the PR facts and a sync, and a webhook with a
+  read of its one PR and a sync. It does not wait for runs either.
+- **A webhook**: GitHub sends the events of PRs and reviews to `POST /webhook`, which adds a
+  `pr_event` row for the refresh loop. GitHub can give older facts for a short time after an event,
+  so the loop reads until they are as new as the event. GitHub does not send a lost webhook again:
+  the next poll reads what it missed. Its times have no parts of a second, so a poll also reads each
+  PR again whose last read was less than a minute after its last change. A new commit gets its model
+  run at the next poll.
+- **Live pages**: a page of a maintainer that shows an "updated" time listens to `GET /changes`,
+  which sends an event when the data of the pages changed (`store.changes`). The page then loads
+  itself again and takes over its live regions and the rows of the PR list.
 - The daemon checks in at each step. The header shows what each loop does now. It warns if a check-in
   is late, if a step of the daemon fails, and from 7 days before the Claude login ends. Of that login,
   only the end is stored, never the account.
@@ -511,10 +521,14 @@ or secondary content is in a closed `<details>`.
   token is dropped after one read. A user whose account ID is in `[[reviewer]]` is a maintainer: a
   login can change hands after a rename. Each request checks it. All others get the public view, and
   404 on a maintainer route.
-- The session is a signed cookie that ends `session_hours` after the login.
+- The session is a signed cookie that ends `session_hours` after the login. An open `/changes` stream
+  can go on for 10 minutes after that. It holds only counts.
+- `/webhook` has no limit for each address, as GitHub sends from many. It reads 4 bodies at a time,
+  each for at most 5 seconds. Someone who keeps these busy delays the webhooks: the PRs then change
+  at each poll.
 - Dev login needs the flag `--dev-login`. No variable or config key turns it on.
-- Each POST needs the CSRF token in a header and a JSON body, which no other site can send without a
-  CORS preflight.
+- Each POST but `/webhook` needs the CSRF token in a header and a JSON body, which no other site can
+  send without a CORS preflight.
 - Model text is escaped plain text, never markdown. It makes a link only in two cases, from checked
   parts: an issue or PR of a config repository, and the place of a finding.
 - Scripts come only from `static/app.js`, which uses `textContent`. The CSP allows no inline script.

@@ -85,12 +85,20 @@ def run_push(
 
 
 def run_refresh(cfg: Config, client: github.Client, wake_push: threading.Event) -> None:
-    """Loop on its own database connection: answer the `refresh_request` rows of the web UI with a
-    read of the PR facts and a sync. An error is logged. Return when `claude.STOP` is set."""
+    """Loop on its own database connection: read the PR of each `pr_event` row, and answer the
+    `refresh_request` rows of the web UI with a read of the PR facts, each with a sync. An error is
+    logged. Return when `claude.STOP` is set."""
     with contextlib.closing(store.connect(store.path(cfg))) as db:
         wait = WATCH_SECONDS
         while not claude.STOP.wait(wait):
             try:
+                if events := db.execute("SELECT * FROM pr_event ORDER BY id").fetchall():
+                    _read_events(db, cfg, client, events)
+                    with store.write(db):
+                        # An event that came during the read has another id.
+                        ids = [(e["id"],) for e in events]
+                        db.executemany("DELETE FROM pr_event WHERE id = ?", ids)
+                    wake_push.set()
                 query = "SELECT max(id) FROM refresh_request WHERE ok IS NULL"
                 if (last := db.execute(query).fetchone()[0]) is not None:
                     ok = _refresh(db, cfg, client)
@@ -101,6 +109,27 @@ def run_refresh(cfg: Config, client: github.Client, wake_push: threading.Event) 
             except Exception:
                 log.exception("the refresh loop failed")
                 wait = WATCH_RETRY
+
+
+def _read_events(
+    db: sqlite3.Connection, cfg: Config, client: github.Client, events: list[sqlite3.Row]
+) -> None:
+    """Read the PR of each event, then sync the assignments. An error is logged: the next poll reads
+    the PR, as its `updated_at` is another one."""
+    with activity.loop("Refresh"):
+        activity.step("Read the PRs of webhooks", len(events), unit="PR")
+        try:
+            viewer = github.viewer(client)
+            for event in events:
+                with github.of_one_pr(event["repo"], event["number"], "facts read"):
+                    facts.refresh_event(db, cfg, client, event, viewer)
+                    log.info("%s#%d: read after a webhook", event["repo"], event["number"])
+                activity.advance()
+            assigner.sync(db, cfg, store.now())
+        except claude.Stopped:
+            pass
+        except Exception:
+            log.exception("the read of the PRs of webhooks stopped")
 
 
 def _refresh(db: sqlite3.Connection, cfg: Config, client: github.Client) -> bool:

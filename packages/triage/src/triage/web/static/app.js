@@ -123,15 +123,16 @@ function labelColors(root) {
  * shows the count of the rows shown. `target` is a table, or an element with one table in each
  * child: the `<h2>` of the child then counts as text of its rows. A table or child with no row shown
  * hides. `data-filter` names the rows. If rows have a `data-state`, a select also hides each row of
- * another state.
+ * another state. A `rows` event of `target` tells that its rows changed.
  */
 function filter(target) {
   const outer = target.closest(".scroll") || target;
   const parts = target.matches("table") ? [outer] : [...target.children];
-  const items = parts.flatMap((part) => {
-    const name = part.querySelector("h2")?.textContent ?? "";
-    return [...part.querySelectorAll("tbody tr")].map((row) => ({ part, name, row }));
-  });
+  const rows = () =>
+    parts.flatMap((part) => {
+      const name = part.querySelector("h2")?.textContent ?? "";
+      return [...part.querySelectorAll("tbody tr")].map((row) => ({ part, name, row }));
+    });
   const box = document.createElement("div");
   box.className = "filter";
   const input = document.createElement("input");
@@ -142,7 +143,7 @@ function filter(target) {
   count.className = "muted";
   count.setAttribute("aria-live", "polite");
   box.append(input);
-  const states = [...new Set(items.map(({ row }) => row.dataset.state).filter(Boolean))];
+  const states = [...new Set(rows().map(({ row }) => row.dataset.state).filter(Boolean))];
   const state = document.createElement("select");
   state.setAttribute("aria-label", "State");
   for (const value of ["", ...states.sort()]) state.add(new Option(value || "All states", value));
@@ -154,6 +155,7 @@ function filter(target) {
   outer.before(box, none);
   const update = () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const items = rows();
     for (const { name, row } of items) {
       const text = `${name} ${row.textContent}`.toLowerCase();
       const other = state.value && row.dataset.state !== state.value;
@@ -166,6 +168,7 @@ function filter(target) {
   };
   input.addEventListener("input", update);
   state.addEventListener("change", update);
+  target.addEventListener("rows", update);
   update();
 }
 
@@ -217,12 +220,12 @@ function slashKey(event) {
 }
 
 /**
- * Fetches the page again every `LIVE_EVERY` ms while the tab is visible, and puts each
- * `[data-live]` region of the new page in place of the region of the same name. `#updated` shows
- * the time of the load or of the last fetch that updated all regions. After an error it says "not
- * live", and the next fetch tries again, but not after a 4xx answer or a new page that lacks a region
- * (for example a PR page after the session ended). Gives a function that updates now, or nothing if
- * the page has no live region.
+ * While the tab is visible, fetches the page again when `/changes` names another state than the
+ * `data-changes` of the page, and every `LIVE_EVERY` ms. Takes over the `[data-live]` regions and the
+ * `[data-rows]` tables; one in use waits for the next fetch. `#updated` shows when all were last
+ * updated. After an error it says "not live" and tries again, but not after a 4xx answer or a new
+ * page that lacks a region, such as a PR page after the session ended. Gives a function that updates
+ * now, or nothing if the page has no live region.
  */
 function live() {
   const mark = document.getElementById("updated");
@@ -231,14 +234,31 @@ function live() {
   let updated = clock();
   let timer = 0;
   let busy = false;
+  let again = false;
   let stopped = false;
   let last = Date.now();
+  let known = document.body.dataset.changes;
+  let events = null;
   show();
   next();
+  listen();
   document.addEventListener("visibilitychange", () => {
+    listen();
     if (!document.hidden && Date.now() - last >= LIVE_EVERY) update();
   });
   return update;
+
+  // The first event comes at once, so a tab that shows again gets what changed in the meantime. A
+  // hidden tab has no stream: over HTTP/1.1, a browser has few connections for all tabs of a site.
+  function listen() {
+    if (document.hidden || stopped) {
+      events?.close();
+      events = null;
+    } else if (!events || events.readyState === EventSource.CLOSED) {
+      events = new EventSource("/changes");
+      events.onmessage = (event) => event.data !== known && update();
+    }
+  }
 
   // One timer at a time: each update sets the next one when it ends.
   function next() {
@@ -254,14 +274,18 @@ function live() {
 
   function stop(reason) {
     stopped = true;
+    listen();
     show(`Updates stopped: ${reason}. Load the page again.`);
   }
 
   async function update() {
+    again = busy;
     if (busy || stopped) return;
     busy = true;
     if (!document.hidden) await refresh();
     busy = false;
+    if (again) return update();
+    listen();
     next();
   }
 
@@ -278,19 +302,64 @@ function live() {
       page.querySelector(`[data-live="${CSS.escape(region.dataset.live)}"]`),
     ]);
     if (pairs.some(([, fresh]) => !fresh)) return stop("the page changed");
-    let all = true;
+    known = page.body.dataset.changes;
+    let all = updateRows(page);
     for (const [region, fresh] of pairs) {
       if (inUse(region)) {
         all = false;
         continue;
       }
-      region.replaceWith(fresh);
+      swap(region, fresh);
       localTimes(fresh);
       labelColors(fresh);
     }
     if (all) updated = clock();
     show();
   }
+}
+
+/** Puts `fresh` in place of `old`. A link or button that both have keeps the focus. */
+function swap(old, fresh) {
+  const focus = old.contains(document.activeElement) ? document.activeElement : null;
+  old.replaceWith(fresh);
+  if (!focus) return;
+  const same = (x) =>
+    x.href === focus.href &&
+    x.dataset.act === focus.dataset.act &&
+    x.dataset.dispatch === focus.dataset.dispatch &&
+    (x.href || x.textContent === focus.textContent);
+  const twin = [...fresh.querySelectorAll(focus.localName)].find(same);
+  twin?.focus({ preventScroll: true });
+}
+
+/**
+ * Makes the rows of each `[data-rows]` table those of the same table of `page`. A row that stays, by
+ * its `data-key`, gets only the cells that changed, so the filter, the order and the avatars stay.
+ * Gives false if a row in use stays as it is.
+ */
+function updateRows(page) {
+  let all = true;
+  const old = new Map(
+    [...document.querySelectorAll("[data-rows] > tr")].map((row) => [row.dataset.key, row]),
+  );
+  for (const body of document.querySelectorAll("[data-rows]")) {
+    const fresh = page.querySelector(`[data-rows="${CSS.escape(body.dataset.rows)}"]`);
+    localTimes(fresh);
+    labelColors(fresh);
+    [...fresh.rows].forEach((row, i) => {
+      const mine = old.get(row.dataset.key);
+      if (mine?.parentNode !== body) return body.insertBefore(row, body.rows[i] ?? null);
+      old.delete(row.dataset.key);
+      if (inUse(mine)) return (all = false);
+      if (row.dataset.state !== undefined) mine.dataset.state = row.dataset.state;
+      [...row.cells].forEach((cell, n) => {
+        if (!mine.cells[n].isEqualNode(cell)) swap(mine.cells[n], cell);
+      });
+    });
+  }
+  for (const row of old.values()) row.remove();
+  document.querySelector("[data-filter]")?.dispatchEvent(new Event("rows"));
+  return all;
 }
 
 /**
@@ -379,14 +448,19 @@ function logFilter(log) {
   return hide;
 }
 
-/** True if the user works in `region`: it has the focus, an open `<details>`, selected text, or a
-    change that waits for its second click or its answer, or that failed. */
+/** True if the user works in `region`: it has the focus in a field, a pressed button, an open
+    `<details>`, a choice that is not sent, selected text, or a change that waits for its second click
+    or its answer, or that failed. The focus stays on a link after a click on it, so it does not
+    count. */
 function inUse(region) {
   const selection = getSelection();
+  const focus = document.activeElement;
+  const chosen = (x) => x.value !== (x.querySelector("[selected]") ?? x.options[0])?.value;
   return (
-    region.contains(document.activeElement) ||
+    (region.contains(focus) && !focus.matches("a, button")) ||
+    [...region.querySelectorAll("select:not(details select)")].some(chosen) ||
     region.querySelector(
-      "details[open], button.confirm, [data-act]:disabled, .act-error:not(:empty)",
+      "details[open], a:active, button:active, button.confirm, [data-act]:disabled, .act-error:not(:empty)",
     ) !== null ||
     (!selection.isCollapsed && selection.containsNode(region, true))
   );

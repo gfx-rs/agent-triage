@@ -71,8 +71,8 @@ and with new other secrets.
    ```
 
 4. Put the secrets in `/etc/triage`, each file with the mode 0600. See
-   [GitHub App](../DEVELOPMENT.md#github-app) for how to make the app. Its callback URL is
-   `<TRIAGE_BASE_URL>/auth/callback`.
+   [GitHub App](../DEVELOPMENT.md#github-app) for how to make the app, with its callback URL and its
+   webhook.
 
    `web.env`:
 
@@ -81,6 +81,8 @@ and with new other secrets.
    TRIAGE_OAUTH_CLIENT_ID=<client id of the app>
    TRIAGE_OAUTH_CLIENT_SECRET=<client secret of the app>
    TRIAGE_SESSION_SECRET=<output of: openssl rand -hex 32>
+   # The same as in the webhook settings of the app.
+   TRIAGE_WEBHOOK_SECRET=<output of: openssl rand -hex 32, not the one above>
    # Shows that the worker can write to GitHub.
    TRIAGE_APP_CLIENT_ID=<client id of the app>
    ```
@@ -303,6 +305,7 @@ next model run. The warning goes away in the next loop of the daemon.
 | `app-key.pem`                | Delete the key in the settings of the GitHub App. Make a new one.                                                                          |
 | `TRIAGE_OAUTH_CLIENT_SECRET` | The same, for the client secret.                                                                                                           |
 | `TRIAGE_SESSION_SECRET`      | Set a new one. This ends all sessions.                                                                                                     |
+| `TRIAGE_WEBHOOK_SECRET`      | Set a new one, here and in the webhook settings of the GitHub App.                                                                          |
 | An API token                 | Delete it at `/me`.                                                                                                                        |
 | The B2 key                   | Delete it in B2. Make a new one.                                                                                                           |
 | `RESTIC_PASSWORD`            | `restic key passwd`, then change `backup.env` and your password manager. A person with the old password and the files can still read them. |

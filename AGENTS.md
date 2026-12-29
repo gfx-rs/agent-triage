@@ -46,9 +46,9 @@ Run these at the root of the repository.
   its list; a secret never does.
 - `triage.assigner` has no network: no GitHub, no model, the database only.
 - `triage.web` starts no model run, reads no PR from GitHub and gets no GitHub token: it can only
-  request a run, with a `request` row, and a read of the PRs, with a `refresh_request` row. It meets
-  the loops only in the database: `service.run_watch` wakes them for each new `audit` row. It
-  imports nothing of the overseer.
+  request a run, with a `request` row, a read of the PRs, with a `refresh_request` row, and a read
+  of one PR, with a `pr_event` row. It meets the loops only in the database: `service.run_watch`
+  wakes them for each new `audit` row. It imports nothing of the overseer.
 - Long work in a loop names its parts with `activity.step` and counts with `activity.advance`, so
   that the header shows its progress.
 - Public pages get PR data only through `triage.web.views.public_pr`, and queues only through

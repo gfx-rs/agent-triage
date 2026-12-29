@@ -36,6 +36,7 @@ from .web.app import create_app
 SECRETS = (
     "TRIAGE_APP_KEY",
     "TRIAGE_OAUTH_CLIENT_SECRET",
+    "TRIAGE_WEBHOOK_SECRET",
     "TRIAGE_SESSION_SECRET",
     claude.LOGIN_VARIABLE,
 )

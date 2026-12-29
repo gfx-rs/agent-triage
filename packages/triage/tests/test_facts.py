@@ -210,7 +210,8 @@ def listed(number, updated):
 
 def test_refresh(cfg, db, monkeypatch):
     monkeypatch.setattr(github, "FACTS_BATCH", 2)
-    add_pr(db, 1, updated_at="u1", title="old", additions=0)
+    at = {"updated_at": "2026-12-16T03:00:00Z", "seen_at": "2026-12-16T03:01:00Z"}
+    add_pr(db, 1, title="old", additions=0, **at)
     add_pr(db, 2, updated_at="u0", additions=0)
     add_pr(db, 3)
     # The `updatedAt` of #4 did not change, but it has no `additions`.
@@ -219,7 +220,7 @@ def test_refresh(cfg, db, monkeypatch):
     add_pr(db, 8)
     client = Routes(
         listed=[
-            listed(1, "u1"),
+            listed(1, at["updated_at"]),
             listed(2, "u2"),
             listed(4, "u4"),
             listed(5, "u5"),
@@ -263,6 +264,18 @@ def test_refresh(cfg, db, monkeypatch):
     # The merged count of an author is read once per poll, and never for a bot.
     assert [rows[n]["author_merged"] for n in (2, 4, 5)] == [2, 7, None]
     assert rows[5]["author_class"] == "bot" and rows[2]["updated_at"] == "u2"
+
+
+def test_a_refresh_reads_a_pr_again_that_was_read_just_after_its_change(cfg, db):
+    at = "2026-12-16T03:00:00Z"
+    add_pr(db, 1, title="old", additions=0, updated_at=at, seen_at="2026-12-16T03:00:59Z")
+    client = Routes(
+        [listed(1, at)], {1: facts_node(1, updatedAt=at, title="new")}, {}, {"alice": 1}
+    )
+    for reads in (1, 1):
+        facts.refresh(db, cfg, client, NOW)
+        assert [q for q, v in client.calls].count(github.FACTS_BY_ID) == reads
+    assert db.execute("SELECT title FROM pr").fetchone()[0] == "new"
 
 
 def test_the_progress_of_a_refresh(cfg, db, monkeypatch, caplog):
@@ -335,6 +348,50 @@ def test_refresh_pr(cfg, db):
     assert facts.refresh_pr(db, cfg, client, SLUG, 9)
     assert db.execute("SELECT author_merged FROM pr WHERE number = 9").fetchone()[0] == 2
     assert not facts.refresh_pr(db, cfg, client, SLUG, 10)
+
+
+def event(db, n, at):
+    db.execute("DELETE FROM pr_event")
+    store.add_pr_event(db, SLUG, n, at)
+    return db.execute("SELECT * FROM pr_event WHERE number = ?", (n,)).fetchone()
+
+
+def test_refresh_event_reads_the_pr_until_it_is_as_new(cfg, db, monkeypatch):
+    waits = []
+    monkeypatch.setattr(facts.time, "sleep", waits.append)
+    old, new = "2026-12-16T03:00:00Z", "2026-12-16T04:00:00Z"
+    nodes = [facts_node(9), facts_node(9, updatedAt=new, title="New")]
+    calls = []
+
+    class Client:
+        def run(self, query, **v):
+            calls.append(query)
+            node = nodes.pop(0) if len(nodes) > 1 else nodes[0]
+            return {"repository": {"pullRequest": node}}
+
+    def read(n, at):
+        calls.clear()
+        facts.refresh_event(db, cfg, Client(), event(db, n, at), VIEWER)
+        query = "SELECT title, updated_at, author_merged FROM pr WHERE number = 9"
+        return tuple(db.execute(query).fetchone())
+
+    add_pr(db, 9, author="alice", author_merged=7, updated_at=old)
+    # One request for each read, as the merged count of the author is known.
+    assert read(9, new) == ("New", new, 7)
+    assert waits == [1] and calls == [github.FACTS] * 2
+    # GitHub never gives the state of the event: `seen_at` must not say that the facts are of now.
+    waits.clear()
+    seen = "SELECT seen_at FROM pr WHERE number = 9"
+    db.execute("UPDATE pr SET seen_at = 'x'")
+    with pytest.raises(ValueError, match="older than 2026-12-16T05"):
+        read(9, "2026-12-16T05:00:00Z")
+    assert len(waits) == facts.READ_TRIES - 1 and db.execute(seen).fetchone()[0] == "x"
+    # Older facts do not replace the row that another loop wrote.
+    nodes[:] = [facts_node(9, title="Old")]
+    assert read(9, old) == ("New", new, 7)
+    nodes[:] = [None]
+    facts.refresh_event(db, cfg, Client(), event(db, 10, new), VIEWER)
+    assert db.execute("SELECT count(*) FROM pr").fetchone()[0] == 1
 
 
 class Failing(Routes):

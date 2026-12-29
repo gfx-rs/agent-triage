@@ -207,6 +207,8 @@ the schema of the copy, see [Traps](#traps).
 - The table "Safety moats" of `DESIGN.md` names tests. If you rename one, change the table.
 - `packages/triage/tests/web/test_moats.py` lists each `fetch`, `load` and `post` of `app.js`. A new
   one fails the test until it is in the list.
+- No test runs `app.js`. After a change of it, look at `/`, `/queue` and a PR page in a browser while
+  a second tab changes something.
 
 ## Reference
 
@@ -238,6 +240,7 @@ the Claude usage from it, even between the runs. Without it, the usage comes fro
 | `TRIAGE_SESSION_SECRET`      | `serve`, `web`: the key of the session cookie, 32 characters or more.                                  |
 | `TRIAGE_OAUTH_CLIENT_SECRET` | `serve`, `web`: a client secret of the GitHub App or OAuth App.                                        |
 | `TRIAGE_OAUTH_CLIENT_ID`     | `serve`, `web`: replaces `web.github_client_id` of the config.                                         |
+| `TRIAGE_WEBHOOK_SECRET`      | `serve`, `web`: the secret of the webhook, 32 characters or more. Without it, no webhook is taken.     |
 | `TRIAGE_BASE_URL`            | `serve`, `web`: replaces `web.base_url` of the config.                                                 |
 
 With `--dev-login`, `serve` and `web` need no session secret and no client secret.
@@ -249,7 +252,10 @@ One GitHub App gives the service its tokens and the web UI its login.
 1. Create the app (Developer settings, GitHub Apps) in the settings of the organization that owns
    the repositories. If you create it in your own settings, select "Any account", or you cannot
    install it on the organization.
-   - Callback URL: `<base url of the web UI>/auth/callback`. Webhook: not active.
+   - Callback URL: `<base url of the web UI>/auth/callback`.
+   - Webhook: active on a server, with the URL `<base url of the web UI>/webhook`, the secret
+     `TRIAGE_WEBHOOK_SECRET`, and the events "Pull request" and "Pull request review". GitHub cannot
+     reach a local service: there, the PRs change at each poll and with "Refresh".
    - Repository permissions: Issues and Pull requests "Read and write"; Actions, Checks, Commit
      statuses and Contents "Read-only". No other permissions.
 2. Generate a private key, and make the file readable only by the user of the service (`chmod 600`).

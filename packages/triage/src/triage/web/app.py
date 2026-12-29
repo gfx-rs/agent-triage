@@ -1,12 +1,15 @@
 """The web UI: the app factory and the route table with the access of each route.
 
 No handler starts a model run or reads a PR from GitHub: "Triage now" writes a `request` row for the
-daemon loop, and "Refresh" a `refresh_request` row for the refresh loop. The only network calls are
-the two OAuth calls.
+daemon loop, and "Refresh" and a webhook a row for the refresh loop. The only network calls are the
+two OAuth calls.
 """
 
+import asyncio
 import contextlib
 import functools
+import hashlib
+import hmac
 import ipaddress
 import json
 import re
@@ -28,13 +31,14 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import (
     HTMLResponse,
     JSONResponse,
     PlainTextResponse,
     RedirectResponse,
     Response,
+    StreamingResponse,
 )
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
@@ -61,6 +65,17 @@ OAUTH_PATHS = ("/login", "/auth/callback")
 # The routes that answer JSON, also for an error, and that take an API token.
 API = "/api/"
 MAX_BODY_BYTES = 16 * 1024
+# The events of the GitHub App that change the PR facts, and the largest payload. The text of a PR
+# has at most 65,536 characters, and an edit has it two times.
+WEBHOOK_EVENTS = ("pull_request", "pull_request_review")
+MAX_WEBHOOK_BYTES = 2 * 1024 * 1024
+# How many webhooks are read at a time, and the seconds for each.
+WEBHOOK_READS, WEBHOOK_SECONDS = 4, 5
+# The seconds between two looks of `/changes` at the database, between two signs of life, and until
+# the browser must connect again, so that a stream ends after its session.
+CHANGES_SECONDS = 0.25
+CHANGES_PING = 15
+CHANGES_END = 600
 # The longest wait of "Refresh" for the refresh loop.
 REFRESH_SECONDS = 60
 # Path ids above this get 404. It is a round number below 2^63 - 1, the largest SQLite integer.
@@ -102,6 +117,8 @@ class Page:
     maintainer: str | None
     """The login as `[[reviewer]]` spells it, if the user is a maintainer."""
     body: dict[str, str]
+    changes: str = ""
+    """`store.changes` before the handler read anything, for a page of a maintainer."""
 
     def render(self, template: str, status: int = 200, **data) -> HTMLResponse:
         if self.maintainer:
@@ -114,6 +131,7 @@ class Page:
             data["loops"] = activity.stored_loops(self.db)
             data["lines_kept"] = activity.stored_lines(self.db)
             data["look"] = len(assigner.needs_look(self.db, self.cfg, now))
+            data["changes"] = self.changes
         else:
             zone = "UTC"
         return render(
@@ -364,6 +382,16 @@ def client_key(host: str) -> str:
     return host
 
 
+async def read_bytes(request: Request, limit: int) -> bytes | None:
+    """The body, or None if it has more than `limit` bytes."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            return None
+    return bytes(body)
+
+
 async def read_body(request: Request) -> dict[str, str] | None:
     """The JSON object of the body, or None if it is not an object of text values.
 
@@ -372,11 +400,9 @@ async def read_body(request: Request) -> dict[str, str] | None:
     kind = request.headers.get("content-type", "").split(";")[0].strip()
     if kind != "application/json":
         return None
-    body = b""
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_BODY_BYTES:
-            return None
+    body = await read_bytes(request, MAX_BODY_BYTES)
+    if body is None:
+        return None
     try:
         data = json.loads(body)
     except (ValueError, RecursionError):
@@ -448,11 +474,9 @@ def guard(handler, who: str):
                 return JSONResponse({"errors": {"request": "Load the page again."}}, 403)
 
         def call() -> Response:
-            db = store.connect(state.db_path)
-            try:
-                return handler(Page(request, db, state.cfg, login, maintainer, body))
-            finally:
-                db.close()
+            with contextlib.closing(store.connect(state.db_path)) as db:
+                changes = store.changes(db) if maintainer and request.method == "GET" else ""
+                return handler(Page(request, db, state.cfg, login, maintainer, body, changes))
 
         response = await run_in_threadpool(call)
         response.headers["Cache-Control"] = "no-store"
@@ -820,6 +844,83 @@ def healthz(page: Page) -> Response:
     return PlainTextResponse("ok" if ok else "not healthy", 200 if ok else 503)
 
 
+def changes(page: Page) -> Response:
+    """Events that each have `store.changes`: one at the start, then one after each change."""
+    return StreamingResponse(_changes(page.request.app.state), media_type="text/event-stream")
+
+
+async def _changes(state):
+    # On the event loop: each read is short, and a reader never waits in WAL mode.
+    with contextlib.closing(store.connect(state.db_path)) as db:
+        start = alive = time.monotonic()
+        commits = sent = None
+        while True:
+            # Another value after each commit of another connection.
+            if (seen := db.execute("PRAGMA data_version").fetchone()[0]) != commits:
+                commits = seen
+                if (found := store.changes(db)) != sent:
+                    sent, alive = found, time.monotonic()
+                    yield f"data: {found}\n\n"
+            if time.monotonic() - alive >= CHANGES_PING:
+                alive = time.monotonic()
+                yield ":\n\n"
+            if state.stop.is_set() or time.monotonic() - start >= CHANGES_END:
+                return
+            await asyncio.sleep(CHANGES_SECONDS)
+
+
+async def webhook(request: Request) -> Response:
+    """Take a webhook of the GitHub App: ask the refresh loop to read the PR that it names.
+
+    Only the signature gives access. Of the payload, only the repository, and the number, the state
+    and the time of the PR count.
+    """
+    state = request.app.state
+    signature = request.headers.get("x-hub-signature-256", "")
+    refused = PlainTextResponse("The signature is not valid.", 401)
+    if not state.webhook_secret or not signature:
+        return refused
+    try:
+        # Everyone can send a body, so only a few are in memory at a time.
+        async with state.webhook_reads, asyncio.timeout(WEBHOOK_SECONDS):
+            body = await read_bytes(request, MAX_WEBHOOK_BYTES)
+    except (ClientDisconnect, TimeoutError):
+        return PlainTextResponse("The payload is not complete.", 400)
+    if body is None:
+        return PlainTextResponse("The payload is too large.", 413)
+    if not signed(state.webhook_secret, body, signature):
+        return refused
+    try:
+        payload = json.loads(body)
+        if request.headers.get("x-github-event") in WEBHOOK_EVENTS:
+            pr = payload["pull_request"]
+            event = (
+                payload["repository"]["full_name"],
+                int(pr["number"]),
+                store.ts(store.parse(pr["updated_at"])),
+            )
+            await run_in_threadpool(keep_event, state, *event, pr["state"] == "open")
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return PlainTextResponse("The payload has another form.", 400)
+    return Response(status_code=204)
+
+
+def signed(secret: str, body: bytes, signature: str) -> bool:
+    """Whether `signature` is the `X-Hub-Signature-256` of `body`."""
+    good = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(good.encode(), signature.encode())
+
+
+def keep_event(state, repo: str, number: int, updated_at: str, is_open: bool) -> None:
+    """Store a `pr_event`, but not of a repository out of the config or of a closed PR that has no
+    `pr` row."""
+    if repo not in {r.slug for r in state.cfg.repos}:
+        return
+    with contextlib.closing(store.connect(state.db_path)) as db:
+        if is_open or views.find_pr(db, repo, number):
+            store.add_pr_event(db, repo, number, updated_at)
+
+
 def activity_state(page: Page) -> Response:
     """The parts of a page that show the activity, with the log lines after the id `after`."""
     after = page.request.query_params.get("after", "")
@@ -1014,6 +1115,7 @@ ROUTES = [
     ("GET", "/dispatches/{id:int}", dispatch, MAINTAINER),
     ("GET", "/security", security, MAINTAINER),
     ("GET", "/needs-look", needs_look, MAINTAINER),
+    ("GET", "/changes", changes, MAINTAINER),
     ("GET", "/healthz", healthz, ALL),
     ("GET", "/login", login, ALL),
     ("GET", "/auth/callback", callback, ALL),
@@ -1082,12 +1184,16 @@ def create_app(
         client_secret = env.get("TRIAGE_OAUTH_CLIENT_SECRET", "")
         if not client_secret:
             raise SystemExit("TRIAGE_OAUTH_CLIENT_SECRET is not set")
+    webhook_secret = env.get("TRIAGE_WEBHOOK_SECRET", "")
+    if webhook_secret and len(webhook_secret) < 32:
+        raise SystemExit("TRIAGE_WEBHOOK_SECRET must have at least 32 characters")
 
     routes = [
         Route(path, guard(h, who), methods=[method])
         for method, path, h, who in ROUTES
         if dev_login is None or path not in OAUTH_PATHS
     ]
+    routes.append(Route("/webhook", webhook, methods=["POST"]))
     routes.append(Mount("/static", StaticFiles(directory=HERE / "static"), name="static"))
     base_url = env.get("TRIAGE_BASE_URL") or cfg.web.base_url
     session = Middleware(
@@ -1112,6 +1218,8 @@ def create_app(
     app.state.stop = stop
     app.state.can_write = can_write
     app.state.client_secret = client_secret
+    app.state.webhook_secret = webhook_secret
+    app.state.webhook_reads = asyncio.Semaphore(WEBHOOK_READS)
     app.state.dev_login = dev_login
     app.state.templates = templates()
     app.state.login_limit = Window(web.login_per_ip_per_minute, 60)

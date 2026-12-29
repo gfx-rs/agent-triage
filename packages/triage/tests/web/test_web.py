@@ -1,6 +1,10 @@
 """Tests of the web UI with a real SQLite file, hand-made rows and a fake GitHub."""
 
+import asyncio
 import base64
+import contextlib
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -131,8 +135,10 @@ def create_app(cfg, **options):
 
 
 @pytest.fixture
-def client(cfg, db, github):
-    """A client of the app, with high rate limits so that the tests do not reach them."""
+def client(cfg, db, github, monkeypatch):
+    """A client of the app, with high rate limits so that the tests do not reach them. The stream of
+    `/changes` ends after its first event."""
+    monkeypatch.setattr(web, "CHANGES_END", 0)
     cfg.web.public_per_ip_per_minute = cfg.web.login_per_ip_per_minute = 10_000
     app = create_app(cfg, env=ENV, http=github)
     with TestClient(app, base_url="https://testserver") as c:
@@ -861,6 +867,167 @@ def test_headers(client, github, db):
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
 
 
+WEBHOOK_SECRET = "It's a Secret to Everybody, also to a test"
+
+
+def webhook_payload(number=1, state="open", repo=REPO, at="2026-12-17T11:00:00Z") -> dict:
+    return {
+        "action": "submitted",
+        "repository": {"full_name": repo},
+        "pull_request": {"number": number, "state": state, "updated_at": at},
+    }
+
+
+def send_webhook(client, payload, event="pull_request_review", secret=WEBHOOK_SECRET, sign=None):
+    body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    headers = {"X-GitHub-Event": event, "X-Hub-Signature-256": sign or f"sha256={digest}"}
+    return client.post("/webhook", content=body, headers=headers).status_code
+
+
+@pytest.fixture
+def hooked(cfg, db):
+    app = create_app(cfg, env=ENV | {"TRIAGE_WEBHOOK_SECRET": WEBHOOK_SECRET})
+    with TestClient(app, base_url="https://testserver") as c:
+        yield c
+
+
+def events(db) -> list[tuple]:
+    query = "SELECT repo, number, updated_at FROM pr_event ORDER BY id"
+    return [tuple(r) for r in db.execute(query)]
+
+
+def test_the_signature_of_a_webhook():
+    # The example of the GitHub docs.
+    digest = "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+    secret = "It's a Secret to Everybody"
+    assert web.signed(secret, b"Hello, World!", f"sha256={digest}")
+    for bad in ("", digest, f"sha1={digest}", f"sha256={digest[:-1]}8", "sha256=é"):
+        assert not web.signed(secret, b"Hello, World!", bad)
+    assert not web.signed(secret, b"Hello, World?", f"sha256={digest}")
+
+
+def test_only_a_signed_webhook_is_taken(hooked, client, cfg, db):
+    assert send_webhook(hooked, webhook_payload(), secret="x" * 40) == 401
+    assert send_webhook(hooked, webhook_payload(), sign="sha256=") == 401
+    assert hooked.post("/webhook", json=webhook_payload()).status_code == 401
+    # With no secret, no signature is valid, also not that of an empty one.
+    for secret in ("", WEBHOOK_SECRET):
+        assert send_webhook(client, webhook_payload(), secret=secret) == 401
+    assert send_webhook(hooked, b"x" * (web.MAX_WEBHOOK_BYTES + 1)) == 413
+    assert events(db) == []
+    with pytest.raises(SystemExit, match="TRIAGE_WEBHOOK_SECRET"):
+        create_app(cfg, env=ENV | {"TRIAGE_WEBHOOK_SECRET": "short"})
+
+
+def test_a_webhook_that_does_not_arrive_is_dropped(hooked, db, monkeypatch):
+    def send(receive):
+        headers = [(b"x-hub-signature-256", b"sha256=0")]
+        scope = {"type": "http", "method": "POST", "headers": headers, "app": hooked.app.app}
+        return asyncio.run(web.webhook(web.Request(scope, receive))).status_code
+
+    async def gone():
+        return {"type": "http.disconnect"}
+
+    async def slow():
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(web, "WEBHOOK_SECONDS", 0.01)
+    assert send(gone) == 400 and send(slow) == 400
+    assert events(db) == []
+
+
+def test_a_webhook_asks_for_a_read_of_its_pr(hooked, db):
+    add_pr(db, 2)
+    assert send_webhook(hooked, webhook_payload(1)) == 204
+    assert send_webhook(hooked, webhook_payload(2, "closed"), "pull_request") == 204
+    # Each event of a PR gives its row a new id. The newest time counts, not the last one to arrive.
+    assert send_webhook(hooked, webhook_payload(1, at="2026-12-17T11:00:05Z")) == 204
+    assert send_webhook(hooked, webhook_payload(1, at="2026-12-17T11:00:04Z")) == 204
+    assert events(db) == [
+        (REPO, 2, "2026-12-17T11:00:00Z"),
+        (REPO, 1, "2026-12-17T11:00:05Z"),
+    ]
+    db.execute("DELETE FROM pr_event")
+    # A closed PR with no row, a repository out of the config, and other events.
+    assert send_webhook(hooked, webhook_payload(3, "closed")) == 204
+    assert send_webhook(hooked, webhook_payload(repo="o/other")) == 204
+    assert send_webhook(hooked, {"zen": "x"}, "ping") == 204
+    assert send_webhook(hooked, webhook_payload(), "issue_comment") == 204
+    for bad in (b"", b"[]", b"payload=%7B%7D", webhook_payload("x"), webhook_payload(at="now")):
+        assert send_webhook(hooked, bad) == 400
+    assert events(db) == []
+
+
+def test_changes_tells_of_each_change(client, github, db):
+    add_pr(db, 1)
+    assert client.get("/changes").status_code == 404
+    log_in(client, github)
+
+    def now() -> str:
+        answer = client.get("/changes")
+        assert answer.headers["content-type"].startswith("text/event-stream")
+        [found] = re.fullmatch(r"data: (.+)\n\n", answer.text).groups()
+        return found
+
+    seen = [now()]
+    assert f'<body data-changes="{seen[0]}">' in client.get("/").text
+
+    def changed() -> bool:
+        seen.append(now())
+        return seen[-1] not in seen[:-1]
+
+    db.execute("UPDATE pr SET seen_at = '2026-12-17T12:00:01Z'")
+    assert changed()
+    add_pr(db, 2)
+    assert changed()
+    run_id = add_run(db, 1, status="running")
+    assert changed()
+    db.execute("UPDATE run SET status = 'ok' WHERE id = ?", (run_id,))
+    assert changed()
+    add_assignment(db, 1, "alice")
+    assigner.set_settings(db, {"dispatch_hour": 5}, "alice")
+    assert changed()
+    assert not changed()
+
+
+def test_the_stream_of_changes(client, db, monkeypatch):
+    monkeypatch.setattr(web, "CHANGES_END", 60)
+    monkeypatch.setattr(web, "CHANGES_SECONDS", 0.001)
+    state = client.app.app.state
+
+    async def read():
+        stream = web._changes(state)
+        first = await anext(stream)
+        add_pr(db, 1)
+        second = await anext(stream)
+        monkeypatch.setattr(web, "CHANGES_PING", 0)
+        ping = await anext(stream)
+        state.stop.set()
+        return first, second, ping, [x async for x in stream]
+
+    first, second, ping, rest = asyncio.run(read())
+    assert first.startswith("data: 0-") and second.startswith("data: 1-")
+    assert ping == ":\n\n" and rest == []
+
+
+def test_a_page_has_the_state_from_before_its_data(client, cfg, github, db, monkeypatch):
+    log_in(client, github)
+    before = store.changes(db)
+    index = web.views.index
+
+    def change_after_the_read(*args):
+        data = index(*args)
+        with contextlib.closing(store.connect(store.path(cfg))) as other:
+            add_pr(other, 1)
+        return data
+
+    monkeypatch.setattr(web.views, "index", change_after_the_read)
+    # Else the page does not show the change and does not hear of it either.
+    assert f'<body data-changes="{before}">' in client.get("/").text
+    assert store.changes(db) != before
+
+
 def test_post_without_csrf_fails(client, github, db):
     add_pr(db, 1)
     add_run(db, 1)
@@ -1416,7 +1583,7 @@ def test_index_groups(client, github, db, cfg):
     assert re.findall(r"HEAVY|LIGHT|ENHANCEMENT", top) == ["HEAVY", "LIGHT", "ENHANCEMENT"]
     # Each category with a PR has its own table, with its share and count.
     groups = re.findall(
-        r'<h2>([^<]+)</h2>\n<div><b>([^<]+)</b> <span class="muted">([^<]+)</span>', top
+        r'<h2>([^<]+)</h2>\n<div><b>([^<]+)</b> <span class="muted"[^>]*>([^<]+)</span>', top
     )
     assert groups == [("WebGPU bug", "17%", "2 PRs"), ("WebGPU enhancement", "8%", "1 PR")]
     assert top.count("<tbody") == 2
@@ -1816,7 +1983,8 @@ def dev_client(cfg, login="alice") -> TestClient:
     return TestClient(app, base_url="http://192.168.1.20:8000", client=("192.168.1.30", 50000))
 
 
-def test_dev_login(cfg, db):
+def test_dev_login(cfg, db, monkeypatch):
+    monkeypatch.setattr(web, "CHANGES_END", 0)
     seed_private(db)
     with dev_client(cfg, "ALICE") as client:
         # Not `Secure`: browsers drop a `Secure` cookie over http.
@@ -2192,15 +2360,22 @@ def test_live_regions_are_on_maintainer_pages_only(client, github, db):
             log_in(client, github, login)
         for path in public:
             page = client.get(path).text
-            assert "data-live" not in page and "activity" not in page, (login, path)
+            for word in ("data-live", "data-rows", "data-key", "data-changes", "activity"):
+                assert word not in page, (login, path)
     log_in(client, github)
     live = {
+        # Also the categories with no PR, so that a page can show their first one.
+        "/": [
+            "read",
+            *(f"count {x}" for x in web.views.CATEGORIES.values()),
+            "count",
+        ],
         "/status": ["system", "daemon", "subscription", "storage"],
         "/queues": ["boards"],
         "/queue": ["read", "count", "fill", "next", "assignments"],
     }
     live["/queue/Bob"] = live["/queue"]
-    live[f"/pr/{REPO}/1"] = ["read", "run-state", "runs"]
+    live[f"/pr/{REPO}/1"] = ["read", "meta", "reviewers", "run-state", "runs"]
     for path, names in live.items():
         assert re.findall(r'data-live="([^"]+)"', client.get(path).text) == names, path
 
@@ -2218,11 +2393,11 @@ def test_each_page_has_the_time_of_its_data(client, github, db):
     seed_private(db)
     log_in(client, github)
     updated = '<span id="updated"></span>'
-    for path in (f"/pr/{REPO}/1", "/queue", "/queues", "/status", "/settings"):
+    for path in ("/", f"/pr/{REPO}/1", "/queue", "/queues", "/status", "/settings"):
         page = client.get(path).text
         assert page.count(updated) == 1 and "data-live" in page, path
     page = client.get("/").text
-    assert updated not in page and page.index('<p class="fresh">') < page.index("<h1>")
+    assert page.index('<p class="fresh">') < page.index("<h1>")
     for path in ("/me", "/nope", "/audit"):
         assert 'class="fresh"' not in client.get(path).text, path
     # A PR page has the last read of its repository, also for a visitor.
@@ -2328,7 +2503,10 @@ def test_index_shows_the_phase_and_the_reviewers(client, github, db):
     log_in(client, github)
     assert f"{phase}</p>" in client.get(f"/pr/{REPO}/1").text
     assert cell() == f"<div>{phase}</div><div>{reviewer('Bob')} {commented}</div>"
-    assert '<tr role="row" data-state="Waiting for author">' in client.get("/").text
+    assert (
+        f'<tr role="row" data-key="{REPO}#1" data-state="Waiting for author">'
+        in client.get("/").text
+    )
 
 
 def test_queue_groups_put_new_commits_first():

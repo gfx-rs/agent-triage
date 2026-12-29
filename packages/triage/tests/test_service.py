@@ -229,6 +229,38 @@ def test_the_refresh_loop_answers_the_web_ui(cfg, db, monkeypatch, caplog):
     assert wake_push.is_set()
 
 
+def test_the_refresh_loop_reads_the_prs_of_webhooks(cfg, db, monkeypatch, caplog):
+    monkeypatch.setattr(service, "WATCH_SECONDS", 0.01)
+    monkeypatch.setattr(github, "viewer", lambda client: "bot")
+    read, synced, wake_push = [], [], threading.Event()
+
+    def ask(db, n):
+        store.add_pr_event(db, SLUG, n, "2026-12-17T11:00:00Z")
+
+    def refresh_event(loop_db, cfg, client, event, viewer):
+        read.append(event["number"])
+        if event["number"] == 1:
+            raise ValueError("odd")
+        if read.count(2) == 1:
+            # An event that comes during the read of its PR needs one more read.
+            ask(loop_db, 2)
+
+    monkeypatch.setattr(facts, "refresh_event", refresh_event)
+    monkeypatch.setattr(assigner, "sync", lambda *args: synced.append(1))
+    ask(db, 1)
+    ask(db, 2)
+    thread = threading.Thread(target=service.run_refresh, args=(cfg, "client", wake_push))
+    thread.start()
+    end = time.monotonic() + WAIT
+    while db.execute("SELECT count(*) FROM pr_event").fetchone()[0] or len(synced) < 2:
+        assert time.monotonic() < end
+        time.sleep(0.01)
+    claude.STOP.set()
+    thread.join()
+    assert read == [1, 2, 2] and len(synced) == 2 and wake_push.is_set()
+    assert "o/r#1: facts read failed" in caplog.text
+
+
 def test_a_stop_in_a_refresh_answers_the_web_ui_and_ends_the_loop(cfg, db, monkeypatch):
     monkeypatch.setattr(service, "WATCH_SECONDS", 0.01)
 

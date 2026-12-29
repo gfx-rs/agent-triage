@@ -1,27 +1,28 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import run_link, error_text, run_request, empty, phase_badge, review_badges, rounded, share, freshness, reviewer with context %}
-{% block fresh %}<p class="fresh">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</p>{% endblock %}
+{% from "macros.html.jinja" import run_link, error_text, run_request, empty, phase_badge, review_badges, rounded, share, freshness, refresh, reviewer with context %}
+{% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh(fresh) }}{% else %}{% for f in fresh %}{{ freshness(f) }}{% endfor %}{% endif %}</p>{% endblock %}
 {% block main %}
+{% macro key(p) %}{% if maintainer %} data-key="{{ p.repo }}#{{ p.number }}"{% endif %}{% endmacro %}
 <h1>Open PRs</h1>
 {% if not prs %}
 {% call empty() %}No PR has a classification yet.{% if maintainer %} Run <code>triage poll</code>.{% endif %}{% endcall %}
 {% endif %}
-{% if prs or others %}
+{% if prs or others or maintainer %}
 <div data-filter="PRs">
 {% for s in shares %}
 {% set items = prs | selectattr("category", "equalto", s.name) | list %}
-{% if items %}
+{% if items or maintainer %}
 <section class="category">
 <div class="name">
 <h2>{{ s.name[0] | upper }}{{ s.name[1:] }}</h2>
-<div><b>{{ share(s) }}</b> <span class="muted">{{ plural(items | length, "PR") }}</span></div>
+<div><b>{{ share(s) }}</b> <span class="muted"{% if maintainer %} data-live="count {{ s.name }}"{% endif %}>{{ plural(items | length, "PR") }}</span></div>
 </div>
 <div class="scroll">
 <table class="cards" role="table">
 <thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader" class="num">Source</th><th role="columnheader" class="num">Wait</th><th role="columnheader">Review</th><th role="columnheader" class="num">Weight</th></tr></thead>
-<tbody role="rowgroup">
+<tbody role="rowgroup"{% if maintainer %} data-rows="{{ s.name }}"{% endif %}>
 {% for p in items %}
-<tr role="row" data-state="{{ p.phase }}">
+<tr role="row"{{ key(p) }} data-state="{{ p.phase }}">
 {% set x = p.lines.Source -%}
 {{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, chips=p.chips, authorship=p.authorship) }}
 <td role="cell" data-label="Wait" class="num" data-sort="{{ p.inputs.days }}">{{ p.inputs.days | days }}</td>
@@ -35,18 +36,18 @@
 </section>
 {% endif %}
 {% endfor %}
-{% if others %}
+{% if others or maintainer %}
 <section class="category">
 <div class="name">
 <h2>Not classified</h2>
-<div class="muted">{{ plural(others | length, "PR") }}</div>
+<div class="muted"{% if maintainer %} data-live="count"{% endif %}>{{ plural(others | length, "PR") }}</div>
 </div>
 <div class="scroll">
 <table class="cards" role="table">
 <thead role="rowgroup"><tr role="row"><th role="columnheader">PR</th><th role="columnheader">Author</th><th role="columnheader" class="num">Source</th><th role="columnheader" class="state">State</th>{% if maintainer %}<th role="columnheader">Run</th>{% endif %}</tr></thead>
-<tbody role="rowgroup">
+<tbody role="rowgroup"{% if maintainer %} data-rows=""{% endif %}>
 {% for p in others %}
-<tr role="row">
+<tr role="row"{{ key(p) }}>
 {% set x = p.lines.Source -%}
 {{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, draft=p.draft) }}
 {% if maintainer %}{% set r = reasons[(p.repo, p.number)] %}
