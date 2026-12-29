@@ -3,12 +3,12 @@
 
 {# The logo of GitHub (style.css) as the link to an issue or a PR there. #}
 {% macro github_link(repo, number, url=None) -%}
-<a class="github" href="{{ url or github_url(repo, number) }}" target="_blank" rel="noopener" title="GitHub" aria-label="{{ repo }}#{{ number }} on GitHub"></a>
+<a class="github" href="{{ url or github_url(repo, number) }}" target="_blank" rel="noopener" title="GitHub" aria-label="{{ repo | short_repos }}#{{ number }} on GitHub"></a>
 {%- endmacro %}
 
 {# A PR: its number and its title go to its page here, the logo to GitHub. #}
 {% macro pr_link(repo, number, title="") -%}
-<a class="pr-link" href="/pr/{{ repo }}/{{ number }}"><span class="pr-ref">{{ repo }}#{{ number }}</span>{% if title %} <span class="pr-title">{{ title }}</span>{% endif %}</a>&nbsp;{{ github_link(repo, number) }}
+<a class="pr-link" href="/pr/{{ repo }}/{{ number }}"><span class="pr-ref">{{ repo | short_repos }}#{{ number }}</span>{% if title %} <span class="pr-title">{{ title }}</span>{% endif %}</a>&nbsp;{{ github_link(repo, number) }}
 {%- endmacro %}
 
 {# A GitHub user, with its avatar. A bot has none: its login can be the login of another user. The

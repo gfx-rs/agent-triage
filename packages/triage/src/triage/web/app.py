@@ -338,7 +338,7 @@ def static(name: str) -> str:
     return f"/static/{name}?v={(HERE / 'static' / name).stat().st_mtime_ns:x}"
 
 
-def templates() -> jinja2.Environment:
+def templates(cfg: Config) -> jinja2.Environment:
     """The template environment. Autoescape is on for every template."""
     env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(HERE / "templates"),
@@ -355,6 +355,7 @@ def templates() -> jinja2.Environment:
     env.globals["github_url"] = views.github_url
     env.globals["tiles"] = views.tiles
     env.globals["audit_columns"] = views.audit_columns
+    env.filters["short_repos"] = functools.partial(views.short_repos, cfg)
     env.filters["duration"] = duration
     env.filters["span"] = store.span
     env.filters["days"] = days
@@ -720,7 +721,7 @@ def fill_all(page: Page) -> Response:
         dispatch_id = assigner.dispatch(
             page.db, page.cfg, login, "fill", page.maintainer, store.now()
         )
-        picks = views.picks(page.db, dispatch_id)
+        picks = views.picks(page.db, page.cfg, dispatch_id)
         out.append({"dispatch": dispatch_id, "reviewer": login, "picks": picks})
     return answer({}, dispatches=out)
 
@@ -808,7 +809,7 @@ def _dispatch(page: Page, login: str, kind: str) -> Response:
         )
     except ValueError as e:
         return answer({"dispatch": str(e)})
-    return answer({}, dispatch=dispatch_id, picks=views.picks(page.db, dispatch_id))
+    return answer({}, dispatch=dispatch_id, picks=views.picks(page.db, page.cfg, dispatch_id))
 
 
 def queues(page: Page) -> Response:
@@ -1233,7 +1234,7 @@ def create_app(
     app.state.webhook_secret = webhook_secret
     app.state.webhook_reads = asyncio.Semaphore(WEBHOOK_READS)
     app.state.dev_login = dev_login
-    app.state.templates = templates()
+    app.state.templates = templates(cfg)
     app.state.login_limit = Window(web.login_per_ip_per_minute, 60)
     app.state.public_limit = Window(web.public_per_ip_per_minute, 60)
     return Headers(app)

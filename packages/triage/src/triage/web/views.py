@@ -213,6 +213,20 @@ def github_url(repo: str, number: int) -> str | None:
     return f"https://github.com/{repo}/pull/{int(number)}"
 
 
+def short_repos(cfg: Config, text):
+    """`text` with each repository of the config named without its owner, but not in a URL, and not
+    if two of them have the same name. A value that is no text stays as it is.
+    """
+    if not isinstance(text, str):
+        return text
+    slugs = [r.slug for r in cfg.repos]
+    names = [slug.split("/")[1] for slug in slugs]
+    short = {s: n for s, n in zip(slugs, names, strict=True) if names.count(n) == 1}
+    slug = "|".join(re.escape(s) for s in slugs)
+    found = re.compile(rf"(?<![\w./-])(?:{slug})(?![\w/-]|\.\w)")
+    return found.sub(lambda m: short.get(m[0], m[0]), text)
+
+
 def changed_lines(pr) -> dict[str, dict]:
     """The changed lines of a PR by the class of the file: `size`, `added` and `removed`, each None
     if no facts read gave it."""
@@ -1534,10 +1548,15 @@ def dispatches(db) -> list[dict]:
     return [dict(r) | {"picks": json.loads(r["picks"])} for r in rows]
 
 
-def picks(db, dispatch_id: int) -> list[dict]:
-    """The picks of a dispatch, each with the title of its PR."""
+def picks(db, cfg: Config, dispatch_id: int) -> list[dict]:
+    """The picks of a dispatch, each with the title of its PR, and its name as `ref`."""
+
+    def one(p) -> dict:
+        ref = short_repos(cfg, f"{p['repo']}#{p['number']}")
+        return p | {"ref": ref, "title": find_pr(db, p["repo"], p["number"])["title"]}
+
     row = db.execute("SELECT picks FROM dispatch WHERE id = ?", (dispatch_id,)).fetchone()
-    return [p | {"title": find_pr(db, p["repo"], p["number"])["title"]} for p in json.loads(row[0])]
+    return [one(p) for p in json.loads(row[0])]
 
 
 def dispatch_page(db, dispatch_id: int) -> dict | None:

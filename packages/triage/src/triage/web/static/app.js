@@ -753,7 +753,7 @@ function showDispatch(dialog, answer) {
       a.href = `/pr/${pick.repo}/${pick.number}`;
       const ref = document.createElement("span");
       ref.className = "pr-ref";
-      ref.textContent = `${pick.repo}#${pick.number}`;
+      ref.textContent = pick.ref;
       const title = document.createElement("span");
       title.className = "pr-title";
       title.textContent = pick.title;

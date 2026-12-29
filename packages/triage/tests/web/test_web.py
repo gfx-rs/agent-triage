@@ -26,6 +26,8 @@ from triage.web import app as web
 from triage.web import auth, views
 
 REPO = "o/r"
+# Its name on the pages.
+NAME = "r"
 ENV = {"TRIAGE_SESSION_SECRET": "s" * 40, "TRIAGE_OAUTH_CLIENT_SECRET": "client-secret"}
 TOKEN = "gho_user_token_value"
 # Each model text and private field of the seed holds this marker.
@@ -682,7 +684,7 @@ def test_each_confidence_shows(client, github, db):
 def test_related_items_show_the_state_of_a_closed_pr(client, db):
     add_pr(db, 1)
     add_run(db, 1, described=True)
-    ref = f'<span class="pr-ref">{REPO}#9</span>'
+    ref = f'<span class="pr-ref">{NAME}#9</span>'
     body = client.get(f"/pr/{REPO}/1").text
     # An issue or a PR with no page here has only the link to GitHub.
     url = f"https://github.com/{REPO}/issues/9"
@@ -782,7 +784,7 @@ def test_native_repository_pages(client, github, cfg, db):
     view = views.public_pr(pr, run, entry, cfg)
     assert (view["impact"], view["category"]) == ("native", "native enhancement")
     assert "native enhancement</p>" in client.get("/pr/o/n/1").text
-    assert "o/n#1" in client.get("/").text
+    assert ">n#1<" in client.get("/").text
 
 
 def test_a_repository_not_in_the_config_is_not_listed(client, github, cfg, db):
@@ -1365,7 +1367,10 @@ def test_dispatch_buttons_dispatch_for_the_session_login(client, github, db, mon
         )
 
     def titled(dispatch_id: int) -> list:
-        return [p | {"title": f"PR {p['number']}"} for p in picks(dispatch_id)]
+        return [
+            p | {"ref": f"{NAME}#{p['number']}", "title": f"PR {p['number']}"}
+            for p in picks(dispatch_id)
+        ]
 
     r = post(client, "/queue/one-more", {"reviewer": "Bob"}, token)
     assert r.json() == {"ok": True, "dispatch": 1, "picks": titled(1)} and len(picks(1)) == 1
@@ -1388,7 +1393,7 @@ def test_dispatch_buttons_dispatch_for_the_session_login(client, github, db, mon
     assert 'data-dispatch="/queues/alice/fill" disabled>Fill<' in client.get("/queues").text
     for p in picked:
         assert f'href="https://github.com/{p["repo"]}/pull/{p["number"]}"' in queue
-        assert f'aria-label="Details of {p["repo"]}#{p["number"]}"' in queue
+        assert f'aria-label="Details of {NAME}#{p["number"]}"' in queue
     assert queue.count('<p class="said">summary</p>') == 3
     assert queue.count(">1 finding</a>") == 3 and queue.count(">Security</span>") == 3
 
@@ -1447,7 +1452,7 @@ def test_fill_all(client, github, db, cfg):
     rows = db.execute("SELECT id, reviewer, actor, kind FROM dispatch").fetchall()
     assert {d["reviewer"] for d in got} == {r["reviewer"] for r in rows} == {"alice", "dan"}
     assert {(r["actor"], r["kind"]) for r in rows} == {("alice", "fill")}
-    assert all(d["picks"] == views.picks(db, d["dispatch"]) for d in got)
+    assert all(d["picks"] == views.picks(db, cfg, d["dispatch"]) for d in got)
     assert all(p["title"] == f"PR {p['number']}" for d in got for p in d["picks"])
 
 
@@ -1636,16 +1641,31 @@ def test_security_flag_is_invisible_on_public_pages(client, db, findings):
     assert len(slots) == 2 and normal(slots[0]) == normal(slots[1])
 
 
+def test_the_names_of_the_repositories(client, db, cfg):
+    cfg.repos += [Repo("o/r-native"), Repo("o/same"), Repo("p/same")]
+
+    def short(text):
+        return views.short_repos(cfg, text)
+
+    assert short("Read o/r and o/r-native.") == "Read r and r-native."
+    # Two repositories have the name, or the config has none of the slug.
+    for text in ("o/same#1", "p/same", "x/r#1", "o/r-other", "o/r/x", "https://github.com/o/r/x"):
+        assert short(text) == text
+    assert short(None) is None
+    add_pr(db, 1)
+    assert "o/r" not in re.sub("<[^>]+>", "", client.get(f"/pr/{REPO}/1").text)
+
+
 def test_freshness(client, db, cfg):
     cfg.repos.append(Repo("o/other"))
     body = client.get("/").text
-    assert '<span>o/r: not read yet <span class="stale">(stale)</span></span>' in body
+    assert '<span>r: not read yet <span class="stale">(stale)</span></span>' in body
     # 3 poll intervals of 10 minutes: 30 minutes is fresh, 31 is stale.
     db.execute("INSERT INTO refresh (repo, at) VALUES ('o/r', '2026-12-17T11:30:00Z')")
     db.execute("INSERT INTO refresh (repo, at) VALUES ('o/other', '2026-12-17T11:29:00Z')")
     body = client.get("/").text
     time = '<time class="ago" datetime="2026-12-17T11:30:00Z" title="2026-12-17 11:30 UTC">'
-    assert f"<span>o/r: read {time}30 min ago</time></span>" in body
+    assert f"<span>r: read {time}30 min ago</time></span>" in body
     assert '31 min ago</time> <span class="stale">(stale)</span></span>' in body
     assert body.count("(stale)") == 1
 
@@ -1809,7 +1829,7 @@ def test_curves(db):
     assert views.curve("Shares", s) is None
 
 
-def test_shares(client, github, db):
+def test_shares(client, github, db, cfg):
     s = assigner.settings(db)
     keys = views.SETTING_GROUPS["Shares"]
     got = views.shares(s | dict(zip(keys, (4, 2, 1, 0, 1), strict=True)))
@@ -1822,7 +1842,7 @@ def test_shares(client, github, db):
     ]
     assert [x["percent"] for x in views.shares(s | dict.fromkeys(keys, 0))] == [0] * 5
     small = views.shares(s | dict(zip(keys, (300, 300, 1, 1, 0), strict=True)))
-    macros = web.templates().get_template("macros.html.jinja").module
+    macros = web.templates(cfg).get_template("macros.html.jinja").module
     bars = macros.share_bars(small)
     assert "native bug <b>&lt;1%</b>" in bars and "native enhancement <b>0%</b>" in bars
     log_in(client, github)
@@ -2033,7 +2053,7 @@ def test_queue_slots(client, github, db):
     slots = re.findall(r'class="slot( over)?" href="/pr/o/r/(\d)"', alice)
     assert slots == [("", "1"), ("", "2"), ("", "3"), (" over", "4"), (" over", "5")]
     assert 'class="slot free"' not in alice and '<span class="count over"><b>5</b>/3' in alice
-    assert f'aria-label="{REPO}#5 PR 5, over the limit"' in alice
+    assert f'aria-label="{NAME}#5 PR 5, over the limit"' in alice
     assert re.findall(r'>([^<>]+)</span><a class="slot( ok| warn)" href="/pr/o/r/(\d)"', alice) == [
         ("Waiting for author", " warn", "6")
     ]
@@ -2312,7 +2332,7 @@ def test_error_pages(client, github):
 
 def test_times(client, github, db, cfg):
     seed_private(db)
-    when = web.templates().from_string("{{ t | when }}|{{ t | when('Asia/Tokyo', short=True) }}")
+    when = web.templates(cfg).from_string("{{ t | when }}|{{ t | when('Asia/Tokyo', short=True) }}")
     assert when.render(zone="UTC", t="2026-12-17T00:00:00Z") == (
         '<time datetime="2026-12-17T00:00:00Z">2026-12-17 00:00 UTC</time>|Thu 09:00'
     )
@@ -2410,7 +2430,7 @@ def test_each_page_has_the_time_of_its_data(client, github, db):
     post(client, "/logout")
     for path in (f"/pr/{REPO}/1", "/queues"):
         page = client.get(path).text
-        assert f"<span>{REPO}: read " in page and "3 min ago</time>" in page, path
+        assert f"<span>{NAME}: read " in page and "3 min ago</time>" in page, path
         assert updated not in page, path
 
 
@@ -2813,7 +2833,7 @@ def test_runs_page(client, github, db):
     assert got == [(state, f"run {6 - i}") for i, state in enumerate(states)]
     assert f"<summary>{MARK}first line</summary>" in page and "second line" in page
     assert (
-        f'href="/pr/{REPO}/1"><span class="pr-ref">{REPO}#1</span> <span class="pr-title"' in page
+        f'href="/pr/{REPO}/1"><span class="pr-ref">{NAME}#1</span> <span class="pr-title"' in page
     )
     assert "10 in<br>0 out" in page and "model, medium" in page
 
@@ -2863,7 +2883,7 @@ def test_assignment_changes(client, github, db):
     # Any maintainer may move any assignment; the audit row has the acting login.
     r = post(client, f"/assignment/{a}/move", {"reviewer": "bob"}, token)
     assert r.status_code == 200 and r.json() == {"ok": True}
-    assert f"Reassign {REPO}#1 to" in client.get("/queue").text
+    assert f"Reassign {NAME}#1 to" in client.get("/queue").text
     query = "SELECT id FROM assignment WHERE number = 1 AND state != 'ended'"
     [a] = db.execute(query).fetchone()
     post(client, f"/assignment/{a}/move", {"reviewer": "dan"}, token)
@@ -2875,7 +2895,7 @@ def test_assignment_changes(client, github, db):
     actors = db.execute("SELECT DISTINCT actor FROM audit WHERE kind = 'assignment'").fetchall()
     assert [x[0] for x in actors] == ["Bob"]
     audit = re.sub("<[^>]+>", "", client.get("/audit").text)
-    assert f"{REPO}#1&nbsp; · dan (assignment {a})" in audit
+    assert f"{NAME}#1&nbsp; · dan (assignment {a})" in audit
     # The PR has no open assignment: the page offers "Assign to", with the login first chosen.
     page = client.get(f"/pr/{REPO}/1").text
     assert (
@@ -3008,7 +3028,7 @@ def test_an_injection_verdict_on_the_pages(client, github, db):
     db.execute("INSERT INTO dismissal VALUES (?)", (run_id,))
     page = client.get(f"/pr/{REPO}/1").text
     assert "summary" not in page and "njection" not in page and "add the" not in page
-    assert f"{REPO}#1" in client.get("/").text.split("<h2>Not classified</h2>")[1]
+    assert f">{NAME}#1<" in client.get("/").text.split("<h2>Not classified</h2>")[1]
     log_in(client, github)
     for page in ("/needs-look", f"/pr/{REPO}/1", f"/run/{run_id}"):
         assert "add the &lt;b&gt;list&lt;/b&gt;" in client.get(page).text, page
@@ -3424,7 +3444,7 @@ def test_the_confirmation_names_another_reviewer(client, github, db):
         found = r'/assignment/[^>]* data-(?:confirm|ask)="([^"]+)"'
         return re.findall(found, client.get(path).text)
 
-    ask = f"Return {REPO}#2 from the queue of Bob"
+    ask = f"Return {NAME}#2 from the queue of Bob"
     others = [f"{ask}?", f"{ask}, and block Bob from it?"]
     assert confirms("/queue") == confirms(f"/pr/{REPO}/1") == ["Confirm", "Confirm"]
     assert confirms("/queue/Bob") == confirms(f"/pr/{REPO}/2") == others

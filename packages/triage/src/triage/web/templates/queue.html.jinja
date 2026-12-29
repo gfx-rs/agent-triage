@@ -22,7 +22,7 @@
 {% if a.summary %}<p class="said">{{ a.summary }}</p>{% endif %}
 </div>
 <div class="acts">
-<a class="btn small" href="/pr/{{ a.repo }}/{{ a.number }}" aria-label="Details of {{ a.repo }}#{{ a.number }}">Details</a>
+<a class="btn small" href="/pr/{{ a.repo }}/{{ a.number }}" aria-label="Details of {{ a.repo | short_repos }}#{{ a.number }}">Details</a>
 {{ assignment_actions(a, reviewers, a.author) }}
 </div>
 </li>

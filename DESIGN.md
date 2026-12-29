@@ -522,6 +522,9 @@ A Starlette app with Jinja2 templates, one CSS file and one script, with no libr
 step. `web/app.py` has the routes. Public pages work without the script. Pages do not cut text: long
 or secondary content is in a closed `<details>`.
 
+The filter `short_repos` names each repository of the config without its owner, unless two have the same
+name. URLs, `data-key` and the API have the full name.
+
 ### Access
 
 - The login is the web flow of an OAuth App with no scopes, with `state` and PKCE. Its token can only
