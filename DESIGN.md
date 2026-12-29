@@ -517,7 +517,9 @@ or secondary content is in a closed `<details>`.
 
 ### Access
 
-- The login is the web flow of a GitHub App or OAuth App, with no scopes, `state` and PKCE. The user
+- The login is the web flow of an OAuth App with no scopes, with `state` and PKCE. Its token can only
+  read public data. The GitHub App of the bot can do the login too, but then the user token has the
+  write permissions of the bot, and GitHub asks each user to let the app act on their behalf. The user
   token is dropped after one read. A user whose account ID is in `[[reviewer]]` is a maintainer: a
   login can change hands after a rename. Each request checks it. All others get the public view, and
   404 on a maintainer route.

@@ -238,7 +238,7 @@ the Claude usage from it, even between the runs. Without it, the usage comes fro
 | `GH_TOKEN`, `GITHUB_TOKEN`   | Used if there is no `GH_READ_TOKEN`, then `gh auth token`. These tokens can have write access.         |
 | `CLAUDE_CODE_OAUTH_TOKEN`    | The token of `claude setup-token`, in place of the login of the `claude` CLI.                          |
 | `TRIAGE_SESSION_SECRET`      | `serve`, `web`: the key of the session cookie, 32 characters or more.                                  |
-| `TRIAGE_OAUTH_CLIENT_SECRET` | `serve`, `web`: a client secret of the GitHub App or OAuth App.                                        |
+| `TRIAGE_OAUTH_CLIENT_SECRET` | `serve`, `web`: the client secret of the login app.                                                    |
 | `TRIAGE_OAUTH_CLIENT_ID`     | `serve`, `web`: replaces `web.github_client_id` of the config.                                         |
 | `TRIAGE_WEBHOOK_SECRET`      | `serve`, `web`: the secret of the webhook, 32 characters or more. Without it, no webhook is taken.     |
 | `TRIAGE_BASE_URL`            | `serve`, `web`: replaces `web.base_url` of the config.                                                 |
@@ -247,12 +247,12 @@ With `--dev-login`, `serve` and `web` need no session secret and no client secre
 
 ### GitHub App
 
-One GitHub App gives the service its tokens and the web UI its login.
+A GitHub App gives the service its tokens. The login of the web UI has [its own app](#login-app).
 
 1. Create the app (Developer settings, GitHub Apps) in the settings of the organization that owns
    the repositories. If you create it in your own settings, select "Any account", or you cannot
    install it on the organization.
-   - Callback URL: `<base url of the web UI>/auth/callback`.
+   - No callback URL.
    - Webhook: active on a server, with the URL `<base url of the web UI>/webhook`, the secret
      `TRIAGE_WEBHOOK_SECRET`, and the events "Pull request" and "Pull request review". GitHub cannot
      reach a local service: there, the PRs change at each poll and with "Refresh".
@@ -273,11 +273,22 @@ TRIAGE_APP_KEY=op://<vault>/<item>/<field>
 op run --env-file var/app.env -- uv run triage serve
 ```
 
+### Login app
+
+The web UI needs an OAuth App for its login, not the GitHub App above: an OAuth App with no scopes
+can only read public data. Create it in the settings of the organization (Developer settings, OAuth
+Apps).
+
+- Name: one that says what it is for, such as `wgpu triage login`. Users see it when they log in. Only
+  the GitHub App has a bot account that a comment can mention.
+- Callback URL: `<base url of the web UI>/auth/callback`.
+- Generate a client secret, and set `TRIAGE_OAUTH_CLIENT_ID` and `TRIAGE_OAUTH_CLIENT_SECRET`.
+
 ### Test the real login
 
 1. Your account must be in `[[reviewer]]` with its `id` (`gh api users/<login> --jq .id`). Otherwise
    you get the public view.
-2. Use a GitHub App or an OAuth App with the callback URL `http://127.0.0.1:8000/auth/callback`, and
+2. Use a [login app](#login-app) with the callback URL `http://127.0.0.1:8000/auth/callback`, and
    generate a client secret.
 3. Start the pages:
 
