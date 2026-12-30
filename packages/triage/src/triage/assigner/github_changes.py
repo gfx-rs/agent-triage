@@ -7,7 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from .. import store
-from .tables import find_reviewer_row, open_assignments
+from .tables import find_reviewer_row, gave_up, open_assignments
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,10 @@ class Change:
     """`assignee` or `review_request`."""
     add: bool
     added: bool
-    """For a removal: whether the bot added the value. Only then can the bot remove it."""
+    """For a removal: whether the bot added the value. Then it can remove it, if no person set it
+    again."""
+    given_up: bool = False
+    """For a removal: whether the bot can remove the value also if a person set it."""
 
 
 def applies_to_github(db: sqlite3.Connection, login: str) -> bool:
@@ -31,7 +34,10 @@ def applies_to_github(db: sqlite3.Connection, login: str) -> bool:
 
 
 def github_changes(db: sqlite3.Connection, cfg, pr) -> list[Change]:
-    """The changes of an open PR, for the reviewers whose switch is on."""
+    """The changes of an open PR, for the reviewers whose switch is on.
+
+    A `human` assignment gets no write while it is open: the reviewer is an assignee already.
+    """
     key = (pr["repo"], pr["number"])
     query = "SELECT * FROM on_github WHERE repo = ? AND number = ?"
     rows = {(r["reviewer"].lower(), r["kind"]): r for r in db.execute(query, key)}
@@ -42,13 +48,30 @@ def github_changes(db: sqlite3.Connection, cfg, pr) -> list[Change]:
         wanted[a["reviewer"].lower(), "assignee"] = a
         if a["state"] == "active":
             wanted[a["reviewer"].lower(), "review_request"] = a
+    given_up = _given_up(db, cfg, pr)
     out = []
-    for login, kind in sorted(rows.keys() ^ wanted.keys()):
+    for login, kind in sorted((rows.keys() ^ wanted.keys()) | given_up.keys()):
         row, a = rows.get((login, kind)), wanted.get((login, kind))
         if not applies_to_github(db, login) or (a and not _may_add(cfg, pr, kind, a)):
             continue
         added = row is not None and row["added"] == 1
-        out.append(Change(*key, (a or row)["reviewer"], kind, a is not None, added))
+        name = given_up.get((login, kind)) or (a or row)["reviewer"]
+        out.append(Change(*key, name, kind, a is not None, added, (login, kind) in given_up))
+    return out
+
+
+def _given_up(db, cfg, pr) -> dict[tuple[str, str], str]:
+    """The reviewers with "Inherit assignments" on that a person made an assignee of the PR, and who
+    `gave_up` the PR after that. A key is as in `github_changes`, and a value is the login."""
+    held = {a["reviewer"].lower() for a in open_assignments(db, pr["repo"], pr["number"])}
+    out = {}
+    for x in store.loads(pr["assignees"]):
+        r = cfg.reviewer(x["login"])
+        if r is None or not x["human"] or r.login.lower() in held:
+            continue
+        inherits = find_reviewer_row(db, r.login)["inherit_assignments"]
+        if inherits and gave_up(db, pr, r.login, x["at"]):
+            out[r.login.lower(), "assignee"] = r.login
     return out
 
 

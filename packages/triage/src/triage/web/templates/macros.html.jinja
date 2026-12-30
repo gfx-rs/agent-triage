@@ -331,9 +331,6 @@ keeps its size at each width. A point shows on hover. #}
 {# The buttons that return an assignment to the pool or give it to one of `reviewers`, less the
 `author` of the PR. If another reviewer has the PR too, the PR does not go to the pool. #}
 {% macro assignment_actions(a, reviewers, author) -%}
-{% if a.source == "human" -%}
-<span class="muted">Assigned on GitHub</span>
-{%- else -%}
 {% set mine = a.reviewer | lower == maintainer | lower -%}
 {% set pr = a.repo | short_repos ~ "#" ~ a.number -%}
 {% set take = "Return " ~ pr ~ " from the queue of " ~ a.reviewer -%}
@@ -363,7 +360,6 @@ keeps its size at each width. A point shows on hover. #}
 <span class="act-error" role="alert"></span>
 </div>
 </details>
-{%- endif %}
 {%- endmacro %}
 
 {# The confidence of a value as 1 to 3 bars and a text, if the run has one. #}
@@ -380,7 +376,7 @@ keeps its size at each width. A point shows on hover. #}
 {%- endmacro %}
 
 {# The colour of the badge of each review status and phase. #}
-{% set REVIEW = {"Approved": "ok", "Changes requested": "bad", "Review requested": "warn"} %}
+{% set REVIEW = {"Approved": "ok", "Needs final approval": "ok", "Changes requested": "bad", "Review requested": "warn"} %}
 
 {% macro review_badge(name) -%}
 <span class="badge{% if name in REVIEW %} {{ REVIEW[name] }}{% endif %}">{{ name }}</span>
@@ -471,9 +467,10 @@ page, or to `href`, if it has one. #}
 </ul>
 {% endmacro %}
 
-{# Who made the findings of a `views.public_review` or a `views.model_said`, and when. Import it `with
-context`. #}
+{# Who made the findings of a `views.public_review` or a `views.model_said`, and when, and what it
+means if there are none. Import it `with context`. #}
 {% macro review_note(s) -%}
+{% if not s.findings %}<p>The review finished and found no problems. It can miss some, so this is not an approval.</p>{% endif %}
 <p class="muted">By {{ s.model }} on {{ (s.at | when(zone))[:10] }}</p>
 {%- endmacro %}
 

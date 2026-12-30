@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from triage import assigner, store
 
@@ -98,6 +98,12 @@ def test_an_open_review_request(db, cfg, add_pr, add_run, now):
     add_pr(1, requests=[ask])
     assert reason(db, cfg, 1, now)
     assert assigner.reviewer(db, cfg, "dan")["active"] == 0
+    # Dan gives up the PR after the request. A later request counts again.
+    a = assigner.assign(db, cfg, "o/r", 1, "dan", "dan", now)
+    assigner.return_pr(db, cfg, a, "dan", now)
+    assert reason(db, cfg, 1, now) is None
+    add_pr(1, requests=[ask | {"at": store.ts(now + timedelta(seconds=1))}])
+    assert reason(db, cfg, 1, now + timedelta(seconds=2))
 
 
 def test_an_approval_with_write_access(db, cfg, add_pr, add_run, now):

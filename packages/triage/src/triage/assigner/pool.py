@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from .. import store
 from .order import author_prs, in_order, orders
 from .priority import priority
-from .tables import all_open, find_pr_row, find_reviewer_row, open_assignments, settings
+from .tables import all_open, find_pr_row, find_reviewer_row, gave_up, open_assignments, settings
 
 # How long an open review request of a person keeps a PR out of the pool, if the reviewer inherits
 # assignments.
@@ -112,7 +112,8 @@ def check(db, cfg, pr, run, assignments, rank: int, s: dict, now: datetime) -> t
     for q in human_requests(pr):
         new = now - store.parse(q["at"]) < REQUEST_AGE
         r = cfg.is_reviewer(q["reviewer"]) and find_reviewer_row(db, q["reviewer"])
-        if r and r["inherit_assignments"] and new and q.get("open", True):
+        waits = r and r["inherit_assignments"] and new and q.get("open", True)
+        if waits and not gave_up(db, pr, r["login"], q["at"]):
             return f"review requested from {q['reviewer']} at {q['at']}", None
     entry = priority(pr, run, s, now, rank, cfg)
     if s[f"share_{entry['category']}"] <= 0:

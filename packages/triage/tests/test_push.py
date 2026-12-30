@@ -238,6 +238,42 @@ def test_a_human_assignment_gets_no_write(cfg, db, hub, go, clock):
     assert go() == [] and hub.reads == []
 
 
+@pytest.mark.parametrize(
+    ("source", "inherit"), [("human", True), ("manual", True), ("manual", False)]
+)
+def test_a_reviewer_who_gives_up_a_pr_is_no_longer_an_assignee(
+    cfg, db, hub, go, assign, clock, source, inherit
+):
+    """A person made eve and Dan assignees, and eve gives up the PR."""
+    assigner.set_reviewer(db, cfg, "eve", inherit_assignments=inherit, actor="eve")
+    eve = {"login": "eve", "by": "x", "at": store.ts(NOW), "human": True}
+    add_pr(db, assignees=json.dumps([eve, eve | {"login": "Dan"}]))
+    hub.people[1] = {"assignee": {"eve", "Dan"}, "review_request": {"eve"}}
+    hub.by_person = {"assignee": {"eve", "Dan"}, "review_request": {"eve"}}
+    if source == "manual":
+        assign("eve")
+    assigner.sync(db, cfg, clock())
+    [a] = assigner.queue(db, "eve")
+    assert a["source"] == source and go() == []
+    assigner.return_pr(db, cfg, a["id"], "eve", clock())
+    assert go() == ([(1, "DELETE", "assignee", "eve")] if inherit else [])
+    assert go() == [] and rows(db) == []
+    # An assignee that is there again, but not of a person, is not hers to give up.
+    hub.people[1]["assignee"].add("eve")
+    facts(db, assignees=[eve | {"human": False}])
+    assert go() == []
+    # Eve takes the PR again: she stays an assignee.
+    facts(db, assignees=[eve])
+    b = assigner.assign(db, cfg, SLUG, 1, "eve", "eve", clock())
+    assert (1, "DELETE", "assignee", "eve") not in go()
+    assigner.return_pr(db, cfg, b, "eve", clock())
+    go()
+    # A person assigns eve again: the bot does not touch it.
+    hub.people[1]["assignee"].add("eve")
+    facts(db, assignees=[eve | {"at": store.ts(clock())}])
+    assert go() == []
+
+
 def test_a_review_ends_the_request_and_a_new_one_starts_it_again(cfg, db, hub, go, assign, clock):
     add_pr(db)
     assign("eve")

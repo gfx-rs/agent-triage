@@ -1,5 +1,5 @@
-"""The changes that a maintainer makes: return, block, keep, leave, move, assign, unblock and
-clear, and the run requests.
+"""The changes that a maintainer makes: return, block, keep, leave, move, assign and
+unblock, and the run requests.
 
 Each function runs in one `BEGIN IMMEDIATE` transaction and writes an `audit` row with the login of
 the maintainer for each change. It raises `ValueError` with a message for the user if it refuses,
@@ -73,27 +73,11 @@ def unblock(db: sqlite3.Connection, repo: str, number: int, login: str, actor: s
             raise ValueError(f"{login} is not blocked from {repo}#{number}")
 
 
-def clear(db: sqlite3.Connection, cfg, actor: str, now: datetime) -> int:
-    """End each assignment that is not ended and not `human` as `returned`. Returns the count.
-
-    The PRs go back to the pool, with no block for a reviewer. A `human` assignment stays, because
-    sync makes it again from the GitHub assignees.
-    """
-    at = store.ts(now)
-    with store.write(db):
-        rows = db.execute(
-            "SELECT id FROM assignment WHERE state != 'ended' AND source != 'human' ORDER BY id"
-        ).fetchall()
-        for a in rows:
-            end(db, cfg, assignment(db, a["id"]), "returned", f"cleared by {actor}", at, actor)
-    return len(rows)
-
-
 def move(
     db: sqlite3.Connection, cfg, assignment_id: int, login: str, actor: str, now: datetime
 ) -> int:
-    """End an assignment, and give one of the same source to the reviewer `login`, also over its
-    limit. Returns the id of the new one.
+    """End an assignment, and give one of the same source, or a `manual` one for a `human` one, to
+    the reviewer `login`, also over its limit. Returns the id of the new one.
 
     A block of `login` from the PR ends. An assignment of a repository that is not in the config
     does not move.
@@ -109,7 +93,8 @@ def move(
         reason = f"moved by {actor} from {a['reviewer']} to {to.login}"
         end(db, cfg, a, "returned", reason, at, actor)
         cols = {"dispatch_id": a["dispatch_id"], "weight": a["weight"]}
-        new_id = _give(db, cfg, pr, to.login, a["source"], reason, actor, now, **cols)
+        source = "manual" if a["source"] == "human" else a["source"]
+        new_id = _give(db, cfg, pr, to.login, source, reason, actor, now, **cols)
     return new_id
 
 
@@ -191,16 +176,12 @@ def _give(db, cfg, pr, login: str, source: str, reason: str, actor: str, now, **
 
 
 def _open(db, assignment_id: int) -> dict:
-    """The assignment `assignment_id`, not ended, that does not come from a GitHub assignee."""
+    """The assignment `assignment_id`, not ended."""
     row = db.execute("SELECT * FROM assignment WHERE id = ?", (assignment_id,)).fetchone()
     if row is None:
         raise ValueError(f"no assignment {assignment_id}")
     if row["state"] == "ended":
         raise ValueError(f"assignment {assignment_id} is ended")
-    if row["source"] == "human":
-        raise ValueError(
-            f"assignment {assignment_id} comes from a GitHub assignee; change it on GitHub"
-        )
     return dict(row)
 
 

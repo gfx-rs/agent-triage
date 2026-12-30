@@ -12,7 +12,8 @@ log = logging.getLogger(__name__)
 def push(db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer) -> None:
     """Make each change of `assigner.github_changes` on GitHub, and store it.
 
-    A change that GitHub refuses is logged once and not made again. An error of one PR that
+    A change that GitHub refuses is logged once and not made again, but the removal of an assignee
+    that a person set is tried at each push. An error of one PR that
     `github.stops` does not match is logged, and the next push tries again.
     """
     if writer.token is None:
@@ -32,8 +33,12 @@ def push(db: sqlite3.Connection, cfg: Config, client: github.Client, writer: git
                 if c.add and now["draft"]:
                     continue
                 by_person = now[c.kind].get(c.reviewer.lower())
-                # A value that is there stays if the bot needs it, or if it is not of the bot.
-                write = by_person is None if c.add else c.added and by_person is False
+                # A value that is there stays if the bot needs it, or if it is not of the bot and
+                # the reviewer did not give it up.
+                if c.add:
+                    write = by_person is None
+                else:
+                    write = by_person is not None and (c.given_up or c.added and not by_person)
                 done = write and writer.set_person(db, c)
                 if write:
                     text = (repo, number, "add" if c.add else "remove", c.kind, c.reviewer)

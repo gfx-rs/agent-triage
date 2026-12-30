@@ -11,6 +11,7 @@ from .tables import (
     audit,
     find_pr_row,
     find_reviewer_row,
+    gave_up,
     insert_assignment,
     open_assignments,
     reviewers,
@@ -101,10 +102,11 @@ def _review_rules(db, cfg, pr, a: dict, s: dict, now: datetime, at: str) -> None
 
 def _asked_again(db, cfg, at: str) -> None:
     """Rule 3 for the assignments that ended as `approved`: a new one of the same source, if a
-    person requests a review after the newest one. Rule 6 does it for the `human` ones."""
+    person requests a review after the newest one. For a `human` one, it is `manual`: the reviewer
+    is possibly not an assignee now."""
     rows = db.execute(
         "SELECT *, max(id) FROM assignment GROUP BY repo, number, reviewer"
-        " HAVING end_reason = 'approved' AND source != 'human' ORDER BY id"
+        " HAVING end_reason = 'approved' ORDER BY id"
     ).fetchall()
     repos = {r.slug for r in cfg.repos}
     for a in rows:
@@ -120,7 +122,8 @@ def _asked_again(db, cfg, at: str) -> None:
             f"rule 3: review request for {a['reviewer']} at {ask_at} after review at {review_at}"
         )
         cols = {"active_since": ask_at, "dispatch_id": a["dispatch_id"], "weight": a["weight"]}
-        new_id = insert_assignment(db, pr, a["reviewer"], a["source"], at, **cols)
+        source = "manual" if a["source"] == "human" else a["source"]
+        new_id = insert_assignment(db, pr, a["reviewer"], source, at, **cols)
         audit(db, at, ACTOR, "assignment", new_id, None, assignment(db, new_id), reason)
 
 
@@ -169,7 +172,7 @@ def _share(db, cfg, pr, at: str) -> list[int]:
     `other_reviewer` of the active assignments. Returns the ids of the new assignments.
     """
     held = [dict(a) for a in open_assignments(db, pr["repo"], pr["number"])]
-    waiting = [a for a in held if a["state"] == "active" and a["source"] != "human"]
+    waiting = [a for a in held if a["state"] == "active"]
     for a in waiting:
         ask_at = _asked_at(pr, a["reviewer"])
         if a["other_reviewer"] and ask_at > _newest_review_at(pr, a["other_reviewer"]):
@@ -284,10 +287,8 @@ def end(db, cfg, a: dict, end_reason: str, reason: str, at: str, actor: str = AC
 
 def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
     """Rule 6: a `human` assignment for each human assignee that is a reviewer of the config and
-    inherits assignments.
-
-    The author of the PR gets none, nor does a reviewer with no write access who approves it. The
-    rules apply again to all assignments of the PR.
+    inherits assignments, as "Assign" makes one. Not for the author of the PR, nor for a reviewer
+    who `gave_up` the PR after that. The rules apply again to all assignments of the PR.
     """
     inherit = {r["login"].lower() for r in reviewers(db, cfg) if r["inherit_assignments"]}
     for pr in (p for p in store.open_prs(db, cfg) if not p["draft"]):
@@ -298,11 +299,13 @@ def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
             held = open_assignments(db, pr["repo"], pr["number"])
             if any(a["reviewer"].lower() == r.login.lower() for a in held):
                 continue
+            if gave_up(db, pr, r.login, x["at"]):
+                continue
+            block = f"block cleared: assigned on GitHub by {x['by']}"
+            clear_block(db, pr, r.login, block, at, ACTOR)
             state = (
                 "reviewed" if still_counts(pr, cfg, r.login, x["by"] or "", s, now) else "active"
             )
-            if state == "reviewed" and r.login.lower() in approvals(pr, cfg):
-                continue
             cols = {"active_since": x["at"] or at, "state": state}
             new_id = insert_assignment(db, pr, r.login, "human", at, **cols)
             if x["at"]:

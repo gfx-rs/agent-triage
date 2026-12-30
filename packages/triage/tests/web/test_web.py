@@ -644,8 +644,12 @@ def test_public_review(client, db):
     assert "<code>src/a.rs:1</code></a> Finding text." in review
     review = shown(2, [minor])
     assert '<span class="badge warn">Minor problems</span>' in review and "Blocking" not in review
+    assert "found no problems" not in review
     review = shown(3, [], head="old")
     assert '<span class="badge">No findings</span>' in review and "Outdated" not in review
+    assert "The review finished and found no problems." in review
+    run = db.execute("SELECT id FROM run WHERE number = 3").fetchone()["id"]
+    assert "The review finished and found no problems." in client.get(f"/run/{run}").text
     outdated = '<p><span class="badge">Outdated</span> <code>old</code></p>'
     assert outdated in client.get(f"/pr/{REPO}/3").text
     assert "<ul" not in review
@@ -1649,17 +1653,6 @@ def test_fill_all(client, github, db, cfg):
     assert all(p["title"] == f"PR {p['number']}" for d in got for p in d["picks"])
 
 
-def test_clear_all(client, github, db, cfg):
-    add_pr(db, 1)
-    a = add_assignment(db, 1, "bob")
-    log_in(client, github, "alice")
-    page = client.get("/queues").text
-    assert 'data-act="/queues/clear-all" data-confirm=' in page
-    assert post(client, "/queues/clear-all", {}, csrf(client)).json()["cleared"] == 1
-    row = db.execute("SELECT state, end_reason FROM assignment WHERE id = ?", (a,)).fetchone()
-    assert tuple(row) == ("ended", "returned")
-
-
 def test_reviewer_fields_of_someone_else(client, github, db, cfg):
     log_in(client, github, "alice")
     token = csrf(client)
@@ -2367,6 +2360,10 @@ def test_the_prs_that_need_a_final_approval(client, github, db):
     assert f'data-act="{url}" data-reviewer="alice">Take<' in part
     assert post(client, url, {"reviewer": "alice"}).json()["ok"]
     assert listed()[0] == ["3", "1"]
+    # The PR screens show it too.
+    row = client.get("/").text.split(f'data-key="{REPO}#1"')[1].split("</tr>")[0]
+    assert "Needs final approval" in row and "No reviewer" not in row
+    assert '<span class="badge ok">Needs final approval</span>' in client.get(f"/pr/{REPO}/1").text
     # A PR with no run is not in the pool, but it is on the list. No "Take" on an own PR.
     add_pr(db, 4, author="alice", reviews=[approved | {"at": "2026-12-18T00:00:00Z"}])
     numbers, part = listed()
@@ -2376,8 +2373,12 @@ def test_the_prs_that_need_a_final_approval(client, github, db):
     both = json.dumps([approved, approved | {"by": "alice"}])
     db.execute("UPDATE pr SET reviews = ? WHERE number = 3", (both,))
     assert listed()[0] == ["4"]
-    db.execute("UPDATE pr SET state = 'merged'")
-    assert listed()[0] == []
+    add_run(db, 4)
+    badge = '<span class="badge ok">Needs final approval</span>'
+    assert badge in client.get(f"/pr/{REPO}/4").text
+    for change in ("draft = 1", "draft = 0, state = 'merged'"):
+        db.execute(f"UPDATE pr SET {change}")
+        assert listed()[0] == [] and badge not in client.get(f"/pr/{REPO}/4").text
 
 
 def test_public_queues(client, github, db):
@@ -3605,15 +3606,13 @@ def test_assignment_changes(client, github, db):
     log_in(client, github, "Bob")
     token = csrf(client)
     queue = client.get("/queue").text
-    assert "Assigned on GitHub" in queue and "/assignment/" not in queue
+    assert f'data-act="/assignment/{human}/return"' in queue
     db.execute("UPDATE assignment SET state = 'reviewed' WHERE id = ?", (a,))
     page = client.get(f"/pr/{REPO}/1").text
     assert f'data-act="/assignment/{a}/return"' in page and "/1/assign" not in page
     # app.js sends the select of the `.act` box of a button: the give back box has none.
     [box] = re.findall(r'<div class="act">(?:(?!</div>).)*/return.*?</div>', page, re.S)
     assert "<select" not in box
-    page = client.get(f"/pr/{REPO}/2").text
-    assert "Assigned on GitHub" in page
     # Any maintainer may move any assignment; the audit row has the acting login.
     r = post(client, f"/assignment/{a}/move", {"reviewer": "bob"}, token)
     assert r.status_code == 200 and r.json() == {"ok": True}
@@ -3643,7 +3642,6 @@ def test_assignment_changes(client, github, db):
     )
     # Refusals are a 422 with the message.
     for path, body, message in [
-        (f"/assignment/{human}/return", {}, "comes from a GitHub assignee"),
         (f"/assignment/{a}/move", {"reviewer": "Bob"}, f"assignment {a} is ended"),
         (f"/assignment/{new}/move", {"reviewer": "eve"}, "eve is not a reviewer"),
         ("/assignment/99/return", {}, "no assignment 99"),

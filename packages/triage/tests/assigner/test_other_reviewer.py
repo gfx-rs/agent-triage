@@ -77,23 +77,28 @@ def test_a_review_of_someone_else_puts_the_pr_on_both_queues(db, cfg, add_pr, ad
 
 
 @pytest.mark.parametrize(
-    ("reviews", "over", "source"),
+    ("reviews", "over"),
     [
-        ([review("Bob", at=SINCE)], {}, "dispatch"),
-        ([review("dan")], {}, "dispatch"),
-        ([review("mallory")], {}, "dispatch"),
-        ([review("Bob")], {"author": "BOB"}, "dispatch"),
-        ([review("Bob")], {}, "human"),
+        ([review("Bob", at=SINCE)], {}),
+        ([review("dan")], {}),
+        ([review("mallory")], {}),
+        ([review("Bob")], {"author": "BOB"}),
     ],
-    ids=["before active_since", "no write access", "no reviewer", "the author", "human"],
+    ids=["before active_since", "no write access", "no reviewer", "the author"],
 )
-def test_reviews_that_do_not_count(db, cfg, add_pr, now, reviews, over, source):
-    assignee = {"login": "alice", "by": "carol", "at": SINCE, "human": True}
-    add_pr(1, reviews=reviews, assignees=[assignee] if source == "human" else [], **over)
-    assigner.set_reviewer(db, cfg, "alice", inherit_assignments=True, actor="a")
-    assign(db, source=source)
+def test_reviews_that_do_not_count(db, cfg, add_pr, now, reviews, over):
+    add_pr(1, reviews=reviews, **over)
+    assign(db)
     assigner.sync(db, cfg, now)
     assert rows(db) == [("alice", "active", None)] and active(db, cfg) == 1
+
+
+def test_a_review_of_someone_else_for_a_github_assignee(db, cfg, add_pr, now):
+    assignee = {"login": "alice", "by": "carol", "at": SINCE, "human": True}
+    add_pr(1, reviews=[review("Bob")], assignees=[assignee])
+    assigner.set_reviewer(db, cfg, "alice", inherit_assignments=True, actor="a")
+    assigner.sync(db, cfg, now)
+    assert rows(db) == [("alice", "active", "Bob"), ("Bob", "reviewed", None)]
 
 
 def test_a_reviewer_with_an_assignment_is_not_someone_else(db, cfg, add_pr, now):
@@ -166,7 +171,7 @@ def test_it_does_not_expire(db, cfg, add_pr, now):
     assert open_rows(db) == [("alice", "active", "Bob"), ("Bob", "reviewed", None)]
 
 
-@pytest.mark.parametrize("how", ["merged", "return", "leave", "clear", "move"])
+@pytest.mark.parametrize("how", ["merged", "return", "leave", "move"])
 def test_the_end_and_a_move_clear_it(db, cfg, add_pr, add_run, now, how):
     add_pr(1, reviews=[review("Bob")])
     add_run(1)
@@ -180,11 +185,9 @@ def test_the_end_and_a_move_clear_it(db, cfg, add_pr, add_run, now, how):
     elif how == "leave":
         assigner.leave(db, cfg, a, "alice", now)
         assert reasons(db)[-1] == "left to Bob by alice"
-    elif how == "clear":
-        assigner.clear(db, cfg, "alice", now)
     else:
         assigner.move(db, cfg, a, "eve", "alice", now)
-    bob = "ended" if how in ("merged", "clear") else "reviewed"
+    bob = "ended" if how == "merged" else "reviewed"
     want = [("alice", "ended", None), ("Bob", bob, None)]
     want += [("eve", "active", None)] if how == "move" else []
     assert rows(db) == want

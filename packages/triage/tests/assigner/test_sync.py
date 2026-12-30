@@ -105,16 +105,15 @@ def test_rule_3_a_request_after_an_approval_with_no_write_access(db, cfg, add_pr
         assert get(db, old)["end_reason"] == "approved" and rows() == []
     ask = {"by": "carol", "reviewer": "dan", "at": "2026-12-14T00:00:00Z"}
     add_pr(1, **facts, requests=[ask])
-    since = human("dan")["at"] if source == "human" else ask["at"]
+    # The bot can have removed the assignee, so the new one does not depend on it.
+    new = "manual" if source == "human" else source
     for _ in range(2):
         assigner.sync(db, cfg, now)
-        assert rows() == [(source, "active", since)]
-    if source == "human":
-        return
+        assert rows() == [(new, "active", ask["at"])]
     # A return is the end of it.
     assigner.return_pr(db, cfg, old + 1, "dan", now)
     assigner.sync(db, cfg, now)
-    assert rows() == [(source, "ended", since)]
+    assert rows() == [(new, "ended", ask["at"])]
 
 
 def test_a_comment_after_a_new_request_does_not_renew_the_approval(db, cfg, add_pr, now):
@@ -324,6 +323,38 @@ def test_rule_6_skips_the_author_and_a_held_pr(db, cfg, add_pr, now):
     ]
 
 
+def test_rule_6_an_approval_with_no_write_access_is_the_end_of_it(db, cfg, add_pr, now):
+    inherit(db, cfg, "dan")
+    add_pr(1, reviews=[by_dan()], assignees=[human("dan")])
+    for _ in range(2):
+        assigner.sync(db, cfg, now)
+        (a,) = db.execute("SELECT * FROM assignment").fetchall()
+        assert (a["source"], a["end_reason"]) == ("human", "approved")
+
+
+def test_rule_6_only_a_reviewer_who_gave_up_the_pr_last_gets_none(db, cfg, add_pr, now):
+    """On PR 1, alice returned the PR, took it again, and it closed and opened. On PR 2, a dispatch
+    expired while she was an assignee too."""
+    inherit(db, cfg)
+    assigner.set_settings(db, {"expire_days": 1}, "a")
+    for n in (1, 2):
+        add_pr(n, assignees=[human("alice")])
+    assigner.sync(db, cfg, now)
+    [a, b] = [r["id"] for r in db.execute("SELECT id FROM assignment ORDER BY number")]
+    assigner.return_pr(db, cfg, a, "alice", now)
+    assigner.assign(db, cfg, "o/r", 1, "alice", "alice", now)
+    add_pr(1, assignees=[human("alice")], state="closed")
+    db.execute("UPDATE assignment SET source = 'dispatch' WHERE id = ?", (b,))
+    assigner.sync(db, cfg, now)
+    add_pr(1, assignees=[human("alice")])
+    assigner.sync(db, cfg, now)
+    rows = db.execute("SELECT number, source, end_reason FROM assignment ORDER BY number, id")
+    assert [tuple(r) for r in rows] == [
+        *[(1, "human", "returned"), (1, "manual", "closed"), (1, "human", None)],
+        *[(2, "dispatch", "expired"), (2, "human", None)],
+    ]
+
+
 def test_rule_6_unknown_assign_event(db, cfg, add_pr, now):
     inherit(db, cfg)
     add_pr(1, assignees=[human("alice") | {"by": None, "at": None}])
@@ -331,6 +362,9 @@ def test_rule_6_unknown_assign_event(db, cfg, add_pr, now):
     (a,) = db.execute("SELECT * FROM assignment").fetchall()
     assert a["active_since"] == "2026-12-17T12:00:00Z"
     assert reason(db, a["id"]) == ["rule 6: GitHub assignee, the assign event is unknown"]
+    assigner.return_pr(db, cfg, a["id"], "alice", now)
+    assigner.sync(db, cfg, now)
+    assert db.execute("SELECT count(*) FROM assignment").fetchone()[0] == 1
 
 
 def test_a_fact_of_github_ends_no_dispatch_assignment(db, cfg, add_pr, add_run, now):

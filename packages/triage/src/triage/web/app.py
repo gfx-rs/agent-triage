@@ -810,11 +810,6 @@ def fill_all(page: Page) -> Response:
     return answer({}, dispatches=out)
 
 
-def clear_all(page: Page) -> Response:
-    """End all assignments except the `human` ones, by the logged-in maintainer."""
-    return answer({}, cleared=assigner.clear(page.db, page.cfg, page.maintainer, store.now()))
-
-
 def reviewers_post(page: Page) -> Response:
     """Save the fields of the body, which maps `login.field` to a value. A field that is not valid
     does not stop the others.
@@ -1268,7 +1263,6 @@ ROUTES = [
     ("GET", "/log", log_page, MAINTAINER),
     ("GET", "/queues", queues, ALL),
     ("POST", "/queues/fill-all", fill_all, MAINTAINER),
-    ("POST", "/queues/clear-all", clear_all, MAINTAINER),
     ("POST", "/queues/{login}/fill", fill_for, MAINTAINER),
     ("GET", "/reviewers", reviewers, MAINTAINER),
     ("POST", "/reviewers", reviewers_post, MAINTAINER),

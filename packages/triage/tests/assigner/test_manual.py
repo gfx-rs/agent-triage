@@ -4,7 +4,6 @@ from datetime import timedelta
 import pytest
 
 from triage import assigner
-from triage.assigner.tables import insert_assignment
 
 
 def prs(add_pr, add_run, numbers, **over):
@@ -151,24 +150,6 @@ def test_a_review_that_the_facts_do_not_have_yet_counts(db, cfg, add_pr, now):
     assert rows(db)[0][3] == "reviewed"
 
 
-def test_clear_ends_all_but_human(db, cfg, add_pr, add_run, now):
-    prs(add_pr, add_run, [1, 2, 3])
-    assigner.assign(db, cfg, "o/r", 2, "alice", "alice", now)
-    with db:
-        human = insert_assignment(db, {"repo": "o/r", "number": 3}, "Bob", "human", "t")
-    assigner.dispatch(db, cfg, "dan", "one_more", "dan", now, seed=1)
-    assert assigner.clear(db, cfg, "alice", now) == 2
-    assert rows(db) == [
-        (2, "alice", "manual", "ended", "returned"),
-        (3, "Bob", "human", "active", None),
-        (1, "dan", "dispatch", "ended", "returned"),
-    ]
-    assert {a[2] for a in audits(db)[-2:]} == {"cleared by alice"}
-    assert human not in {a[0] for a in audits(db)}
-    # No reviewer is blocked from the cleared PRs.
-    assert pool_of(db, cfg, now, "alice") == [1, 2]
-
-
 def test_giving_a_pr_to_a_blocked_reviewer_clears_the_block(db, cfg, add_pr, add_run, now):
     prs(add_pr, add_run, [1])
     a = assigner.assign(db, cfg, "o/r", 1, "alice", "Bob", now)
@@ -211,19 +192,26 @@ def test_refusals(db, cfg, add_pr, add_run, now):
     assert len(audits(db)) == 2
 
 
-def test_human_assignments_change_only_on_github(db, cfg, add_pr, now):
-    add_pr(1)
-    db.execute(
-        "INSERT INTO assignment (repo, number, reviewer, source, state, created_at, active_since)"
-        " VALUES ('o/r', 1, 'alice', 'human', 'active', 'x', 'x')"
-    )
-    for call in (
-        lambda: assigner.block(db, cfg, 1, "alice", now),
-        lambda: assigner.return_pr(db, cfg, 1, "alice", now),
-        lambda: assigner.move(db, cfg, 1, "Bob", "alice", now),
-    ):
-        with pytest.raises(ValueError, match="GitHub assignee"):
-            call()
+@pytest.mark.parametrize("change", ["return", "block", "move"])
+def test_a_github_assignment_changes_as_any_other(db, cfg, add_pr, now, change):
+    assigner.set_reviewer(db, cfg, "Bob", inherit_assignments=True, actor="a")
+    who = {"login": "Bob", "by": "carol", "at": SEEN, "human": True}
+    add_pr(1, assignees=[who])
+    assigner.sync(db, cfg, now)
+    if change == "move":
+        assigner.move(db, cfg, 1, "alice", "Bob", now)
+    else:
+        (assigner.block if change == "block" else assigner.return_pr)(db, cfg, 1, "Bob", now)
+    want = rows(db)
+    assert want[0][2:] == ("human", "ended", "given_back" if change == "block" else "returned")
+    assert want[1:] == ([(1, "alice", "manual", "active", None)] if change == "move" else [])
+    # The old assignee does not bring it back, but a new "assign" on GitHub does.
+    assigner.sync(db, cfg, now)
+    assert rows(db) == want
+    add_pr(1, assignees=[who | {"at": "2026-12-17T12:30:00Z"}])
+    assigner.sync(db, cfg, now)
+    assert rows(db)[-1] == (1, "Bob", "human", "active", None)
+    assert rows(db)[0][4] == "returned"
 
 
 def test_a_move_ends_the_row_and_makes_another(db, cfg, add_pr, add_run, now):

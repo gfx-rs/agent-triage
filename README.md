@@ -149,14 +149,17 @@ To get fewer PRs, lower the queue limit or select fewer refill days. For a holid
 Your PRs still expire and come back in that time, and others can still assign one to you.
 
 To give up a PR, press **Return**. If you only remove yourself on GitHub, the PR stays in your
-queue. A PR from **Inherit assignments** is the exception: you can change it only on GitHub.
+queue, except for a PR from **Inherit assignments**.
+
+With **Inherit assignments** on, an assignment on GitHub is the same as **Assign**, for one or more
+reviewers. With **Apply assignments to GitHub** on too, the tool removes you as an assignee when you
+give up the PR, also if a person made you one. To get the PR again, assign it again.
 
 The name of an author goes to the page of their PRs, where you can change their order too. The order
 has no effect on the PRs of maintainers and bots.
 
 You can also act on the queues of others, and change their settings (**Queues**, then **Reviewers**)
-and those of the tool (**Service**, then **Settings**). **Clear all queues** empties the queue of
-everyone, except for PRs from **Inherit assignments**. The audit log shows who changed what.
+and those of the tool (**Service**, then **Settings**). The audit log shows who changed what.
 
 ## What Claude and the tool can do
 
@@ -168,8 +171,9 @@ such an attempt, its review is not public, but the PR can still enter the pool. 
 lists these PRs, and those that Claude failed to review.
 
 The tool writes to GitHub as a bot, never in your name. It can add labels, set their descriptions,
-and add assignees and review requests. It removes only assignees and requests that it added. All of
-this is off until a maintainer turns it on.
+and add assignees and review requests. It removes only assignees and requests that it added, and the
+assignees with **Inherit assignments** on who gave up the PR. All of this is off until a maintainer
+turns it on.
 
 ## What is public
 

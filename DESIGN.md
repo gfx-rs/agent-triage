@@ -83,7 +83,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Only labels of the config go to GitHub, never a virtual or a forbidden one; the config refuses forbidden labels and clashes | `triage.classify`, `triage.config.Repo.labels_to_send`, `triage.config` | `test_classify::test_virtual_labels_are_never_applied`, `test_classify::test_send_labels_sends_only_labels_of_the_config`, `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_label_clashes` |
 | GitHub writes only through `github.Writer`, which asks for its token only while the setting of the write is on | `triage.github.Writer` | (triage) `test_moats::test_only_the_writer_sends_a_mutation`, `test_github::test_the_writer_makes_no_token_while_the_setting_is_off`, `test_daemon::test_apply_stored`, `test_daemon::test_describe_labels`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing` |
 | Assignees and review requests need the switch of the reviewer: while it is off, no write and no token | `triage.github.Writer`, `triage.assigner` | (triage) `test_moats::test_only_the_writer_sends_a_rest_write`, `test_github::test_the_writer_makes_no_token_while_the_switch_of_the_person_is_off`, `test_push::test_a_switch_that_is_off_writes_nothing`, `test_push::test_the_writer_reads_the_switch_just_before_each_write` |
-| The bot removes only an assignee or a review request that it added, and does not undo a removal by a person | `triage.assigner`, `triage.push` | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once` |
+| The bot removes only an assignee or a review request that it added, or an assignee with "Inherit assignments" on who gave up the PR, and does not undo a removal by a person | `triage.assigner`, `triage.push` | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_reviewer_who_gives_up_a_pr_is_no_longer_an_assignee`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once` |
 | A review request of the bot does not count as one of a person | `triage.facts.row`, `triage.assigner` | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules` |
 | Each GitHub write is off at the start, also in an old database | `config/triage.toml`, `triage.assigner.init` | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off` |
 | The label and the description write go on only when a maintainer types the text of the changes as they are at that moment, also for a direct request | `triage.web.app.write_on`, `settings_post`, `triage.web.views.write_changes` | `test_web::test_the_general_settings_do_not_turn_on_a_github_write`, `test_web::test_a_github_write_goes_on_only_for_the_changes_that_the_page_shows`, `test_web::test_the_page_of_a_github_write_shows_what_the_daemon_writes` |
@@ -169,6 +169,8 @@ Limits and leftovers:
 - An error of a push is only in the log: the header does not warn of it.
 - If a person assigns a reviewer with "Inherit assignments" on to a PR that another reviewer has,
   both have it until a person ends one.
+- If a person makes a reviewer an assignee again after they gave up the PR, and a push comes before
+  the facts have it, the bot removes the new assignee.
 - An author can move a PR that has a reviewer to the bottom. The next PR then gets rank 1, so
   `concurrency` does not hold it back.
 - The facts use the last 100 timeline events of each kind. A PR with more loses the older ones, and
@@ -252,10 +254,13 @@ A push makes GitHub follow the open assignments of the reviewers whose switch is
 `other_reviewer` is set, it makes no new request. A draft gets no addition, and a closed PR no
 write. `on_github` rows tell what the bot added:
 
-- The bot removes a value only if it added it and no person set it again after that.
+- The bot removes a value only if it added it and no person set it again after that. The exception is
+  an assignee with "Inherit assignments" on whose last assignment of the PR ended as `returned`,
+  `given_back` or `approved` after the person set it. The PR facts tell this, not
+  `on_github`.
 - If a person removes a value of the bot, the bot does not add it again.
 - A push reads the PR from GitHub just before it writes. A refusal is logged once, with no other
-  try.
+  try, but the removal of an assignee that a person set is tried at each push.
 
 ### GitHub tokens
 
@@ -513,17 +518,18 @@ An open PR that is not a draft is in the pool if:
   for that reviewer ends the wait. So do new commits, when they and the review are at least
   `new_commits_days` old.
 - No open review request of a person, less than 21 days old, is for a reviewer with "Inherit
-  assignments" on.
+  assignments" on, who did not give up the PR after it.
 
 "Approves" and "requests changes" are the newest review that is not only a comment. A GitHub
 assignee alone does not keep a PR out, but the `human` assignment of "Inherit assignments" does.
 Failing CI, merge conflicts and an injection verdict do not. The "needs a human look" list has the
 PRs with an injection verdict and those with `max_failures` failed runs.
 
-"Needs final approval" on the queues page has the PRs with no assignment that a reviewer with no
-write access approves, if they do not wait on their author and no write reviewer approves them. A
-later review request of a person for that reviewer sets the approval aside. The list also has PRs
-that are not in the pool, for example with no `ok` run: "Take" works for these too.
+"Needs final approval" is a status on the PR pages and a list on the queues page. It is for an open
+PR that is not a draft, with no assignment, that a reviewer with no write access approves, if it does not
+wait on its author and no write reviewer approves it. A later review request of a person for that
+reviewer sets the approval aside. The PR can be out of the pool, for example with no `ok` run: "Take"
+works for it too.
 
 ## Assignment
 
@@ -540,7 +546,7 @@ that are not in the pool, for example with no `ok` run: "Take" works for these t
   reviewer has the PR too, and does not block.
 - An approval of a reviewer with no write access ends the assignment (`approved`), as only a write
   reviewer can approve the merge. While that approval counts, "Assign" and "Reassign" refuse the
-  reviewer, and rule 6 skips them.
+  reviewer, and an assignment of rule 6 ends at once.
 - "Assign", "Reassign" and rule 6 make a `reviewed` assignment if an earlier review of the reviewer
   counts. An approval or a request for changes counts, unless it is dismissed, a person requested a
   review after it, or new commits as in "Pool" follow a request for changes. A comment counts only
@@ -562,8 +568,8 @@ A scheduled dispatch is due at `dispatch_hour` in the time zone of the reviewer,
 schedule. Missed days give one dispatch, and a day during a pause is not missed. The reviewers go in
 a random order, so that no one always gets the first choice.
 
-A maintainer can return, block, keep, leave, reassign and assign, also over the limit, and clear all
-queues. None of these writes to GitHub; the push does. A `human` assignment changes only on GitHub.
+A maintainer can return, block, keep, leave, reassign and assign, also over the limit. None of these
+writes to GitHub; the push does. "Reassign" of a `human` assignment makes a `manual` one.
 
 ### Sync
 
@@ -575,7 +581,7 @@ reviewer or a repository that is not in the config ends its assignments first.
    approves and has no write access: end it (`approved`).
 3. `reviewed`, and a person requests a new review, or the reviewer requested changes and there are
    new commits as in "Pool": `active` again, also over the limit. For an `approved` one, a request
-   makes a new assignment of the same source.
+   makes a new assignment of the same source, or a `manual` one for a `human` one.
 4. `active`: each write reviewer who reviewed the PR, did not write it and has no open assignment of
    it gets a `manual` one. The one with the newest review becomes the `other_reviewer`. A review
    counts if it is after `active_since`, after the newest request of a person for the assigned
@@ -584,10 +590,11 @@ reviewer or a repository that is not in the config ends its assignments first.
 5. `active`, and both `active_since` and `ready_at` are more than `expire_days` ago (0 is off), not
    a draft and no `other_reviewer`: end it (`expired`).
 6. With "Inherit assignments" on, each human assignee of a PR that is not a draft, but not its
-   author, gets a `human` assignment, also over the limit.
+   author, gets a `human` assignment, also over the limit. As with "Assign", a block ends. An
+   assignee who gave up the PR after the person set it (see "GitHub writes") gets none.
 7. A `human` assignment ends when the assignee goes or the option goes off.
 
-Rules 4 and 5 leave out `human` assignments, and rule 5 also `manual` ones. Sync never brings back
+Rule 5 leaves out `human` and `manual` assignments. Sync never brings back
 an assignment that ended for another reason than `approved`. When an assignment stays `active`
 without its `other_reviewer`, its days start again: `active_since` becomes the time of that request,
 or of the PR facts (`seen_at`, which each poll renews). Thus a review that the facts do not have yet

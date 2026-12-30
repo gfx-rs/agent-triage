@@ -399,6 +399,20 @@ def open_assignments(db: sqlite3.Connection, repo: str, number: int) -> list[sql
     ).fetchall()
 
 
+def gave_up(db: sqlite3.Connection, pr, login: str, since: str | None) -> bool:
+    """Whether the reviewer `login` gave up the PR after `since`: the last assignment ended with a
+    return, a block or an approval with no write access. With `since` None, the time does not
+    matter."""
+    last = db.execute(
+        "SELECT end_reason, ended_at FROM assignment WHERE repo = ? AND number = ? AND reviewer = ?"
+        " ORDER BY id DESC LIMIT 1",
+        (pr["repo"], pr["number"], login),
+    ).fetchone()
+    if last is None or last["end_reason"] not in ("returned", "given_back", "approved"):
+        return False
+    return last["ended_at"] >= (since or "")
+
+
 def all_open(db: sqlite3.Connection) -> dict[tuple[str, int], list[sqlite3.Row]]:
     """The `open_assignments` of each PR, by `(repo, number)`. A PR with none has an empty list."""
     out = defaultdict(list)

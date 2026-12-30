@@ -321,7 +321,8 @@ def review(cfg: Config, pr, assignments, settings: dict, now: datetime) -> dict:
     The `reviewers` are those of `assignments`, the open ones, each with its `review_status`, then
     the `other_reviews`. The `phase` is the first of `PHASES` that an open assignment is in. With no
     assignment, it is "Waiting for author", "Approved" or "No reviewer". An approval with no write
-    access alone does not make a PR "Approved".
+    access alone does not make a PR "Approved", but "Needs final approval", if it is open and
+    not a draft.
     """
     found = [{"login": a["reviewer"]} | review_status(pr, a) for a in assignments]
     others = other_reviews(cfg, pr, assignments)
@@ -337,9 +338,12 @@ def review(cfg: Config, pr, assignments, settings: dict, now: datetime) -> dict:
             phase = PHASES[0]
     elif assigner.waits_on_author(pr, cfg, settings, now):
         phase = PHASES[1]
+    elif write(r["login"] for r in others if r["status"] == "Approved"):
+        phase = "Approved"
+    elif pr["state"] == "open" and not pr["draft"] and assigner.approvals(pr, cfg):
+        phase = FINAL
     else:
-        approved = write(r["login"] for r in others if r["status"] == "Approved")
-        phase = "Approved" if approved else "No reviewer"
+        phase = "No reviewer"
     return {"reviewers": found + others, "phase": phase}
 
 
@@ -361,6 +365,9 @@ REVIEW_STATES = {
 
 # The phases of the review of a PR with a reviewer.
 PHASES = ("Review requested", "Waiting for author", "Approved")
+
+# The phase of a PR with no reviewer that only a reviewer with no write access approved.
+FINAL = "Needs final approval"
 
 
 def newest_review(pr, login: str) -> dict:
@@ -728,7 +735,7 @@ def categories(prs: list[dict], shares: list[dict]) -> list[dict]:
             | {
                 "id": s["key"].removeprefix("share_").replace("_", "-"),
                 "prs": found,
-                "phases": {x: phases.count(x) for x in ("No reviewer", *PHASES)},
+                "phases": {x: phases.count(x) for x in ("No reviewer", FINAL, *PHASES)},
                 "wait": max((p["inputs"]["days"] for p in found), default=None),
             }
         )
@@ -1546,17 +1553,17 @@ def boards(db, cfg: Config, now: datetime) -> list[dict]:
 
 
 def final_approvals(db, cfg: Config, now: datetime) -> list[dict]:
-    """The PRs with no reviewer that a reviewer with no write access approved, the oldest approval
-    first. Not each of them is in the pool. The public queues show all of these fields.
+    """The PRs in the phase `FINAL`, the oldest approval first. Not each of them is in the pool. The
+    public queues show all of these fields.
 
     `by` has the logins of these reviewers, and `at` the time of the oldest approval.
     """
     held, settings, out = assigner.all_open(db), assigner.settings(db), []
     for pr in store.open_prs(db, cfg):
         found = assigner.approvals(pr, cfg)
-        if pr["draft"] or held[pr["repo"], pr["number"]] or not found:
+        if not found or held[pr["repo"], pr["number"]]:
             continue
-        if review(cfg, pr, [], settings, now)["phase"] != "No reviewer":
+        if review(cfg, pr, [], settings, now)["phase"] != FINAL:
             continue
         by = [r.login for r in cfg.reviewers if r.login.lower() in found]
         item = {k: pr[k] for k in ("repo", "number", "title", "author")}
