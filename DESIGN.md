@@ -77,7 +77,7 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The reads and the tools get the app token that can only read; only `github.Writer` gets the one that can write | `triage.github_app`, `triage.cli` | `test_github_app::test_one_token_can_write`, `test_cli::test_the_tokens_of_a_github_app_replace_the_others`, `test_github::test_the_client_refuses_a_mutation_and_stops` |
 | Only a section header starts with the marker | `triage.document.message` | `test_document::test_only_section_headers_start_with_the_marker` |
 | A doc read stays in the directory of its doc | `triage_mcp.docs` | (mcp) `test_docs::test_a_read_stays_in_the_directory_of_the_doc`, `test_server::test_doc_tools` |
-| The private fields of a run do not go into the input of the next one | `triage.store.last_findings` | `test_classify::test_a_run_gets_the_findings_of_the_last_run` |
+| The private fields of a run do not go into the input of the next one | `triage.store.last_findings` | `test_classify::test_a_run_gets_the_findings_of_the_last_run_on_another_head` |
 | Path caps of `diff.omitted`, `shared` and threads | `triage.document` | `test_document::test_build_shape`, `test_overlapping`, `test_conversation_classes_limits_and_threads` |
 | Labels only from the config enum; injection withholds labels and drops | `triage.output`, `triage.classify` | `test_output::test_schema_enums`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing`, `test_classify::test_the_model_can_drop_path_labels` |
 | Only labels of the config go to GitHub, never a virtual or a forbidden one; the config refuses forbidden labels and clashes | `triage.classify`, `triage.config.Repo.labels_to_send`, `triage.config` | `test_classify::test_virtual_labels_are_never_applied`, `test_classify::test_send_labels_sends_only_labels_of_the_config`, `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_label_clashes` |
@@ -341,8 +341,9 @@ with a header line, `===== triage:<kind> {metadata} =====`:
 - `file`: a patch. The patches share a budget, in the order source, test, generated, and in each the
   smallest first. A patch that does not fit is in `diff.omitted`, never cut; the model reads it with
   `diff_file`.
-- `earlier-finding`: the findings of the newest `ok` run with no injection verdict. No other field
-  of that run goes in, so that `security` and `injection` cannot get into a public text.
+- `earlier-finding`: the findings of the newest `ok` run with no injection verdict, if it read
+  another head: a new review of the same code is a fresh one. No other field of that run goes in, so
+  that `security` and `injection` cannot get into a public text.
 
 `document.defuse` replaces the marker in all PR text, so only a header starts a line with it.
 
@@ -371,8 +372,8 @@ shows a secret.
 
 ## Tools
 
-The tools read files, directories, `grep` and the log of a tree; the files, headings and search of
-the docs; the diff and commits of the PR, and any commit of its mirror, which is public history; the
+The tools read files, directories, `grep` and the log of a tree; the files of the docs, and a search
+of them; the diff and commits of the PR, and any commit of its mirror, which is public history; the
 CI logs of its head; and the issues and PRs of the `readable` repositories, but not the PR itself.
 `triage_mcp.server` has the list and the caps. A result is plain text with line numbers. An error
 goes to the model as the text of the tool error.
@@ -407,6 +408,8 @@ The prompt must keep these decisions:
 - A finding is a problem that the PR causes, one in code that it adds or rewrites, or a part of its
   goal that it does not reach. A problem that a maintainer rejected is not one. There is no limit on
   the count.
+- The text of a finding is a casual, terse review comment. It names what fails, each place to fix
+  and the spec rule that it breaks.
 - An earlier finding is no fact: the answer comes from the code, and the run still reviews the whole
   PR.
 - `security` is about the base branch. A problem that the PR adds is a finding, whatever its effect.

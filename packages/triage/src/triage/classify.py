@@ -364,7 +364,7 @@ def prepare(
         with github.of_one_pr(slug, number, "read of the referenced items"):
             doc["referenced"] = github.referenced(client, refs)
     if db:
-        doc["earlier_findings"] = store.last_findings(db, slug, number)
+        doc["earlier_findings"] = store.last_findings(db, slug, number, head)
     return {"pr": pr, "base": base, "context": context, "diff": diff, "doc": doc, "docs": versions}
 
 

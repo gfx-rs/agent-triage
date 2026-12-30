@@ -6,8 +6,8 @@ which must not exist, with the ids of the old runs. The prompt, the model and th
 the config of the working directory. No label goes to GitHub.
 
 The GitHub tools read GitHub as it is now. The CI logs are there only if the PR has the same head.
-An input with earlier findings keeps them. An input with none is a first review again; with
-`--earlier`, it gets the findings of its own run, so the replay is the next run on an equal PR.
+An input with earlier findings keeps them, also those of the same head, which a new run does not
+get.
 """
 
 import argparse
@@ -48,15 +48,9 @@ def context(cfg: config.Config, var: Path, client: github.Client, run: sqlite3.R
     )
 
 
-def replay(
-    cfg: config.Config, var: Path, new: Path, token: str, run: sqlite3.Row, earlier: bool
-) -> sqlite3.Row:
+def replay(cfg: config.Config, var: Path, new: Path, token: str, run: sqlite3.Row) -> sqlite3.Row:
     """Make the run `run` again and store it in the database `new`. Return its row there."""
     text, section = run["input"], f"{document.MARKER}earlier-finding "
-    if earlier and section not in text:
-        findings = json.loads(run["output"])["findings"]
-        findings = document.earlier_findings([f | {"head": run["head_sha"]} for f in findings])
-        text = text.removesuffix(document.END) + findings + document.END
     # The facts have each value that `output.validate` reads.
     facts = text.removeprefix(f"{document.MARKER}facts =====\n").partition(f"\n{document.MARKER}")
     doc = json.loads(facts[0])
@@ -108,7 +102,6 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("new", type=Path, help="the database to make")
     p.add_argument("runs", type=int, nargs="+", help="the ids of `ok` runs")
     p.add_argument("--at-once", type=int, default=2, help="the model runs at one time")
-    p.add_argument("--earlier", action="store_true", help="give each run its own findings")
     args = p.parse_args(argv)
     if args.new.exists():
         raise SystemExit(f"{args.new} exists")
@@ -136,9 +129,7 @@ def main(argv: list[str] | None = None) -> None:
     with ThreadPoolExecutor(args.at_once) as pool:
         try:
             var = args.old.resolve().parent
-            jobs = {
-                pool.submit(replay, cfg, var, args.new, token, r, args.earlier): r for r in runs
-            }
+            jobs = {pool.submit(replay, cfg, var, args.new, token, r): r for r in runs}
             for job in as_completed(jobs):
                 run = jobs[job]
                 name = f"{run['repo']}#{run['number']} run {run['id']}"

@@ -314,8 +314,8 @@ def test_the_tools_of_the_worker_run_in_the_sandbox(cfg, db, setup):
     assert answers == []
 
 
-def test_a_run_gets_the_findings_of_the_last_run(cfg, db, setup):
-    answers, _, pr = setup
+def test_a_run_gets_the_findings_of_the_last_run_on_another_head(cfg, db, setup):
+    answers, *_ = setup
     lost = {"path": "core/a.rs", "line": 1, "title": "No check", "text": "It panics."}
     lost |= {"blocking": True, "confidence": "high"}
     security = {"verdict": True, "reach": "web", "confidence": "high", "reason": "SECRET-1"}
@@ -323,22 +323,24 @@ def test_a_run_gets_the_findings_of_the_last_run(cfg, db, setup):
     private["serious_fix"] = {"verdict": True, "confidence": "high", "reason": "SECRET-3"}
     answers.append(([], result(output_value(findings=[lost], **private))))
     run(db, cfg)
+    old = "o" * 40
+    db.execute("UPDATE run SET head_sha = ?", (old,))
     answers.append(([], claude.TaskError("Claude process timed out")))
     with pytest.raises(classify.Failed):
         run(db, cfg)
     fixed = {"1": {"status": "fixed", "reason": "The check is there."}}
-    answers.append(([], result(output_value(earlier=fixed))))
+    answers.append(([], result(output_value(earlier=fixed, findings=[lost]))))
     run(db, cfg)
     answers.append(([], result(output_value())))
     run(db, cfg)
     first, _, second, third = runs(db)
-    header = {"id": 1, "head": pr["headRefOid"], "path": "core/a.rs", "line": 1, "blocking": True}
+    header = {"id": 1, "head": old, "path": "core/a.rs", "line": 1, "blocking": True}
     section = f"===== triage:earlier-finding {json.dumps(header)} =====\nNo check\nIt panics.\n"
     assert second["input"].endswith(section + document.END)
     # The private fields of the last run are not in the input.
     assert "SECRET" in first["output"] and "SECRET" not in second["input"]
     assert json.loads(second["output"])["earlier"] == fixed
-    # Only the last run counts: it has no findings.
+    # The third run reads the same head as the second one.
     for row in (first, third):
         assert "earlier-finding" not in row["input"] and '"earlier"' not in row["schema"]
 

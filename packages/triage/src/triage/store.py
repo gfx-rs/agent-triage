@@ -575,10 +575,11 @@ def classifications(db: sqlite3.Connection, where: str = "1") -> dict[tuple[str,
 EARLIER_CAP = 50
 
 
-def last_findings(db: sqlite3.Connection, repo: str, number: int) -> list[dict]:
+def last_findings(db: sqlite3.Connection, repo: str, number: int, head: str) -> list[dict]:
     """Return the findings of the newest `ok` run of a PR that is `reviewed` (`PUBLIC`) and has no
-    injection verdict, on any head: at most `EARLIER_CAP`, the blocking ones first. Each has the
-    commit of that run as `head`.
+    injection verdict: at most `EARLIER_CAP`, the blocking ones first. Each has the commit of that
+    run as `head`. There are none if that run read the commit `head`: a new review of the same code
+    starts with no list.
     """
     query = (
         f"SELECT head_sha, output, {PUBLIC} FROM run"
@@ -586,7 +587,9 @@ def last_findings(db: sqlite3.Connection, repo: str, number: int) -> list[dict]:
         " AND NOT json_extract(output, '$.injection.verdict') ORDER BY id DESC"
     )
     run = db.execute(query, (repo, number)).fetchone()
-    findings = json.loads(run["output"])["findings"] if run else []
+    if run is None or run["head_sha"] == head:
+        return []
+    findings = json.loads(run["output"])["findings"]
     return [f | {"head": run["head_sha"]} for f in findings[:EARLIER_CAP]]
 
 

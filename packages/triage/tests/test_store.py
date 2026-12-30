@@ -180,7 +180,8 @@ def test_classification_is_the_newest_ok_run_on_any_head(db):
 
 def test_last_findings_are_of_the_newest_ok_run_that_reviewed_the_pr(db):
     add_pr(db)
-    assert store.last_findings(db, SLUG, 1) == []
+    head = "n" * 40
+    assert store.last_findings(db, SLUG, 1, head) == []
 
     def reviewed(title, schema='{"blocking"}', injection=False, **over):
         injection = {"verdict": injection}
@@ -192,10 +193,11 @@ def test_last_findings_are_of_the_newest_ok_run_that_reviewed_the_pr(db):
     reviewed("c", schema="{}")
     reviewed("d", injection=True)
     add_run(db, status="failed")
-    assert store.last_findings(db, SLUG, 1) == [{"title": "b", "head": "o" * 40}]
+    assert store.last_findings(db, SLUG, 1, "o" * 40) == []
+    assert store.last_findings(db, SLUG, 1, head) == [{"title": "b", "head": "o" * 40}]
     many = {"findings": [{"title": str(n)} for n in range(60)], "injection": {"verdict": False}}
     add_run(db, output=json.dumps(many), schema='{"blocking"}')
-    titles = [f["title"] for f in store.last_findings(db, SLUG, 1)]
+    titles = [f["title"] for f in store.last_findings(db, SLUG, 1, head)]
     assert titles == [str(n) for n in range(store.EARLIER_CAP)]
 
 

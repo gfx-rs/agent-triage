@@ -15,10 +15,11 @@ FINDING |= {"confidence": "high"}
 
 @pytest.fixture
 def replay(cfg, db, work, monkeypatch, tmp_path):
-    """Two `ok` runs, 1 with a finding and 2 with none, and a fake model that gives the finding.
+    """Two `ok` runs and a fake model that gives a finding. Run 1 has a finding and an earlier one,
+    and run 2 has none.
 
-    Return a function that runs the script on them, with more arguments. It returns the new runs by
-    id, and the call of the model for each run by its input.
+    Return a function that runs the script on them. It returns the new runs by id, and the call of
+    the model for each run by its input.
     """
     head = commit(work, "head")
     repo = cfg.repo(SLUG)
@@ -28,6 +29,7 @@ def replay(cfg, db, work, monkeypatch, tmp_path):
     for number, findings in ((1, [FINDING]), (2, [])):
         add_pr(db, number)
         doc = document.build(cfg, repo, pr_node(number=number), diff, {}, [], {}, {})
+        doc["earlier_findings"] = [f | {"head": "o" * 40} for f in findings]
         values = {"output": json.dumps(output_value(findings=findings)), "cost_usd": 0.5}
         values |= {"input": document.message(doc), "schema": schema, "trees": trees}
         add_run(db, number, head=head, **values)
@@ -52,9 +54,9 @@ def replay(cfg, db, work, monkeypatch, tmp_path):
     # The handler of SIGTERM is of the whole process.
     monkeypatch.setattr("signal.signal", lambda *a: None)
 
-    def call(*args):
+    def call():
         new = tmp_path / "new.sqlite"
-        main([str(store.path(cfg)), str(new), "2", "1", "--at-once", "2", *args])
+        main([str(store.path(cfg)), str(new), "2", "1", "--at-once", "2"])
         rows = store.read_only(new).execute("SELECT * FROM run").fetchall()
         return {r["id"]: r for r in rows}, calls
 
@@ -70,6 +72,7 @@ def test_a_replay_has_the_same_input_and_leaves_the_old_database(replay, db, cap
         assert new["input"] == old["input"] == calls[old["number"]][0]
         assert (new["status"], new["model"], new["cost_usd"]) == ("ok", "new-model", 0.25)
         assert new["system_prompt"].startswith("Triage the PR.")
+        assert ('"earlier"' in new["schema"]) == (old["id"] == 1)
         assert calls[old["number"]][1].trees["head"].commit == old["head_sha"]
     lines = [" ".join(x.split()) for x in capsys.readouterr().out.splitlines()]
     assert lines[0] == "run findings blocking cost in $"
@@ -80,14 +83,6 @@ def test_a_replay_has_the_same_input_and_leaves_the_old_database(replay, db, cap
     assert lines[3:] == ["2 runs 1 -> 2 1 -> 2 1 -> 0.5"]
     with pytest.raises(SystemExit, match="exists"):
         replay()
-
-
-def test_with_earlier_a_run_gets_its_own_findings(replay):
-    rows, calls = replay("--earlier")
-    section = "===== triage:earlier-finding "
-    assert [calls[n][0].count(section) for n in (1, 2)] == [1, 0]
-    assert calls[1][0].endswith("Lost\nIt fails.\n" + document.END)
-    assert json.loads(rows[1]["output"])["earlier"]["1"]["status"] == "still_there"
 
 
 def test_a_failed_replay_does_not_stop_the_others(replay, monkeypatch, capsys):
