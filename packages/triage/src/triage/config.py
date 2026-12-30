@@ -38,6 +38,7 @@ SETTINGS = (
     "prompt_paused",
     "max_concurrent_runs",
     "retriage_hours",
+    "relabel_hours",
     "write_labels",
     "write_label_descriptions",
     "write_checks",
@@ -82,15 +83,18 @@ class Tag:
 
     label: str
     description: str
-    """The description for people. It is on GitHub too, if the tag is not virtual."""
+    """The description for people, also on GitHub."""
     field: str | None = None
     """One of `FIELDS` for a field tag, or None for a free tag."""
-    virtual: bool = False
-    """True if the label never goes to GitHub."""
     llm_description: str | None = None
     """Replaces `description` in the system prompt."""
     added_llm_description: str | None = None
     """Goes after `description` in the system prompt."""
+
+    @property
+    def group(self) -> str | None:
+        """The first part of `field`, such as `type`. The tags of a group are the values of it."""
+        return self.field and self.field.partition(".")[0]
 
     @property
     def prompt(self) -> str:
@@ -150,41 +154,64 @@ class Repo:
     def fields_on(self, labels: list[str]) -> set[str]:
         """Return the fields, such as `type`, that a tag in `labels` sets, by `label_key`."""
         keys = {label_key(label) for label in labels}
-        return {
-            t.field.partition(".")[0] for t in self.tags if t.field and label_key(t.label) in keys
-        }
+        return {t.group for t in self.tags if t.group and label_key(t.label) in keys}
+
+    def field_changes(
+        self, found: dict, current: list[dict], removed: list[dict], since: str
+    ) -> tuple[list[str], list[str]]:
+        """Return the field tags that go on a PR, and those that the bot takes off it.
+
+        The arguments are those of `labels_to_send`. A field with no label gets the tag that the
+        model selected. A label that the bot added goes if the model selected the other one now, or
+        if the PR has a label of the field that is not of the bot. A field does not change while a
+        removal in it is later than `since`, or with an injection verdict.
+        """
+        add, remove = [], []
+        chosen = set() if found["withheld"] else {label_key(x) for x in found["by_model"]}
+        held = self.fields_on([x["name"] for x in removed if x["at"] > since])
+        for tag in self.tags:
+            key = label_key(tag.label)
+            if not tag.group or key not in chosen or tag.group in held:
+                continue
+            on = [x for x in current if tag.group in self.fields_on([x["name"]])]
+            own = [x["name"] for x in on if x.get("own")]
+            old = own if len(own) < len(on) else [x for x in own if label_key(x) != key]
+            if len(old) == len(on):
+                add.append(tag.label)
+            remove += old
+        return add, remove
 
     def labels_to_send(
-        self, new: list[str], current: list[str], removed: list[str]
-    ) -> tuple[list[str], list[str]]:
-        """Return the labels of `new` that go on a PR, and those that the config does not allow.
+        self, found: dict, current: list[dict], removed: list[dict], since: str
+    ) -> tuple[list[str], list[str], list[str]]:
+        """Return the labels that go on a PR, those that the bot takes off it, and those that the
+        config does not allow.
 
-        `current` are the labels of the PR, and `removed` those that a person removed from it:
-        neither goes on. The config allows the tags that are not virtual and the path labels, never
-        one of `FORBIDDEN_LABELS`. A field tag does not go on if the PR has a label of the same
-        field. Labels compare by `label_key`.
+        `found` is the `run.labels` of its run, `current` are the labels of the PR, with `own` true
+        if the bot added it, and `removed` those that someone else removed from it. A label of `new`
+        goes on if it is in neither. The config allows the tags and the path labels, never one of
+        `FORBIDDEN_LABELS`. For the field tags, see `field_changes`. Labels compare by `label_key`.
         """
-        allowed = {label_key(t.label): t.label for t in self.tags if not t.virtual}
+        allowed = {label_key(t.label): t.label for t in self.tags}
         allowed |= {label_key(p.label): p.label for p in self.path_labels}
         for label in FORBIDDEN_LABELS:
             allowed.pop(label_key(label), None)
-        have = {label_key(label) for label in current + removed}
-        on_pr = self.fields_on(current)
-        have |= {
-            label_key(t.label) for t in self.tags if t.field and t.field.partition(".")[0] in on_pr
-        }
-        refused = [label for label in new if label_key(label) not in allowed]
-        order = dict.fromkeys(label_key(label) for label in new)
-        return [allowed[k] for k in order if k in allowed and k not in have], refused
+        out = {label_key(x["name"]) for x in (*current, *removed)}
+        out |= {label_key(t.label) for t in self.tags if t.field}
+        send = [k for k in dict.fromkeys(map(label_key, found["new"])) if k not in out]
+        add, remove = self.field_changes(found, current, removed, since)
+        send += [label_key(x) for x in add]
+        refused = [label for label in found["new"] if label_key(label) not in allowed]
+        return [allowed[k] for k in send if k in allowed], remove, refused
 
     def description_changes(self, found: Iterable) -> list[tuple[Tag, Mapping | None]]:
-        """Return each tag that is not virtual and whose description on GitHub is another one.
+        """Return each tag whose description on GitHub is another one.
 
         `found` are the labels of the repository, each with `name` and `description`. Each tag
         comes with its label of `found`, or None if the repository does not have it.
         """
         by_key = {label_key(x["name"]): x for x in found}
-        pairs = [(t, by_key.get(label_key(t.label))) for t in self.tags if not t.virtual]
+        pairs = [(t, by_key.get(label_key(t.label))) for t in self.tags]
         return [(t, x) for t, x in pairs if x is None or (x["description"] or "") != t.description]
 
 
@@ -288,8 +315,8 @@ def _check_repo(repo: Repo) -> None:
         raise SystemExit(
             f"{repo.slug}: {both[0]!r} has both llm_description and added_llm_description"
         )
-    if {label_key(t.label) for t in repo.tags if t.virtual} & set(paths):
-        raise SystemExit(f"{repo.slug}: a path label is the label of a virtual tag")
+    if {label_key(t.label) for t in repo.tags if t.field} & set(paths):
+        raise SystemExit(f"{repo.slug}: a path label is the label of a field tag")
     if repo.impact not in (None, *IMPACTS):
         raise SystemExit(f"{repo.slug}: impact must be one of {IMPACTS}")
     fields = [t.field for t in repo.tags if t.field is not None]

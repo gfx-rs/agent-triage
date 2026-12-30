@@ -19,14 +19,14 @@ def _repo(pr, cfg):
     return next((r for r in cfg.repos if r.slug == pr["repo"]), None)
 
 
-def human_values(pr, cfg) -> dict[str, str]:
-    """The `type` and `impact` that the human field tag labels of the PR set.
+def label_values(pr, cfg) -> dict[str, str]:
+    """The `type` and `impact` that the field tag labels of the PR set.
 
     With both labels of one field, `bug` and `webgpu` win. Labels compare by `label_key`.
     """
     repo = _repo(pr, cfg)
     fields = {label_key(t.label): t.field for t in (repo.tags if repo else []) if t.field}
-    keys = [label_key(x["name"]) for x in store.loads(pr["labels"]) if x["human"]]
+    keys = [label_key(x["name"]) for x in store.loads(pr["labels"])]
     found = {fields[k] for k in keys if k in fields}
     out = {}
     for field in ("type.enhancement", "type.bug", "webgpu.false", "webgpu.true"):
@@ -62,7 +62,7 @@ def priority(pr, run, settings: dict, now: datetime, rank: int, cfg) -> dict:
 
     `run` is the newest `ok` run of the PR. `rank` is the rank of the PR among the open non-draft
     PRs of its author in the repository, from 1. A repository with `impact` sets the impact. With
-    no impact from a human label, the config or the model, a PR that is not of a maintainer gets a
+    no impact from a label, the config or the model, a PR that is not of a maintainer gets a
     WebGPU category.
     """
     output = store.loads(run["output"])
@@ -74,8 +74,8 @@ def priority(pr, run, settings: dict, now: datetime, rank: int, cfg) -> dict:
         fixed = {}
         if "webgpu" in output:
             model["impact"] = "webgpu" if output["webgpu"]["verdict"] else "native"
-    human = human_values(pr, cfg)
-    value = model | fixed | human
+    on_pr = label_values(pr, cfg)
+    value = model | fixed | on_pr
 
     author_class = pr["author_class"]
     contributor = author_class not in ("maintainer", "bot")
@@ -109,8 +109,8 @@ def priority(pr, run, settings: dict, now: datetime, rank: int, cfg) -> dict:
             "ready_at": pr["ready_at"],
             "days": days,
             "type": value["type"],
-            "type_source": "human" if "type" in human else "model",
+            "type_source": "label" if "type" in on_pr else "model",
             "impact": value.get("impact"),
-            "impact_source": "human" if "impact" in human else "config" if fixed else "model",
+            "impact_source": "label" if "impact" in on_pr else "config" if fixed else "model",
         },
     }

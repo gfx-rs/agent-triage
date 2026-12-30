@@ -113,13 +113,21 @@ def test_merged_counts():
         github.merged_counts(client, "o/r", ["a"] * (github.COUNT_BATCH + 1))
 
 
-def writer(token="write-token"):
+def labels_page(**nodes):
+    """The answer of `github.LABELS` with these labels, by node id."""
+    page = {"pageInfo": {"hasNextPage": False}, "nodes": []}
+    page["nodes"] = [{"id": i, "name": name} for i, name in nodes.items()]
+    return {"repository": {"labels": page}}
+
+
+def writer(token="write-token", status=200):
     """A `Writer` whose HTTP is fake, and the list of its requests: the token and the body."""
     out, sent = github.Writer(token and (lambda: token)), []
 
     def answer(request):
         sent.append((request.headers["authorization"], json.loads(request.content)))
-        return httpx.Response(200, json={"data": {"x": 1}})
+        body = {"node_id": "NEW"} if request.url.path.endswith("/labels") else {"data": {"x": 1}}
+        return httpx.Response(status, json=body)
 
     out.http = httpx.Client(transport=httpx.MockTransport(answer))
     return out, sent
@@ -128,20 +136,43 @@ def writer(token="write-token"):
 def test_add_labels(cfg, db):
     set_writes(db, cfg, "write_labels")
     hub, sent = writer()
-    client = FakeClient({"repository": {"l0": {"id": "L0"}, "l1": None, "l2": {"id": "L2"}}})
-    assert hub.add_labels(db, client, "o/r", "PR_1", ["a", "b", "c"]) == ["b"]
-    # The read of the ids goes through the client that can only read.
-    [(query, variables)] = client.calls
-    assert variables == {"owner": "o", "name": "r", "n0": "a", "n1": "b", "n2": "c"}
-    assert "mutation" not in query
-    [(token, body)] = sent
-    assert token == "bearer write-token" and body["query"].startswith("mutation")
-    assert body["variables"] == {"id": "PR_1", "labels": ["L0", "L2"]}
+    client = FakeClient(labels_page(L0="A", L2="c"))
+    # Labels compare by `label_key`: `A` of the repository is `a`.
+    hub.add_labels(db, client, "o/r", "PR_1", {"a": "A.", "b": "B.", "c": "C."})
+    # The read of the labels goes through the client that can only read.
+    [(query, _)] = client.calls
+    assert query == github.LABELS and "mutation" not in query
+    # The label that the repository does not have is made first.
+    [(first, new), (second, body)] = sent
+    assert first == second == "bearer write-token"
+    assert new == {"name": "b", "description": "B.", "color": github.LABEL_COLOR}
+    assert body["query"].startswith("mutation")
+    assert body["variables"] == {"id": "PR_1", "labels": ["L0", "NEW", "L2"]}
+    hub.add_labels(db, FakeClient(), "o/r", "PR_1", {})
+    assert len(sent) == 2
 
-    client = FakeClient({"repository": {"l0": None}})
-    assert hub.add_labels(db, client, "o/r", "PR_1", ["a"]) == ["a"]
-    assert hub.add_labels(db, FakeClient(), "o/r", "PR_1", []) == []
-    assert len(sent) == 1
+
+def test_remove_labels(cfg, db):
+    set_writes(db, cfg)
+    hub, sent = writer()
+    with pytest.raises(RuntimeError, match="write_labels is off"):
+        hub.remove_labels(db, "PR_1", ["A"])
+    set_writes(db, cfg, "write_labels")
+    hub.remove_labels(db, "PR_1", [])
+    assert sent == []
+    hub.remove_labels(db, "PR_1", ["A"])
+    [(_, body)] = sent
+    assert "removeLabelsFromLabelable" in body["query"]
+    assert body["variables"] == {"id": "PR_1", "labels": ["A"]}
+
+
+def test_a_label_that_github_refuses_adds_none(cfg, db):
+    set_writes(db, cfg, "write_labels")
+    hub, sent = writer(status=422)
+    with pytest.raises(httpx.HTTPStatusError):
+        hub.add_labels(db, FakeClient(labels_page()), "o/r", "PR_1", {"a": "A."})
+    # Only the request that creates the label went out.
+    assert [body.get("name") for _, body in sent] == ["a"]
 
 
 def test_describe_label_sets_only_the_description(cfg, db):
@@ -159,7 +190,7 @@ def test_the_writer_makes_no_token_while_the_setting_is_off(cfg, db):
     hub.token = lambda: asked.append("token") or "write-token"
     writes = {
         "write_labels": lambda hub: hub.add_labels(
-            db, FakeClient({"repository": {"l0": {"id": "L0"}}}), "o/r", "PR_1", ["a"]
+            db, FakeClient(labels_page()), "o/r", "PR_1", {"a": "A."}
         ),
         "write_label_descriptions": lambda hub: hub.describe_label(db, "L0", "Text."),
     }
@@ -173,7 +204,7 @@ def test_the_writer_makes_no_token_while_the_setting_is_off(cfg, db):
     set_writes(db, cfg, *WRITES)
     for write in writes.values():
         write(hub)
-    assert len(asked) == len(sent) == 2
+    assert len(asked) == len(sent) == 3
     # With no GitHub App, the settings have no effect.
     hub, sent = writer(None)
     for setting, write in writes.items():
@@ -244,13 +275,24 @@ def test_the_client_refuses_a_mutation_and_stops():
 
 
 def test_pr_labels():
-    nodes = {"nodes": [{"name": "a"}, {"name": "b"}]}
-    # A person removed `c` last, and an app removed `d` last.
-    removals = [("Bot", "c"), ("User", "c"), ("User", "d"), ("Bot", "d")]
-    events = [{"actor": {"__typename": t}, "label": {"name": x}} for t, x in removals]
-    events.append({"actor": None, "label": {"name": "e"}})
-    client = FakeClient({"node": {"labels": nodes, "unlabeled": {"nodes": events}}}, {"node": None})
-    assert github.pr_labels(client, "PR_1") == (["a", "b"], ["c"])
+    nodes = {"nodes": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}
+
+    def event(at, kind, login, label):
+        return {"createdAt": at, "actor": {"__typename": kind, "login": login}, "label": label}
+
+    a, b, c, d = ({"name": x} for x in "abcd")
+    added = [event("1", "Bot", "app", a), event("2", "Bot", "app", b), event("3", "User", "x", b)]
+    # The app removed `d` last, and others `c` and `e`.
+    removals = [event("4", "User", "x", c), event("5", "User", "x", c)]
+    removals += [event("6", "User", "x", d), event("7", "Bot", "app", d)]
+    removals.append({"createdAt": "8", "actor": None, "label": {"name": "e"}})
+    node = {"labels": nodes, "labeled": {"nodes": added}, "unlabeled": {"nodes": removals}}
+    viewer = {"viewer": {"login": "app[bot]"}}
+    client = FakeClient(viewer | {"node": node}, viewer | {"node": None})
+    assert github.pr_labels(client, "PR_1") == (
+        [{"id": "A", "name": "a", "own": True}, {"id": "B", "name": "b", "own": False}],
+        [{"name": "c", "at": "5"}, {"name": "e", "at": "8"}],
+    )
     assert github.pr_labels(client, "PR_1") == ([], [])
     assert client.calls[0] == (github.PR_LABELS, {"id": "PR_1"})
     assert "mutation" not in github.PR_LABELS

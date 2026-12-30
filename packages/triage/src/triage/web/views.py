@@ -20,7 +20,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .. import assigner, store
-from ..config import DOCS_RETRY, RUN_SETTINGS, WRITE_SETTINGS, Config, label_key
+from ..config import DOCS_RETRY, RUN_SETTINGS, WRITE_SETTINGS, Config, Repo, label_key
 
 TYPES = ("bug", "enhancement")
 IMPACTS = ("webgpu", "native")
@@ -61,6 +61,7 @@ SETTING_GROUPS = {
         "new_commits_days",
     ),
     "Model runs": RUN_SETTINGS,
+    "Labels on GitHub": ("relabel_hours",),
     "Check run on GitHub": ("write_checks",),
 }
 
@@ -90,6 +91,7 @@ LABELS = {
     "prompt_paused": "Prompt backlog paused",
     "max_concurrent_runs": "Parallel runs",
     "retriage_hours": "Hours between automatic runs of a PR",
+    "relabel_hours": "Hours before a removed label comes back",
     "write_labels": "Labels of PRs",
     "write_label_descriptions": "Descriptions of labels",
     "write_checks": "Show the state on each PR (1: on)",
@@ -210,49 +212,58 @@ def write_changes(db, cfg: Config, key: str) -> dict:
     """What the daemon writes to GitHub after the setting `key`, one of `WRITE_SETTINGS`, goes on.
 
     `rows` are the changes, from the facts of the last poll: the labels of each PR, or the old and
-    the new description of each label. `missing` has the labels that a repository does not have, by
-    repository: they get no write. `old` is the count of the `rows` of a run from an older prompt.
+    the new description of each label. `create` has the labels that a repository does not have, by
+    repository: the write creates them. `old` is the count of the `rows` of a run from an older
+    prompt.
     `unread` are the repositories whose labels no poll has read. A row with `read` false can have
-    labels that a person removed: they do not go on.
-    `text` is what a maintainer types to confirm, and `version` is another one for other `rows`.
+    labels that someone removed: they do not go on.
+    `text` is what a maintainer types to confirm, and `version` is another one for other `rows` or
+    `create`.
     """
     found = {}
     for r in db.execute("SELECT * FROM label ORDER BY name"):
         found.setdefault(r["repo"], []).append(r)
     unread = [r.slug for r in cfg.repos if r.slug not in found]
-    rows, missing, old = [], {}, 0
+    rows, create, old = [], {}, 0
     if key == "write_labels":
         colors = label_colors(db)
-        for pr, run, labels in store.unsent(db, cfg):
-            on_pr = [x["name"] for x in json.loads(pr["labels"])]
-            removed = json.loads(pr["unlabeled"] or "[]")
-            send, _ = cfg.repo(pr["repo"]).labels_to_send(labels["new"], on_pr, removed)
+        since = assigner.relabel_since(db, store.now())
+        for pr, run, labels in store.unsent(db, cfg, since):
+            on_pr, gone = json.loads(pr["labels"]), json.loads(pr["unlabeled"] or "[]")
+            send, off, _ = cfg.repo(pr["repo"]).labels_to_send(labels, on_pr, gone, since)
             has = colors.get(pr["repo"])
-            if gone := [x for x in send if has and label_key(x) not in has]:
-                missing.setdefault(pr["repo"], set()).update(gone)
-            if send := [x for x in send if x not in gone]:
-                row = _item(pr) | {"labels": send, "read": pr["unlabeled"] is not None}
-                rows.append(row | {"chips": [(x, (has or {}).get(label_key(x))) for x in send]})
+            if new := [x for x in send if has and label_key(x) not in has]:
+                create.setdefault(pr["repo"], set()).update(new)
+            if send or off:
+                row = _item(pr) | {"labels": send, "off": off, "read": pr["unlabeled"] is not None}
+                for name, names in (("chips", send), ("off_chips", off)):
+                    row[name] = [(x, (has or {}).get(label_key(x))) for x in names]
+                rows.append(row)
                 old += store.is_old(run, cfg)
         count = sum(len(r["labels"]) for r in rows)
         text = f"add {plural(count, 'label')}"
+        if off := sum(len(r["off"]) for r in rows):
+            text += f" and remove {plural(off, 'label')}"
     else:
         for repo in cfg.repos:
             for tag, label in repo.description_changes(found.get(repo.slug, [])):
                 if label is None:
                     if repo.slug in found:
-                        missing.setdefault(repo.slug, set()).add(tag.label)
+                        create.setdefault(repo.slug, set()).add(tag.label)
                     continue
                 row = {"repo": repo.slug, "label": label["name"], "color": label["color"]}
                 rows.append(row | {"old": label["description"], "new": tag.description})
         text = f"set {plural(len(rows), 'description')}"
+        if new := sum(map(len, create.values())):
+            text += f" and create {plural(new, 'label')}"
+    create = {repo: sorted(labels) for repo, labels in create.items()}
     return {
         "rows": rows,
-        "missing": {repo: sorted(labels) for repo, labels in missing.items()},
+        "create": create,
         "unread": unread,
         "old": old,
         "text": text,
-        "version": hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16],
+        "version": hashlib.sha256(json.dumps([rows, create]).encode()).hexdigest()[:16],
     }
 
 
@@ -584,7 +595,7 @@ def public_labels(run: sqlite3.Row, cfg: Config, github: list[dict] = ()) -> dic
                 "confidence": _enum(x.get("confidence"), CONFIDENCE) if told else None,
                 "reason": str(x["reason"]) if told and x["reason"] else None,
             }
-            for x in run_labels(run, github)["labels"]
+            for x in run_labels(run, github, repo)["labels"]
             if x["label"] in known or x["human"] is not None
         ]
     }
@@ -926,7 +937,7 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
     return {
         "said": said,
         "review": said and public_review(cfg, pr, run, said["findings"]),
-        "labels": run_labels(run, json.loads(pr["labels"])),
+        "labels": run_labels(run, json.loads(pr["labels"]), cfg.repo(repo)),
         "trigger": trigger,
         "run_reason": reason,
         "request": request and dict(request),
@@ -998,20 +1009,19 @@ def blocked(assignments) -> list[dict]:
 # The marks of `run.labels` that the label table shows, with their status words.
 MARKS = {
     "new": "new",
-    "virtual": "virtual",
-    "skipped": "skipped",
     "dropped": "dropped by model",
 }
 
 
-def run_labels(run, github: list[dict] = ()) -> dict:
+def run_labels(run, github: list[dict] = (), repo: Repo | None = None) -> dict:
     """The label table of a run or a PR.
 
     First each label of the `ok` run `run`, if not None, with its origin, the model's reason of a
     free tag or of a dropped path label, and the marks of `run.labels`. Then each other label of
     `github`, the labels of the PR on GitHub, with the origin `human` or `not_human`. A label of
     `github` has its `human` flag; each other label has `human` None. `status` is the words of the
-    marks and of `on GitHub`.
+    marks and of `on GitHub`. With `repo`, a field tag of the run goes if `github` has only the
+    other label of its field: that one counts.
     """
     found = json.loads(run["labels"] or "{}") if run else {}
     output = json.loads(run["output"]) if run else {}
@@ -1026,6 +1036,10 @@ def run_labels(run, github: list[dict] = ()) -> dict:
     # Matched as `label_key` matches: case and spaces ignored.
     on = {label_key(x["name"]): x for x in github}
     ran = origins(found.get("by_path", []), found.get("by_model", []))
+    if repo:
+        fields = repo.fields_on(list(on))
+        fixed = {label_key(t.label) for t in repo.tags if t.group in fields}
+        ran = [x for x in ran if (key := label_key(x["label"])) in on or key not in fixed]
     flag = {True: ["on GitHub (human)"], False: ["on GitHub (not human)"], None: []}
     items = [
         item

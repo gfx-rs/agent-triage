@@ -66,8 +66,8 @@ def make_repo(**over) -> Repo:
             Tag("docs", "Docs only."),
             Tag("type: bug", "A fix.", field="type.bug"),
             Tag("type: enhancement", "Not a fix.", field="type.enhancement"),
-            Tag("impact: webgpu", "WebGPU.", field="webgpu.true", virtual=True),
-            Tag("impact: native", "Native.", field="webgpu.false", virtual=True),
+            Tag("impact: webgpu", "WebGPU.", field="webgpu.true"),
+            Tag("impact: native", "Native.", field="webgpu.false"),
         ],
         "path_labels": [
             PathLabel("area: core", ["core/**"]),
@@ -152,7 +152,7 @@ def add_run(db, number=1, status="ok", head=HEAD, started=NOW, **over) -> int:
         "effort": "e",
         "prompt_version": 1,
         "system_prompt": "p",
-        "labels": json.dumps({"new": [], "applied": False}),
+        "labels": json.dumps({"by_model": [], "withheld": False, "new": [], "applied": False}),
     } | over
     return store.insert(db, "run", row)
 

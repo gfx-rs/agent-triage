@@ -70,27 +70,27 @@ def test_author_concurrency_and_wait(db, cfg, add_pr, add_run, now):
     assert e["factors"]["size"] == 0.25
 
 
-def test_human_label_wins(db, cfg, add_pr, add_run, now):
+def test_the_labels_of_the_pr_win(db, cfg, add_pr, add_run, now):
     # Labels compare by `label_key`.
     labels = [
         {"name": "Type:  Enhancement", "by": "alice", "human": True},
-        {"name": "impact: webgpu impls", "by": "bot", "human": False},
+        {"name": "impact: native", "by": "bot", "human": False},
     ]
     pr = add_pr(1, labels=labels)
-    e = entry(db, cfg, pr, add_run(1, type="bug", webgpu=False), now)
+    e = entry(db, cfg, pr, add_run(1, type="bug", webgpu=True), now)
     i = e["inputs"]
     assert (i["type"], i["type_source"], i["impact"], i["impact_source"]) == (
         "enhancement",
-        "human",
+        "label",
         "native",
-        "model",
+        "label",
     )
     assert e["category"] == "native_enhancement"
 
 
 def test_both_labels_of_a_field(db, cfg, add_pr, add_run, now):
     names = ["type: bug", "type: enhancement", "impact: native", "impact: webgpu impls"]
-    pr = add_pr(1, labels=[{"name": n, "by": "alice", "human": True} for n in names])
+    pr = add_pr(1, labels=[{"name": n, "by": n, "human": "native" in n} for n in names])
     i = entry(db, cfg, pr, add_run(1, type="enhancement", webgpu=False), now)["inputs"]
     assert (i["type"], i["impact"]) == ("bug", "webgpu")
 
@@ -102,7 +102,7 @@ def test_a_repository_with_impact_sets_the_impact(db, cfg, add_pr, add_run, now)
     i = entry(db, cfg, pr, add_run(1, type="bug", webgpu=None), now)["inputs"]
     assert (i["type"], i["type_source"], i["impact"], i["impact_source"]) == (
         "enhancement",
-        "human",
+        "label",
         "native",
         "config",
     )
@@ -115,7 +115,7 @@ def test_no_impact_gives_a_webgpu_category(db, cfg, add_pr, add_run, now):
     assert assigner.pool_reason(db, cfg, "o/r", 1, now) is None
     labels = [{"name": "impact: native", "by": "alice", "human": True}]
     e = entry(db, cfg, add_pr(2, labels=labels), add_run(2, webgpu=None), now)
-    assert (e["category"], e["inputs"]["impact_source"]) == ("native_bug", "human")
+    assert (e["category"], e["inputs"]["impact_source"]) == ("native_bug", "label")
     maintainer = add_pr(3, author="alice", author_class="maintainer")
     assert entry(db, cfg, maintainer, add_run(3, webgpu=None), now)["category"] == "maintainer"
 

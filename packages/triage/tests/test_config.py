@@ -17,7 +17,6 @@ def test_the_shipped_config_loads():
     assert config.Config.model == cfg.model
     repo, native = cfg.repos
     assert repo.slug == "gfx-rs/wgpu" and repo.impact is None
-    assert {t.label for t in repo.tags if t.virtual} == {"impact: webgpu impls", "impact: native"}
     assert repo.field_tag("webgpu.true").label == "impact: webgpu impls"
     assert native.slug == "gfx-rs/wgpu-native" and native.impact == "native"
     assert native.field_tag("type.bug").label == "bug" and [p.name for p in native.pins] == ["wgpu"]
@@ -126,17 +125,15 @@ def test_refuses_forbidden_labels(tmp_path, text):
         load(tmp_path, REPO + FIELD_TAGS + text)
 
 
-@pytest.mark.parametrize(
-    "text,match",
-    [
-        ('[[repo.tag]]\nlabel = "Type.Bug "\ndescription = "D"\n', "same label"),
-        ('[[repo.path_label]]\nlabel = "webgpu.TRUE"\npaths = ["**"]\n', "virtual tag"),
-    ],
-)
-def test_refuses_label_clashes(tmp_path, text, match):
-    tags = FIELD_TAGS.replace('field = "webgpu.true"', 'field = "webgpu.true"\nvirtual = true')
-    with pytest.raises(SystemExit, match=match):
-        load(tmp_path, REPO + tags + text)
+def test_refuses_two_tags_with_the_same_label(tmp_path):
+    with pytest.raises(SystemExit, match="same label"):
+        load(tmp_path, REPO + FIELD_TAGS + '[[repo.tag]]\nlabel = "Type.Bug "\ndescription = "D"\n')
+
+
+def test_refuses_a_path_label_that_is_a_field_tag(tmp_path):
+    path = '[[repo.path_label]]\nlabel = "TYPE.bug"\npaths = ["a"]\n'
+    with pytest.raises(SystemExit, match="label of a field tag"):
+        load(tmp_path, REPO + FIELD_TAGS + path)
 
 
 def test_refuses_a_description_that_github_refuses(tmp_path):

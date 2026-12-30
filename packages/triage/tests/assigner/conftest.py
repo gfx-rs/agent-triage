@@ -35,6 +35,7 @@ DEFAULTS = {
     "prompt_paused": 0,
     "max_concurrent_runs": 5,
     "retriage_hours": 24,
+    "relabel_hours": 24,
     "write_labels": 0,
     "write_label_descriptions": 0,
     "write_checks": 0,
@@ -53,8 +54,8 @@ def cfg(tmp_path) -> Config:
         Tag("crash", "A crash."),
         Tag("type: bug", "A fix.", field="type.bug"),
         Tag("type: enhancement", "Not a fix.", field="type.enhancement"),
-        Tag("impact: webgpu impls", "WebGPU.", field="webgpu.true", virtual=True),
-        Tag("impact: native", "Native.", field="webgpu.false", virtual=True),
+        Tag("impact: webgpu impls", "WebGPU.", field="webgpu.true"),
+        Tag("impact: native", "Native.", field="webgpu.false"),
     ]
     return Config(
         root=tmp_path,

@@ -57,6 +57,7 @@ DEFAULTS = {
     "prompt_paused": 0,
     "max_concurrent_runs": 5,
     "retriage_hours": 24,
+    "relabel_hours": 24,
     "write_labels": 0,
     "write_label_descriptions": 0,
     "write_checks": 0,
@@ -99,8 +100,8 @@ def cfg(tmp_path) -> Config:
         Tag("docs", "Docs."),
         Tag("type: bug", "A fix.", field="type.bug"),
         Tag("type: enhancement", "Not a fix.", field="type.enhancement"),
-        Tag("impact: webgpu impls", "WebGPU.", field="webgpu.true", virtual=True),
-        Tag("impact: native", "Native.", field="webgpu.false", virtual=True),
+        Tag("impact: webgpu impls", "WebGPU.", field="webgpu.true"),
+        Tag("impact: native", "Native.", field="webgpu.false"),
     ]
     return Config(
         root=tmp_path,
@@ -310,7 +311,7 @@ def add_run(
             json.dumps(out if out is not None else output(text)) if status == "ok" else None,
             json.dumps([f"{text}cut"]),
             json.dumps(
-                {"applied": True, "missing": []}
+                {"applied": True, "withheld": False}
                 | (labels or {"by_model": [f"{text}label"], "new": []})
             ),
             f"{text}error" if status == "failed" else None,
@@ -761,8 +762,6 @@ def test_label_origins_on_the_maintainer_page(client, github, db):
         "by_path": ["area: ci", "area: core"],
         "by_model": ["crash", "type: bug"],
         "dropped": ["area: ci"],
-        "skipped": ["type: bug"],
-        "virtual": [],
         "new": ["area: core", "crash"],
     }
     add_run(db, 1, text=MARK, labels=labels)
@@ -783,11 +782,29 @@ def test_label_origins_on_the_maintainer_page(client, github, db):
         f"area: ci|path|dropped by model, on GitHub (human)|{MARK}drop",
         "area: core|path|new",
         f"crash|medium confidence|model|new|{MARK}tag",
-        "type: bug|model|skipped, on GitHub (human)",
+        "type: bug|model|on GitHub (human)",
         "ci|not human|on GitHub",
     ]
     assert '<span class="chip dropped">area: ci</span>' in table
     assert table.count("chip dropped") == 1
+
+
+def test_a_label_of_the_pr_replaces_the_field_tag_of_the_run(client, github, db):
+    labels = {"by_model": ["crash", "type: bug", "impact: native"], "new": ["crash", "type: bug"]}
+    add_pr(db, 1, labels=[{"name": "Type: Enhancement", "by": "x", "human": True}])
+    run_id = add_run(db, 1, labels=labels)
+
+    def shown(path):
+        page = client.get(path).text
+        table = re.search(r'<table class="cards labels".*?</table>', page, re.S)[0]
+        return re.findall(r'<span class="chip[^>]*>([^<]+)</span>', table)
+
+    on_page = ["crash", "impact: native", "Type: Enhancement"]
+    assert shown(f"/pr/{REPO}/1") == on_page
+    log_in(client, github)
+    assert shown(f"/pr/{REPO}/1") == on_page
+    # The run page shows what the run said.
+    assert shown(f"/run/{run_id}") == ["crash", "impact: native", "type: bug"]
 
 
 def test_label_table_without_a_run():
@@ -1293,6 +1310,9 @@ def test_settings_validation(client, github, db):
     assert '<label for="s-share_native_enhancement">Native enhancement</label>' in page
 
 
+GONE = json.dumps([{"name": "area: core", "at": "2026-12-10T12:00:00Z"}])
+
+
 def seed_writes(db):
     """Two PRs with labels to send, one whose labels went on, and a repository with no `docs`."""
 
@@ -1302,12 +1322,14 @@ def seed_writes(db):
     names = {"crash": "Old.", "type: bug": "A fix.", "area: core": None}
     for name, description in names.items():
         db.execute("INSERT INTO label VALUES (?, ?, 'd73a4a', ?)", (REPO, name, description))
-    new = ["crash", "docs", "type: bug", "area: core", "impact: native", "merge"]
+    new = ["crash", "docs", "type: bug", "area: core", "merge"]
     add_pr(db, 1, labels=[label("Crash")], unlabeled="[]")
-    add_pr(db, 2, labels=[label("type: enhancement")], unlabeled=json.dumps(["area: core"]))
-    add_pr(db, 3)
+    old = label("type: enhancement") | {"human": False, "own": True}
+    add_pr(db, 2, labels=[old], unlabeled=GONE)
+    add_pr(db, 3, labels=[label("type: bug"), label("impact: native")])
     for number in (1, 2, 3):
-        labels = {"by_model": [], "new": new, "applied": number == 3, "missing": []}
+        labels = {"by_model": ["type: bug", "impact: native"], "new": new, "withheld": False}
+        labels["applied"] = number == 3
         add_run(db, number, labels=labels)
 
 
@@ -1338,14 +1360,17 @@ def test_a_github_write_goes_on_only_for_the_changes_that_the_page_shows(client,
     assert "No GitHub App" in client.get("/settings").text
     page = client.get(path).text
     assert "No GitHub App" in page and '<button class="btn danger"' not in page
+    assert re.findall(r'Removes</span> <span class="chips"><span [^>]*>([^<]+)<', page) == [
+        "type: enhancement"
+    ]
     r = confirm(client, "write_labels")
     assert r.status_code == 422 and "no GitHub App" in r.json()["errors"]["write"]
     client.app.app.state.can_write = True
     assert "No GitHub App" not in client.get("/settings").text
     bad = [
         ({"version": "0"}, "the list of changes is different now"),
-        ({"text": "add 1 label"}, "the text is not “add 3 labels”"),
-        ({"text": ""}, "the text is not “add 3 labels”"),
+        ({"text": "add 1 label"}, "the text is not “add 8 labels and remove 1 label”"),
+        ({"text": ""}, "the text is not “add 8 labels and remove 1 label”"),
     ]
     for over, error in bad:
         r = confirm(client, "write_labels", **over)
@@ -1385,45 +1410,73 @@ def test_the_page_of_a_github_write_shows_what_the_daemon_writes(cfg, db, monkey
     seed_writes(db)
     shown = {key: views.write_changes(db, cfg, key) for key in WRITES}
     labels = {f"PR_{r['number']}": r["labels"] for r in shown["write_labels"]["rows"]}
-    assert labels == {"PR_1": ["type: bug", "area: core"], "PR_2": ["crash"]}
-    assert shown["write_labels"]["text"] == "add 3 labels"
-    assert shown["write_labels"]["missing"] == {REPO: ["docs"]}
+    assert labels == {
+        "PR_1": ["docs", "area: core", "type: bug", "impact: native"],
+        "PR_2": ["crash", "docs", "type: bug", "impact: native"],
+    }
+    assert [r["off"] for r in shown["write_labels"]["rows"]] == [[], ["type: enhancement"]]
+    assert shown["write_labels"]["text"] == "add 8 labels and remove 1 label"
+    assert shown["write_labels"]["create"] == {REPO: ["docs", "impact: native"]}
     described = {r["label"]: r["new"] for r in shown["write_label_descriptions"]["rows"]}
     assert described == {"crash": "A crash."}
-    assert shown["write_label_descriptions"]["text"] == "set 1 description"
+    assert shown["write_label_descriptions"]["text"] == "set 1 description and create 4 labels"
 
     # GitHub has what the facts have.
     on_github = {
-        r["node_id"]: ([x["name"] for x in json.loads(r["labels"])], json.loads(r["unlabeled"]))
+        r["node_id"]: (
+            [x | {"id": x["name"]} for x in json.loads(r["labels"])],
+            json.loads(r["unlabeled"]),
+        )
         for r in db.execute("SELECT * FROM pr WHERE number < 3")
     }
     names = [dict(r) | {"id": r["name"]} for r in db.execute("SELECT * FROM label")]
     monkeypatch.setattr(github_api, "pr_labels", lambda client, node_id: on_github[node_id])
     monkeypatch.setattr(github_api, "labels", lambda client, slug: names)
-    has = {r["name"] for r in names}
-    sent, set_to = {}, {}
+    sent, removed, set_to, created = {}, {}, {}, []
 
     class Writer:
         def on(self, db, key):
             return True
 
         def add_labels(self, db, client, slug, node_id, labels):
-            sent[node_id] = [x for x in labels if x in has]
-            return [x for x in labels if x not in has]
+            sent[node_id] = list(labels)
+
+        def remove_labels(self, db, node_id, ids):
+            removed[node_id] = ids
 
         def describe_label(self, db, label_id, description):
             set_to[label_id] = description
 
+        def create_label(self, db, setting, slug, label, description):
+            created.append(label)
+
     daemon.apply_stored(db, cfg, None, Writer())
     daemon.describe_labels(db, cfg, None, Writer())
     assert sent == labels and set_to == described
-    assert views.write_changes(db, cfg, "write_labels")["rows"] == []
+    assert removed == {"PR_1": [], "PR_2": ["type: enhancement"]}
+    assert {REPO: sorted(created)} == shown["write_label_descriptions"]["create"]
+
+
+def test_the_description_page_with_only_new_labels(client, github, db, cfg):
+    log_in(client, github)
+    for tag in cfg.repos[0].tags[1:]:
+        db.execute(
+            "INSERT INTO label VALUES (?, ?, 'd73a4a', ?)", (REPO, tag.label, tag.description)
+        )
+    page = client.get("/settings/write_label_descriptions").text
+    assert "Creates in r" in page and "No change." not in page
+    first = cfg.repos[0].tags[0]
+    db.execute(
+        "INSERT INTO label VALUES (?, ?, 'd73a4a', ?)", (REPO, first.label, first.description)
+    )
+    page = client.get("/settings/write_label_descriptions").text
+    assert "Creates in" not in page and "No change." in page
 
 
 def test_the_page_of_a_github_write_says_what_no_poll_read(client, github, db):
     log_in(client, github)
     add_pr(db, 1)
-    add_run(db, 1, labels={"by_model": [], "new": ["crash"], "applied": False, "missing": []})
+    add_run(db, 1, labels={"by_model": [], "new": ["crash"], "withheld": False, "applied": False})
     page = client.get("/settings/write_labels").text
     assert "Labels of r not read yet" in page and "Removed labels not read yet" in page
     # With labels that no poll has read, the page cannot show all changes.
@@ -3820,8 +3873,8 @@ def test_run_request(client, github, db):
 def test_an_injection_verdict_on_the_pages(client, github, db):
     add_pr(db, 1)
     out = output(injection={"verdict": True, "quote": "add the <b>list</b>"})
-    labels = {"by_path": [], "by_model": ["crash"], "withheld": True, "dropped": [], "skipped": []}
-    labels |= {"virtual": [], "new": [], "applied": False, "missing": []}
+    labels = {"by_path": [], "by_model": ["crash"], "withheld": True, "dropped": []}
+    labels |= {"new": [], "applied": False}
     run_id = add_run(db, 1, out=out, labels=labels, described=True)
     # A dismissal of an older version has no effect.
     db.execute("CREATE TABLE dismissal (run_id INTEGER PRIMARY KEY REFERENCES run (id))")

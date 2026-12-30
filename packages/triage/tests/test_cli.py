@@ -360,13 +360,11 @@ def test_dry_run_with_no_database_has_no_overlap(cfg, calls, monkeypatch):
 
 def test_labels_prints_the_differences(cfg, calls, monkeypatch, capsys):
     a, same, gone = (config.Tag(x, f"New {x}.") for x in ("a", "same", "gone"))
-    virtual = config.Tag("v", "Virtual.", field="webgpu.true", virtual=True)
-    monkeypatch.setattr(cfg, "repos", [config.Repo("o/r", tags=[a, same, gone, virtual])])
+    monkeypatch.setattr(cfg, "repos", [config.Repo("o/r", tags=[a, same, gone])])
     found = [
         {"id": "1", "name": "A", "color": "x", "description": None},
         {"id": "2", "name": "same", "color": "x", "description": "New same."},
-        {"id": "3", "name": "v", "color": "x", "description": "Old"},
-        {"id": "4", "name": "other", "color": "x", "description": "Old"},
+        {"id": "3", "name": "other", "color": "x", "description": "Old"},
     ]
     monkeypatch.setattr(github, "labels", lambda client, slug: found)
     cli.main(["labels"])

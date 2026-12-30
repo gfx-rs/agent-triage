@@ -6,6 +6,7 @@ import sqlite3
 import zoneinfo
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from .. import store
 from ..config import MAX_CONCURRENT_RUNS
@@ -145,6 +146,7 @@ LIMITS = {
     "prompt_paused": Limit(0, 1, integer=True),
     "max_concurrent_runs": Limit(1, MAX_CONCURRENT_RUNS, integer=True),
     "retriage_hours": Limit(1, 8760, integer=True),
+    "relabel_hours": Limit(0, 8760, integer=True),
     "write_labels": Limit(0, 1, integer=True),
     "write_label_descriptions": Limit(0, 1, integer=True),
     "write_checks": Limit(0, 1, integer=True),
@@ -221,6 +223,11 @@ def init(db: sqlite3.Connection, cfg) -> None:
 def settings(db: sqlite3.Connection) -> dict[str, float]:
     """The value of each setting, by key."""
     return {r["key"]: json.loads(r["value"]) for r in db.execute("SELECT key, value FROM setting")}
+
+
+def relabel_since(db: sqlite3.Connection, now: datetime) -> str:
+    """The time `relabel_hours` before `now`: a removed `type` or `impact` label comes back then."""
+    return store.ts(now - timedelta(hours=settings(db)["relabel_hours"]))
 
 
 def check_setting(key: str, value) -> float:

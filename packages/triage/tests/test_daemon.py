@@ -727,35 +727,69 @@ def test_max_runs_counts_the_runs_handed_out(cfg, db, fakes):
     assert sorted(r[0] for r in fakes.runs) == [1, 2, 3]
 
 
+# The `run.labels` of a run with one label to send.
+DOCS = {"new": ["docs"], "by_model": [], "withheld": False, "applied": False}
+
+
 def test_apply_stored(cfg, db, fakes, monkeypatch):
     added = []
 
     def add_labels(self, db, client, slug, node_id, labels):
-        added.append((node_id, labels))
-        return ["docs"]
+        added.append((node_id, list(labels)))
 
+    off = []
     monkeypatch.setattr(github.Writer, "add_labels", add_labels)
+    monkeypatch.setattr(github.Writer, "remove_labels", lambda self, db, *args: off.append(args))
     # The labels of the PR come from GitHub at the write, not from the `pr` row.
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: (["bug"], []))
+    bug = {"id": "B", "name": "bug", "own": False}
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([bug], []))
     add_pr(db, 1)
     add_pr(db, 2)
     add_pr(db, 3)
-    new = {"new": ["bug", "docs", "impact: native", "area: core"], "applied": False, "missing": []}
+    new = {"new": ["bug", "docs", "area: core"], "by_model": ["impact: native"], "withheld": False}
+    new["applied"] = False
     one = add_run(db, 1, labels=json.dumps(new))
-    add_run(db, 2, labels=json.dumps(new | {"applied": True}))
-    # A run of another head is not applied.
-    add_run(db, 3, head="o" * 40, labels=json.dumps(new))
+    add_run(db, 2, labels=json.dumps(new | {"applied": True, "by_model": []}))
+    # Of a run of another head, only the field tags go on.
+    old = add_run(db, 3, head="o" * 40, labels=json.dumps(new))
     set_writes(db, cfg)
     daemon.poll(db, cfg, None, "t", WRITER)
     set_writes(db, cfg, "write_labels")
     daemon.poll(db, cfg, None, "t", OFF)
     assert added == []
     daemon.poll(db, cfg, None, "t", WRITER)
-    assert added == [("PR_1", ["docs", "area: core"])]
+    assert added == [
+        ("PR_1", ["docs", "area: core", "impact: native"]),
+        ("PR_3", ["impact: native"]),
+    ]
+    assert (
+        json.loads(db.execute("SELECT labels FROM run WHERE id = ?", (old,)).fetchone()[0]) == new
+    )
     found = json.loads(db.execute("SELECT labels FROM run WHERE id = ?", (one,)).fetchone()[0])
-    assert found == new | {"applied": True, "missing": ["docs"]}
+    assert found == new | {"applied": True}
+    on_pr = json.dumps([{"name": "impact: native", "by": "bot", "human": False}])
+    db.execute("UPDATE pr SET labels = ? WHERE number != 2", (on_pr,))
     daemon.poll(db, cfg, None, "t", WRITER)
-    assert len(added) == 1
+    assert len(added) == 2
+    # The run selects the other label than the one that the bot added before.
+    old = {"id": "W", "name": "impact: webgpu", "own": True}
+    db.execute("UPDATE pr SET labels = ? WHERE number = 1", (json.dumps([old]),))
+    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([old], []))
+    daemon.poll(db, cfg, None, "t", WRITER)
+    assert added.pop() == ("PR_1", ["impact: native"]) and off[-1] == ("PR_1", ["W"])
+    # A person removed the only label of the field: it comes back after `relabel_hours`, 1 here. The
+    # other labels of the run stay off.
+    db.execute("UPDATE pr SET labels = '[]' WHERE number = 1")
+    for hours, sent in ((0.5, []), (2, ["impact: native"])):
+        gone = [{"name": "impact: native", "at": store.ts(NOW - timedelta(hours=hours))}]
+        monkeypatch.setattr(github, "pr_labels", lambda client, pr_id, gone=gone: ([], gone))
+        # The `pr` row does not have the removal yet.
+        db.execute("UPDATE pr SET unlabeled = '[]' WHERE number = 1")
+        daemon.poll(db, cfg, None, "t", WRITER)
+        assert added.pop() == ("PR_1", sent)
+        # With it, a PR that waits for the time gets no request.
+        db.execute("UPDATE pr SET unlabeled = ? WHERE number = 1", (json.dumps(gone),))
+        assert bool(store.unsent(db, cfg, assigner.relabel_since(db, NOW))) == bool(sent)
 
 
 def test_describe_labels(cfg, db, fakes, monkeypatch, caplog):
@@ -765,8 +799,9 @@ def test_describe_labels(cfg, db, fakes, monkeypatch, caplog):
         {"id": "1", "name": "A", "color": "x", "description": None},
         {"id": "2", "name": "other", "color": "x", "description": "Old"},
     ]
-    set_to = []
+    set_to, created = [], []
     monkeypatch.setattr(github, "labels", lambda client, slug: found)
+    monkeypatch.setattr(github.Writer, "create_label", lambda self, db, *args: created.append(args))
     monkeypatch.setattr(
         github.Writer, "describe_label", lambda self, db, *args: set_to.append(args)
     )
@@ -774,6 +809,7 @@ def test_describe_labels(cfg, db, fakes, monkeypatch, caplog):
     assert set_to == []
     daemon.poll(db, cfg, None, "t", WRITER)
     assert set_to == [("1", "New a.")]
+    assert created == [("write_label_descriptions", "o/r", "gone", "G.")]
     # The setting is read in each poll.
     set_writes(db, cfg)
     daemon.poll(db, cfg, None, "t", WRITER)
@@ -795,14 +831,13 @@ def test_the_labels_of_a_poll_stop_when_the_setting_goes_off(cfg, db, monkeypatc
     def add_labels(self, db, client, slug, node_id, labels):
         added.append(node_id)
         assigner.set_settings(db, {"write_labels": 0}, "alice")
-        return []
 
     monkeypatch.setattr(github.Writer, "add_labels", add_labels)
     monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
     set_writes(db, cfg, "write_labels")
     for n in (1, 2):
         add_pr(db, n)
-        add_run(db, n, labels=json.dumps({"new": ["docs"], "applied": False, "missing": []}))
+        add_run(db, n, labels=json.dumps(DOCS))
     daemon.apply_stored(db, cfg, None, WRITER)
     assert added == ["PR_1"]
 
@@ -811,11 +846,10 @@ def test_a_failed_label_write_skips_only_its_pr(cfg, db, fakes, monkeypatch, cap
     def add_labels(self, db, client, slug, node_id, labels):
         if node_id == "PR_1":
             raise GraphQLError("Resource not accessible\x1b[2J")
-        return []
 
     monkeypatch.setattr(github.Writer, "add_labels", add_labels)
     monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
-    new = json.dumps({"new": ["docs"], "applied": False, "missing": []})
+    new = json.dumps(DOCS)
     add_pr(db, 1)
     add_pr(db, 2)
     one, two = add_run(db, 1, labels=new), add_run(db, 2, labels=new)
@@ -1055,6 +1089,7 @@ def test_a_due_first_run_does_not_hold_the_dispatches(cfg, db, fakes, monkeypatc
         sync=noop,
         scheduled_dispatches=lambda *args: calls.append("dispatches") or [],
         settings=assigner.settings,
+        relabel_since=assigner.relabel_since,
     )
     monkeypatch.setattr(daemon, "assigner", fake)
     monkeypatch.setattr(usage, "update", noop)
@@ -1074,7 +1109,11 @@ def test_a_due_first_run_does_not_hold_the_dispatches(cfg, db, fakes, monkeypatc
 def test_daemon_sleeps_when_the_runs_a_day_hold_the_next_run(cfg, db, fakes, monkeypatch):
     noop = lambda *args: None  # noqa: E731
     fake = SimpleNamespace(
-        init=noop, sync=noop, scheduled_dispatches=lambda *args: [], settings=assigner.settings
+        init=noop,
+        sync=noop,
+        scheduled_dispatches=lambda *args: [],
+        settings=assigner.settings,
+        relabel_since=assigner.relabel_since,
     )
     monkeypatch.setattr(daemon, "assigner", fake)
     monkeypatch.setattr(usage, "update", noop)

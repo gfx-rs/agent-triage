@@ -19,7 +19,20 @@ import httpx
 from triage_mcp import git as mcp_git
 from triage_mcp.server import Context, Tree
 
-from . import activity, claude, crates, docs, document, git, github, output, sandbox, store, usage
+from . import (
+    activity,
+    assigner,
+    claude,
+    crates,
+    docs,
+    document,
+    git,
+    github,
+    output,
+    sandbox,
+    store,
+    usage,
+)
 from .config import Config, Repo, label_key
 
 log = logging.getLogger(__name__)
@@ -72,7 +85,7 @@ def system_prompt(cfg: Config, repo: Repo) -> str:
 
 
 def labels(repo: Repo, value: dict, changed: list[str], pr_labels: list[str]) -> dict:
-    """Return the labels of a run, less `applied` and `missing`. See DESIGN.md, "Labels".
+    """Return the labels of a run, less `applied`. See DESIGN.md, "Labels".
 
     `value` is the validated output, `changed` the changed paths, and `pr_labels` the labels of
     the PR. Labels of the PR compare by `config.label_key`. The keys:
@@ -80,9 +93,8 @@ def labels(repo: Repo, value: dict, changed: list[str], pr_labels: list[str]) ->
     - `by_path`: the path labels of the changed files. `by_model`: the free tags and field tags.
     - `withheld`: true with an injection verdict: no label of `by_model` goes on.
     - `dropped`: the labels of `by_path` that the model dropped.
-    - `skipped`: field tags of a field that a label of the PR sets. `virtual`: virtual tags.
-    - `new`: the labels to add. Later, `applied` is true if the write ran, and `missing` has the
-      labels that do not exist in the repository.
+    - `new`: the labels to add, less the field tags of a field that a label of the PR sets. Later,
+      `applied` is true if the write ran.
     """
     by_path = document.path_labels(repo, changed)
     selected = [repo.field_tag(f"type.{value['type']['value']}")]
@@ -96,18 +108,14 @@ def labels(repo: Repo, value: dict, changed: list[str], pr_labels: list[str]) ->
     have = {label_key(label) for label in pr_labels}
     # The fields that a label of the PR sets.
     on_pr = repo.fields_on(pr_labels)
-    skipped = [t.label for t in selected if t.field.partition(".")[0] in on_pr]
-    virtual_tags = {t.label for t in repo.tags if t.virtual}
-    virtual = [label for label in by_model if label in virtual_tags]
-    out = {label_key(x) for x in (*skipped, *virtual, *dropped, *(by_model if withheld else ()))}
+    fixed = [t.label for t in selected if t.group in on_pr]
+    out = {label_key(x) for x in (*fixed, *dropped, *(by_model if withheld else ()))}
     out |= have
     return {
         "by_path": by_path,
         "by_model": by_model,
         "withheld": withheld,
         "dropped": dropped,
-        "skipped": skipped,
-        "virtual": virtual,
         "new": [x for x in dict.fromkeys(by_path + by_model) if label_key(x) not in out],
     }
 
@@ -119,16 +127,21 @@ def send_labels(
     writer: github.Writer,
     slug: str,
     node_id: str,
-    new: list[str],
-) -> list[str]:
-    """Add the labels of `new` that `Repo.labels_to_send` allows. Return the missing.
+    found: dict,
+) -> None:
+    """Make the changes that `Repo.labels_to_send` gives for `found`, the `run.labels` of a run.
 
     The labels of the PR and their removals are read from GitHub just before the write.
     """
-    send, refused = cfg.repo(slug).labels_to_send(new, *github.pr_labels(client, node_id))
+    repo = cfg.repo(slug)
+    current, removed = github.pr_labels(client, node_id)
+    since = assigner.relabel_since(db, store.now())
+    send, remove, refused = repo.labels_to_send(found, current, removed, since)
     if refused:
         log.warning("%s: labels that the config does not allow: %r", slug, refused)
-    return writer.add_labels(db, client, slug, node_id, send)
+    text = {t.label: t.description for t in repo.tags}
+    writer.add_labels(db, client, slug, node_id, {label: text.get(label, "") for label in send})
+    writer.remove_labels(db, node_id, [x["id"] for x in current if x["name"] in remove])
 
 
 def _trace(path: Path) -> list[dict]:
@@ -484,12 +497,12 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
     )
     model, value, cuts = ask(db, cfg, run_id, p["context"], doc, system, text, schema, token)
     found = labels(repo, value, diff["changed"], doc["pr"]["labels"])
-    found |= {"applied": False, "missing": []}
+    found["applied"] = False
     if writer.on(db, "write_labels"):
         activity.step("Write the labels")
         try:
-            missing = send_labels(db, cfg, client, writer, slug, pr["id"], found["new"])
-            found |= {"applied": True, "missing": missing}
+            send_labels(db, cfg, client, writer, slug, pr["id"], found)
+            found["applied"] = True
         except Exception as e:
             # `daemon.apply_stored` tries again at the next poll.
             log.warning("%s label write failed: %r", tag(slug, number, run_id), e)

@@ -3,12 +3,13 @@ import json
 import subprocess
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 
-from conftest import SLUG, add_pr, commit, make_repo, output_value, pr_node, set_writes
+from conftest import NOW, SLUG, add_pr, commit, make_repo, output_value, pr_node, set_writes
 from conftest import git as git_cmd
 from triage import (
     classify,
@@ -76,17 +77,14 @@ def test_labels():
         "by_model": ["bug", "docs", "type: bug", "impact: webgpu"],
         "withheld": False,
         "dropped": [],
-        "skipped": [],
-        "virtual": ["impact: webgpu"],
-        "new": ["area: core", "bug", "type: bug"],
+        "new": ["area: core", "bug", "type: bug", "impact: webgpu"],
     }
-    # A label of the same field on the PR wins over the model, as a human set it.
+    # A label of the same field on the PR wins over the model.
     found = classify.labels(repo, value, [], ["type: enhancement", "impact: native"])
-    assert found["skipped"] == ["type: bug", "impact: webgpu"]
     assert found["new"] == ["bug", "docs"]
     # Labels of the PR compare by `label_key`.
     found = classify.labels(repo, value, [], ["Type:  Enhancement", "DOCS"])
-    assert found["skipped"] == ["type: bug"] and found["new"] == ["bug"]
+    assert found["new"] == ["bug", "impact: webgpu"]
     injection = value | {"injection": {"verdict": True, "quote": "q"}}
     found = classify.labels(repo, injection, ["core/a.rs"], [])
     assert found["withheld"] and found["new"] == ["area: core"]
@@ -99,10 +97,14 @@ def test_the_model_can_drop_path_labels():
     found = classify.labels(repo, value, ["core/a.rs"], [])
     # `area: ci` is not a path label of this PR.
     assert found["by_path"] == ["area: core"] and found["dropped"] == ["area: core"]
-    assert found["new"] == ["bug", "type: bug"]
+    assert found["new"] == ["bug", "type: bug", "impact: native"]
     # A drop does not remove a label from the PR: no label goes on, and the PR keeps it.
     found = classify.labels(repo, value, ["core/a.rs"], ["Area: Core"])
-    assert found["dropped"] == ["area: core"] and found["new"] == ["bug", "type: bug"]
+    assert found["dropped"] == ["area: core"] and found["new"] == [
+        "bug",
+        "type: bug",
+        "impact: native",
+    ]
     # An injection verdict withholds the drops: the path labels stay.
     injection = value | {"injection": {"verdict": True, "quote": "q"}}
     found = classify.labels(repo, injection, ["core/a.rs"], [])
@@ -114,7 +116,7 @@ def test_labels_of_a_repository_with_impact():
     value = output_value()
     del value["webgpu"]
     found = classify.labels(repo, value, [], [])
-    assert found["by_model"] == ["bug", "type: bug"] and found["virtual"] == []
+    assert found["by_model"] == ["bug", "type: bug"] == found["new"]
 
 
 def runs(db) -> list:
@@ -131,10 +133,6 @@ WRITER = github.Writer(lambda: "write-token")
 def run(db, cfg, write=False, trigger="first") -> int:
     set_writes(db, cfg, *(["write_labels"] if write else []))
     return classify.run(db, cfg, None, lambda: TOKEN, WRITER, SLUG, 1, trigger)
-
-
-def send(db, cfg, new) -> None:
-    classify.send_labels(db, cfg, None, WRITER, SLUG, "PR_1", new)
 
 
 @pytest.fixture
@@ -273,12 +271,9 @@ def test_run_stores_the_run(cfg, db, work, setup):
                 "by_model": ["bug", "docs", "type: bug", "impact: native"],
                 "withheld": False,
                 "dropped": [],
-                "skipped": [],
-                "virtual": ["impact: native"],
                 # `docs` is on the PR already.
-                "new": ["area: core", "bug", "type: bug"],
+                "new": ["area: core", "bug", "type: bug", "impact: native"],
                 "applied": True,
-                "missing": ["bug"],
             }
         ),
         "cost_usd": 0.25,
@@ -302,7 +297,13 @@ def test_run_stores_the_run(cfg, db, work, setup):
         "cost_usd": 0.25,
         "duration_ms": 1200,
     }
-    assert labels == [(SLUG, "PR_1", ["area: core", "bug", "type: bug"])]
+    sent = {
+        "area: core": "",
+        "bug": "Fixes a bug.",
+        "type: bug": "A fix.",
+        "impact: native": "Native.",
+    }
+    assert labels == [(SLUG, "PR_1", sent)]
 
 
 def test_the_tools_of_the_worker_run_in_the_sandbox(cfg, db, setup):
@@ -356,11 +357,8 @@ def test_injection_withholds_model_labels_and_the_setting_off_writes_nothing(cfg
         "by_model": ["bug", "type: bug", "impact: native"],
         "withheld": True,
         "dropped": [],
-        "skipped": [],
-        "virtual": ["impact: native"],
         "new": ["area: core"],
         "applied": False,
-        "missing": [],
     }
     assert labels == []
 
@@ -371,49 +369,78 @@ def test_a_dropped_path_label_is_never_sent(cfg, db, setup):
     answers.append(([], result(output_value(drop=drop))))
     run(db, cfg, write=True)
     assert json.loads(runs(db)[0]["labels"])["dropped"] == ["area: core"]
-    assert labels == [(SLUG, "PR_1", ["bug", "type: bug"])]
-
-
-def test_virtual_labels_are_never_applied(cfg, db, setup):
-    answers, labels, _ = setup
-    webgpu = {"verdict": True, "confidence": "high", "reason": "Core."}
-    answers.append(([], result(output_value(webgpu=webgpu))))
-    run(db, cfg, write=True)
     [(_, _, sent)] = labels
-    assert "impact: webgpu" not in sent and "impact: native" not in sent
-    # Also a stored label list that names a virtual tag, as after a config change.
-    send(db, cfg, ["impact: webgpu", "firefox: triaged", "bug"])
-    assert labels[-1] == (SLUG, "PR_1", ["bug"])
+    assert list(sent) == ["bug", "type: bug", "impact: native"]
 
 
 def test_send_labels_sends_only_labels_of_the_config(cfg, db, setup, monkeypatch, caplog):
     _, labels, _ = setup
-    # `new` as a tampered database row can hold it.
-    new = ["bug", "Firefox:  Triaged", " firefox: triaged", "maintainers only", "AREA: core",
-           "type: bug", "Impact: Native"]  # fmt: skip
-    send(db, cfg, new)
-    assert labels[-1] == (SLUG, "PR_1", ["bug", "area: core", "type: bug"])
+    set_writes(db, cfg)
+
+    def sent(new, by_model=(), withheld=False, current=(), removed=()) -> list[str]:
+        """What goes to GitHub, whose PR has the labels `current`. A person removed `removed` long
+        ago."""
+        on_pr = [{"id": x, "name": x, "own": False} for x in current]
+        gone = [{"name": x, "at": "2026-01-01T00:00:00Z"} for x in removed]
+        monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: (on_pr, gone))
+        found = {"new": new, "by_model": by_model, "withheld": withheld}
+        classify.send_labels(db, cfg, None, WRITER, SLUG, "PR_1", found)
+        return list(labels[-1][2])
+
+    # `new` as a tampered database row can hold it. The field tags come from `by_model`.
+    new = ["bug", "Firefox:  Triaged", " firefox: triaged", "maintainers only", "AREA: core"]
+    chosen = ["bug", "Type: Bug", "Impact: Native"]
+    assert sent(new, chosen) == ["bug", "area: core", "type: bug", "impact: native"]
     assert "'maintainers only'" in caplog.text
-    # A person added a label of the `type` field after the run: the person wins. The labels of the
-    # PR come from a read of GitHub at the write.
-    current = ["Type:  Enhancement", "BUG"]
-    monkeypatch.setattr(
-        github, "pr_labels", lambda client, pr_id: (current if pr_id == "PR_1" else [], [])
-    )
-    send(db, cfg, new)
-    assert labels[-1] == (SLUG, "PR_1", ["area: core"])
+    assert sent([*new, "type: bug"], chosen, withheld=True) == ["bug", "area: core"]
+    # The PR has a label of the `type` field: it wins, whoever set it.
+    on_pr = ["Type:  Enhancement", "BUG"]
+    assert sent(new, chosen, current=on_pr) == ["area: core", "impact: native"]
     # A label that a person removed stays off.
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], ["Area: Core"]))
-    send(db, cfg, new)
-    assert labels[-1] == (SLUG, "PR_1", ["bug", "type: bug"])
-    monkeypatch.setattr(github, "pr_labels", lambda client, pr_id: ([], []))
+    assert sent(new, removed=["Area: Core"]) == ["bug"]
+    # But a field always gets the label of the model again.
+    assert sent([], chosen, removed=["type: bug"]) == ["type: bug", "impact: native"]
     # A forbidden label never goes, also in a config that `config.load` did not check.
     repo = cfg.repo(SLUG)
     repo.tags += [config.Tag(label, "D") for label in config.FORBIDDEN_LABELS[:3]]
     repo.path_labels += [config.PathLabel(label, ["**"]) for label in config.FORBIDDEN_LABELS[3:]]
-    forbidden = [label.upper() for label in config.FORBIDDEN_LABELS]
-    send(db, cfg, [*forbidden, "bug"])
-    assert labels[-1] == (SLUG, "PR_1", ["bug"])
+    assert sent([*(label.upper() for label in config.FORBIDDEN_LABELS), "bug"]) == ["bug"]
+
+
+BUG, OTHER = "type: bug", "type: enhancement"
+
+
+@pytest.mark.parametrize(
+    ("bot", "person", "removed", "changes"),
+    [
+        # The label of the bot from an earlier run goes, and the new one goes on.
+        ([OTHER], [], {}, ([BUG], [OTHER])),
+        # A label of a person stays and wins, but an old one of the bot still goes.
+        ([], [OTHER], {}, ([], [])),
+        ([OTHER], [BUG], {}, ([], [OTHER])),
+        # Also if the last run still selects the label of the bot.
+        ([BUG], [OTHER], {}, ([], [BUG])),
+        ([], [BUG, OTHER], {}, ([], [])),
+        # A removed label comes back after the delay. Until then nothing in the field changes.
+        ([], [], {BUG: 23}, ([], [])),
+        ([], [], {BUG: 25}, ([BUG], [])),
+        ([], [], {OTHER: 23}, ([], [])),
+        ([OTHER], [], {BUG: 23}, ([], [])),
+        # A removal in another field holds nothing.
+        ([], [], {"impact: native": 23}, ([BUG], [])),
+        ([BUG], [], {}, ([], [])),
+    ],
+)
+def test_field_changes(bot, person, removed, changes):
+    labels = [{"name": x.upper(), "own": True} for x in bot]
+    labels += [{"name": x, "own": False} for x in person]
+    gone = [{"name": x, "at": store.ts(NOW - timedelta(hours=h))} for x, h in removed.items()]
+    found = {"by_model": [BUG], "withheld": False}
+    since = store.ts(NOW - timedelta(hours=24))
+    add, remove = make_repo().field_changes(found, labels, gone, since)
+    assert (add, [x.lower() for x in remove]) == changes
+    found["withheld"] = True
+    assert make_repo().field_changes(found, labels, gone, since) == ([], [])
 
 
 def test_a_failed_label_write_keeps_the_output(cfg, db, setup, monkeypatch, caplog):

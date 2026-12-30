@@ -154,6 +154,13 @@ def test_the_long_texts_are_compressed(db):
         assert run["system_prompt"] == dict(run)["input"] == attempt["transcript"] == text
 
 
+def test_step_13_clears_the_removed_labels(db):
+    add_pr(db, unlabeled='["bug"]')
+    db.execute("PRAGMA user_version = 12")
+    store.init(db)
+    assert pr_row(db)["unlabeled"] is None
+
+
 def test_a_failed_step_changes_nothing(db, monkeypatch):
     old = store.version(db)
 

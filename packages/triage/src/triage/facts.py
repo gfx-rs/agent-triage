@@ -107,6 +107,7 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
     `viewer` is the login of the overseer's token. Its actions are human if it is a reviewer.
     Each text has a lone surrogate as `?`, so that SQLite can store it.
     """
+    own, unlabeled = github.own_labels(node, viewer), github.removed_labels(node, viewer)
     if cfg.is_reviewer(viewer):
         viewer = None
     labeled = [e for e in node["labeled"]["nodes"] if e]
@@ -115,7 +116,14 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
     for label in node["labels"]["nodes"]:
         event = next((e for e in reversed(labeled) if e["label"]["name"] == label["name"]), None)
         by = login(event["actor"]) if event else None
-        labels.append({"name": label["name"], "by": by, "human": _human(event, viewer)})
+        labels.append(
+            {
+                "name": label["name"],
+                "by": by,
+                "human": _human(event, viewer),
+                "own": label["name"] in own,
+            }
+        )
     assignees = []
     for user in node["assignees"]["nodes"]:
         event = next(
@@ -193,7 +201,7 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
         "files": store.json_text([f["path"] for f in files]),
         "updated_at": node["updatedAt"],
         "seen_at": store.ts(now),
-        "unlabeled": store.json_text(github.removed_labels(node)),
+        "unlabeled": store.json_text(unlabeled),
     }
     return {k: store.clean(v) if isinstance(v, str) else v for k, v in values.items()}
 

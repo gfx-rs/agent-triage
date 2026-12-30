@@ -64,8 +64,8 @@ def test_row(cfg):
         {"createdAt": "8", "actor": user("carol"), "assignee": None},
     ]
     unlabeled = [
-        {"actor": user("carol"), "label": {"name": "naga"}},
-        {"actor": user("ci", "Bot"), "label": {"name": "api"}},
+        {"createdAt": "5", "actor": user("carol"), "label": {"name": "naga"}},
+        {"createdAt": "6", "actor": user(VIEWER, "Bot"), "label": {"name": "api"}},
     ]
     requested = [
         {"createdAt": "8", "actor": user("alice"), "requestedReviewer": user("dan")},
@@ -105,12 +105,12 @@ def test_row(cfg):
     decoded = {k: json.loads(row[k]) for k in ("labels", "assignees", "reviews", "requests")}
     assert decoded == {
         "labels": [
-            {"name": "bug", "by": VIEWER, "human": False},
-            {"name": "docs", "by": "TRIAGE-BOT", "human": False},
-            {"name": "ci", "by": "ci", "human": False},
-            {"name": "gone", "by": "ghost", "human": False},
+            {"name": "bug", "by": VIEWER, "human": False, "own": False},
+            {"name": "docs", "by": "TRIAGE-BOT", "human": False, "own": False},
+            {"name": "ci", "by": "ci", "human": False, "own": False},
+            {"name": "gone", "by": "ghost", "human": False, "own": False},
             # No event in the last 100: a person set it.
-            {"name": "old", "by": None, "human": True},
+            {"name": "old", "by": None, "human": True, "own": False},
         ],
         "assignees": [
             {"login": "dan", "by": "carol", "at": "6", "human": True},
@@ -131,7 +131,7 @@ def test_row(cfg):
             {"by": "ci", "reviewer": "eve", "at": "12", "human": False, "open": False},
         ],
     }
-    assert json.loads(row["unlabeled"]) == ["naga"]
+    assert json.loads(row["unlabeled"]) == [{"name": "naga", "at": "5"}]
     assert json.loads(row["files"]) == ["core/a.rs", "tests/a.rs", "Cargo.lock", "b.rs"]
     assert (row["size_test"], row["size_generated"]) == (100, 100)
     added = [row[f"additions{x}"] for x in ("", "_test", "_generated")]
@@ -161,7 +161,17 @@ def test_the_labels_of_a_reviewer_token_are_human(cfg):
     labeled = [{"createdAt": "1", "actor": user("Eve"), "label": {"name": "bug"}}]
     node = facts_node(labels=connection([{"name": "bug"}]), labeled=connection(labeled))
     [label] = json.loads(facts.row(cfg, make_repo(), node, "eve", NOW)["labels"])
-    assert label == {"name": "bug", "by": "Eve", "human": True}
+    assert label == {"name": "bug", "by": "Eve", "human": True, "own": False}
+
+
+def test_the_labels_of_the_app_are_its_own(cfg):
+    events = [("app", "Bot", "bug"), ("app", "Bot", "docs"), ("eve", "User", "docs")]
+    events += [("ci", "Bot", "ci"), ("app", "User", "fake")]
+    labeled = [{"createdAt": "1", "actor": user(a, t), "label": {"name": x}} for a, t, x in events]
+    names = ["bug", "docs", "ci", "fake"]
+    node = facts_node(labels=connection([{"name": x} for x in names]), labeled=connection(labeled))
+    row = facts.row(cfg, make_repo(), node, "app[bot]", NOW)
+    assert [x["name"] for x in json.loads(row["labels"]) if x["own"]] == ["bug"]
 
 
 def test_a_lone_surrogate_in_a_json_column_is_a_question_mark(cfg):

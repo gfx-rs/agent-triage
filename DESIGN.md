@@ -80,9 +80,10 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The private fields of a run do not go into the input of the next one | `triage.store.last_findings` | `test_classify::test_a_run_gets_the_findings_of_the_last_run_on_another_head` |
 | Path caps of `diff.omitted`, `shared` and threads | `triage.document` | `test_document::test_build_shape`, `test_overlapping`, `test_conversation_classes_limits_and_threads` |
 | Labels only from the config enum; injection withholds labels and drops | `triage.output`, `triage.classify` | `test_output::test_schema_enums`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing`, `test_classify::test_the_model_can_drop_path_labels` |
-| Only labels of the config go to GitHub, never a virtual or a forbidden one; the config refuses forbidden labels and clashes | `triage.classify`, `triage.config.Repo.labels_to_send`, `triage.config` | `test_classify::test_virtual_labels_are_never_applied`, `test_classify::test_send_labels_sends_only_labels_of_the_config`, `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_label_clashes` |
+| Only labels of the config go to GitHub, never a forbidden one; the config refuses forbidden labels and clashes | `triage.classify`, `triage.config.Repo.labels_to_send`, `triage.config` | `test_classify::test_send_labels_sends_only_labels_of_the_config`, `test_config::test_refuses_forbidden_labels`, `test_config::test_refuses_two_tags_with_the_same_label` |
 | GitHub writes only through `github.Writer`, which asks for its token only while the setting of the write is on | `triage.github.Writer` | (triage) `test_moats::test_only_the_writer_sends_a_mutation`, `test_github::test_the_writer_makes_no_token_while_the_setting_is_off`, `test_daemon::test_apply_stored`, `test_daemon::test_describe_labels`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing` |
 | Assignees and review requests need the switch of the reviewer: while it is off, no write and no token | `triage.github.Writer`, `triage.assigner` | (triage) `test_moats::test_only_the_writer_sends_a_rest_write`, `test_github::test_the_writer_makes_no_token_while_the_switch_of_the_person_is_off`, `test_push::test_a_switch_that_is_off_writes_nothing`, `test_push::test_the_writer_reads_the_switch_just_before_each_write` |
+| The bot removes a label only if it added it, and the PR gets or has the other one of the field | `triage.config.Repo.field_changes`, `triage.github.own_labels` | `test_classify::test_field_changes`, `test_facts::test_the_labels_of_the_app_are_its_own`, `test_github::test_pr_labels`, `test_daemon::test_apply_stored` |
 | The bot removes only an assignee or a review request that it added, or an assignee with "Inherit assignments" on who gave up the PR, and does not undo a removal by a person | `triage.assigner`, `triage.push` | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_reviewer_who_gives_up_a_pr_is_no_longer_an_assignee`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once` |
 | The check run of a PR has only values of the public view, and is never a failure | `triage.web.views.status_line`, `triage.github.Writer.set_check` | `test_web::test_the_status_line_has_only_public_values`, `test_push::test_a_check_run_loses_its_text_with_the_public_result`, `test_github::test_set_check`, `test_push::test_a_check_run_needs_the_setting` |
 | A review request of the bot does not count as one of a person | `triage.facts.row`, `triage.assigner` | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules` |
@@ -161,7 +162,6 @@ A steered or wrong model:
   of the other.
 - A public run page keeps PR text that someone later edits, hides or deletes on GitHub.
 - The tools, times and tokens of a public run can hint at what the model looked at.
-- A rule that routes PRs by label must look at the origin of the label in `run.labels`.
 
 Limits and leftovers:
 
@@ -235,24 +235,26 @@ runs.
 
 All writes are in `github.Writer` and need a GitHub App. All but `write_checks` are off at the start:
 
-| Setting or switch               | Write                                                                             |
-| ------------------------------- | --------------------------------------------------------------------------------- |
-| `write_labels`                  | Adds the labels of a run to its PR.                                               |
-| `write_label_descriptions`      | Sets the description of each `[[repo.tag]]` that is not virtual.                   |
-| `write_checks`                  | Makes or changes the check run "wgpu triage" of a PR.                             |
+| Setting or switch               | Write                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------- |
+| `write_labels`                  | Sets the labels of a run on its PR, and creates the missing ones.                     |
+| `write_label_descriptions`      | Sets the description of each `[[repo.tag]]`, and creates the missing ones.            |
+| `write_checks`                  | Makes or changes the check run "wgpu triage" of a PR.                                 |
 | `apply_to_github` of a reviewer | Adds or removes the reviewer as an assignee, and makes or removes the review request. |
 
-There is no label removal, comment, close or approval. The `Writer` reads the setting just before
-each write, and asks for a token that can write only while it is on.
+The only labels that the bot removes are its own `type` and `impact` labels. There is no comment,
+close or approval. The `Writer` reads the setting just before each write, and asks for a token that
+can write only while it is on.
 
 `/settings/write_labels` and `/settings/write_label_descriptions` turn on the first two. Such a page
 shows each change that the write makes to the state of the last poll, selected by the functions that
 the daemon uses (`Repo.labels_to_send`, `Repo.description_changes`), and what no poll has read. A
-maintainer types "add N labels" or "set N descriptions". The request names the version of the changes
-that the page showed: if the list is different now, nothing goes on and the page shows the new list.
-While no poll has read the labels of a repository, the setting cannot go on. Off needs no
-confirmation. The daemon reads GitHub again before it writes. The page of `write_labels` also has the
-count of the PRs whose labels are from an older prompt.
+maintainer types the count of the changes, such as "add N labels" or "set N descriptions and create
+M labels". The request names the version of the changes that the page showed: if the list is
+different now, nothing goes on and the page shows the new list. While no poll has read the labels of
+a repository, the setting cannot go on. Off needs no confirmation. The daemon reads GitHub again
+before it writes. The page of `write_labels` also has the count of the PRs whose labels are from an
+older prompt.
 
 A push makes GitHub follow the open assignments of the reviewers whose switch is on, but not the
 `human` ones: an assignee for each, and a review request for each `active` one. While
@@ -443,16 +445,30 @@ only if a tool or the input gave it.
 
 A `[[repo.tag]]` is a free tag, which the model chooses, or has a `field`, whose value selects it. A
 `[[repo.path_label]]` goes on by the changed paths. A path label can also be a free tag, for a
-change that no path shows. A virtual tag is in the prompt and in the run, but never goes to GitHub.
-The `description` goes to GitHub and into the prompt. `added_llm_description` adds to it and
-`llm_description` replaces it, only in the prompt.
+change that no path shows. The `description` goes to GitHub and into the prompt.
+`added_llm_description` adds to it and `llm_description` replaces it, only in the prompt.
 
 `run.labels` stores the origin of each label and why it is not sent. `Repo.labels_to_send` allows
-only labels of the config, and leaves out a field tag if the PR has one of the same field, each label
-that the PR has, and each label that a person removed. `classify.send_labels` calls it with the
-labels that it reads from GitHub just before the write. With an injection
-verdict, only the path labels go. `config.FORBIDDEN_LABELS` change a CI guard or the merge; the
-config refuses them, and nothing sends them. Labels compare with case and runs of spaces ignored.
+only labels of the config, and leaves out each label that the PR has or that someone removed.
+
+The field tags are different: the labels of a PR must show its category. `Repo.field_changes` gives
+the changes of each field, also if the newest run read an older commit:
+
+- With no label of the field, the tag that the model selected goes on.
+- A label that the bot added (`own`) goes when a later run selects the other tag, which goes on in
+  the same poll.
+- A label that is not of the bot stays, and the bot removes its own label of the field.
+- While someone else removed a label of the field in the last `relabel_hours`, nothing changes. So a
+  person has the time to set the other label, and the bot does not remove and add in turns with a
+  person or another app.
+
+`classify.send_labels` calls `labels_to_send` with the labels that it reads from GitHub just before
+the write. `Writer.add_labels` creates each label that the repository does not have, in grey. It
+runs before `Writer.remove_labels`, so that a failure leaves two labels and not none.
+
+With an injection verdict, only the path labels go. While a PR has no label of a field, the output
+of the model sets its category. `config.FORBIDDEN_LABELS` change a CI guard or the merge; the config
+refuses them, and nothing sends them. Labels compare with case and runs of spaces ignored.
 
 ## PR facts
 
@@ -469,8 +485,9 @@ PR again at its start, so that a change of the config applies.
   an app or of the login of the token. It is also true with no such event, and for a token login
   that is in `[[reviewer]]`.
 - `reviews` leaves out pending reviews and those that only answer threads.
-- `unlabeled`: the labels whose last removal is by a person, so that the web UI can show which labels
-  a write would add.
+- `own` of a label: the newest event that set it is of the GitHub App.
+- `unlabeled`: the labels whose last removal is not of the GitHub App, with its time, so that the web
+  UI can show what a write would change.
 
 ## Storage
 
@@ -478,8 +495,7 @@ One file, `var/triage.sqlite`, in WAL mode. The SQL comments of `store.SCHEMA` a
 `assigner/tables.py` give the columns.
 
 - A `run`, `attempt`, `dispatch` or `audit` row does not change after it ends, and nothing deletes
-  it. The one exception is `labels.applied` and `labels.missing`, when a later poll sends the
-  labels.
+  it. The one exception is `labels.applied`, when a later poll sends the labels.
 - Each change of a setting, a reviewer, an assignment or an order writes an `audit` row in its transaction.
 - `sync`, each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so two
   dispatches cannot take the same PR.
@@ -501,8 +517,9 @@ weight. So the number of PRs in a category does not change how often a pick come
 categories are `maintainer` (6), `webgpu_bug` (2), `native_bug` (2), `webgpu_enhancement` (1) and
 `native_enhancement` (1), with the default shares. A share of 0 takes a category out of the pool.
 
-The category is `maintainer` if the author is one, else the impact and the type. A field label that
-a person set wins, then `impact` of the config, then the classification.
+The category is `maintainer` if the author is one, else the impact and the type. A field label on
+the PR wins, whoever set it, then `impact` of the config, then the classification. With both labels
+of a field, `bug` and `webgpu` win.
 
 `weight = size × author × concurrency × wait`
 

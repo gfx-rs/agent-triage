@@ -16,6 +16,7 @@ import httpx
 from triage_mcp.github import URL, GraphQLError, RateLimited, ReadClient, data
 
 from . import activity, assigner, claude
+from .config import label_key
 from .github_app import API, AppError
 
 log = logging.getLogger(__name__)
@@ -24,6 +25,8 @@ log = logging.getLogger(__name__)
 STOP_STATUS = {401, 403, 429}
 # The name of the check run of a PR.
 CHECK_NAME = "wgpu triage"
+# The color of a new label, which is the one that GitHub gives. Maintainers can change it there.
+LABEL_COLOR = "ededed"
 
 # The conversation of a PR, as `document.conversation` reads it.
 CONVERSATION = """
@@ -107,10 +110,13 @@ query($owner: String!, $name: String!, $after: String) {
 # One page of the changed files of a PR, in `files`.
 FILE_PAGE = "pageInfo { hasNextPage endCursor } nodes { path additions deletions }"
 
-# The removals of the labels of a PR, as `removed_labels` reads them.
-UNLABELED = """
+# The label changes of a PR, as `own_labels` and `removed_labels` read them.
+LABEL_EVENTS = """
+    labeled: timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes {
+      ... on LabeledEvent { createdAt actor { login __typename } label { name } }
+    } }
     unlabeled: timelineItems(itemTypes: [UNLABELED_EVENT], last: 100) { nodes {
-      ... on UnlabeledEvent { actor { __typename } label { name } }
+      ... on UnlabeledEvent { createdAt actor { login __typename } label { name } }
     } }
 """
 
@@ -128,11 +134,8 @@ FACT_FIELDS = (
       author { login } state submittedAt body commit { oid }
       comments(first: 20) { nodes { replyTo { id } } }
     } }
-    labeled: timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes {
-      ... on LabeledEvent { createdAt actor { login __typename } label { name } }
-    } }
     """
-    + UNLABELED
+    + LABEL_EVENTS
     + """
     assigned: timelineItems(itemTypes: [ASSIGNED_EVENT], last: 100) { nodes {
       ... on AssignedEvent {
@@ -327,22 +330,54 @@ class Writer:
         return self.token is not None and assigner.settings(db)[setting] == 1
 
     def add_labels(
-        self, db: sqlite3.Connection, client: Client, slug: str, pr_id: str, labels: list[str]
-    ) -> list[str]:
-        """Add the labels that exist in the repository to the PR. Return the labels that do not.
-        The setting is `write_labels`."""
-        ids = label_ids(client, slug, labels)
-        if found := [i for i in ids.values() if i]:
+        self, db: sqlite3.Connection, client: Client, slug: str, pr_id: str, new: dict[str, str]
+    ) -> None:
+        """Add the labels `new`, each with its description, to the PR. Create each one that the
+        repository does not have, by `label_key`. The setting is `write_labels`."""
+        if not new:
+            return
+        has = {label_key(x["name"]): x["id"] for x in labels(client, slug)}
+        ids = [
+            has.get(label_key(label)) or self.create_label(db, "write_labels", slug, label, text)
+            for label, text in new.items()
+        ]
+        self._run(
+            db,
+            "write_labels",
+            "mutation($id: ID!, $labels: [ID!]!) {"
+            " addLabelsToLabelable(input: { labelableId: $id, labelIds: $labels }) {"
+            " clientMutationId } }",
+            id=pr_id,
+            labels=ids,
+        )
+
+    def remove_labels(self, db: sqlite3.Connection, pr_id: str, ids: list[str]) -> None:
+        """Remove the labels with these node ids from the PR. The setting is `write_labels`."""
+        if ids:
             self._run(
                 db,
                 "write_labels",
                 "mutation($id: ID!, $labels: [ID!]!) {"
-                " addLabelsToLabelable(input: { labelableId: $id, labelIds: $labels }) {"
+                " removeLabelsFromLabelable(input: { labelableId: $id, labelIds: $labels }) {"
                 " clientMutationId } }",
                 id=pr_id,
-                labels=found,
+                labels=ids,
             )
-        return [label for label, i in ids.items() if not i]
+
+    def create_label(
+        self, db: sqlite3.Connection, setting: str, slug: str, label: str, description: str
+    ) -> str:
+        """Create a label in a repository, and return its node id. `setting` is the setting of the
+        write that needs the label."""
+        self._need(db, setting)
+        resp = self.http.post(
+            f"{API}/repos/{slug}/labels",
+            json={"name": label, "description": description, "color": LABEL_COLOR},
+            auth=_sign(self.token),
+        )
+        resp.raise_for_status()
+        log.info("%s: label %s created", slug, label)
+        return resp.json()["node_id"]
 
     def describe_label(self, db: sqlite3.Connection, label_id: str, description: str) -> None:
         """Set the description of a label of a repository. The setting is
@@ -590,40 +625,44 @@ def viewer(client: Client) -> str:
 PR_LABELS = (
     """
 query($id: ID!) {
+  viewer { login }
   node(id: $id) { ... on PullRequest {
-    labels(first: 100) { nodes { name } }"""
-    + UNLABELED
+    labels(first: 100) { nodes { id name } }"""
+    + LABEL_EVENTS
     + "} } }"
 )
 
 
-def removed_labels(pr: dict) -> list[str]:
-    """Return the labels of a PR with the `UNLABELED` events whose last removal is by a person, and
-    not an app."""
-    last = {e["label"]["name"]: e["actor"] or {} for e in pr["unlabeled"]["nodes"] if e}
-    return [x for x, actor in last.items() if actor.get("__typename") == "User"]
+def _is_app(actor: dict | None, viewer: str) -> bool:
+    """True if the actor of an event is the app whose login is `viewer`."""
+    # An event names an app without the suffix.
+    app = {"__typename": "Bot", "login": viewer.removesuffix("[bot]")}
+    return actor is not None and app.items() <= actor.items()
 
 
-def pr_labels(client: Client, pr_id: str) -> tuple[list[str], list[str]]:
-    """Return the current labels of the PR, at most 100, and its `removed_labels`."""
-    node = client.run(PR_LABELS, id=pr_id)["node"]
-    if not node:
+def own_labels(pr: dict, viewer: str) -> set[str]:
+    """Return the labels of a PR with the `LABEL_EVENTS` that the app `viewer` added last."""
+    last = {e["label"]["name"]: e["actor"] for e in pr["labeled"]["nodes"] if e}
+    return {name for name, actor in last.items() if _is_app(actor, viewer)}
+
+
+def removed_labels(pr: dict, viewer: str) -> list[dict]:
+    """Return `{name, at}` of the last removal of each label of a PR with the `LABEL_EVENTS`, if
+    the app `viewer` did not make it."""
+    last = {e["label"]["name"]: e for e in pr["unlabeled"]["nodes"] if e}
+    return [
+        {"name": name, "at": e["createdAt"]}
+        for name, e in last.items()
+        if not _is_app(e["actor"], viewer)
+    ]
+
+
+def pr_labels(client: Client, pr_id: str) -> tuple[list[dict], list[dict]]:
+    """Return `{id, name, own}` of each label of the PR, at most 100, and its `removed_labels`."""
+    answer = client.run(PR_LABELS, id=pr_id)
+    if not (node := answer["node"]):
         return [], []
-    return [label["name"] for label in node["labels"]["nodes"]], removed_labels(node)
-
-
-def label_ids(client: Client, slug: str, labels: list[str]) -> dict[str, str | None]:
-    """Return the node id of each label of `labels`, or None if the repository does not have it."""
-    if not labels:
-        return {}
-    owner, name = slug.split("/")
-    aliases = " ".join(f"l{i}: label(name: $n{i}) {{ id }}" for i in range(len(labels)))
-    params = "".join(f", $n{i}: String!" for i in range(len(labels)))
-    query = (
-        f"query($owner: String!, $name: String!{params}) {{"
-        f" repository(owner: $owner, name: $name) {{ {aliases} }} }}"
-    )
-    names = {f"n{i}": label for i, label in enumerate(labels)}
-    found = client.run(query, owner=owner, name=name, **names)["repository"]
-    nodes = [found[f"l{i}"] for i in range(len(labels))]
-    return {label: node and node["id"] for label, node in zip(labels, nodes, strict=True)}
+    viewer = answer["viewer"]["login"]
+    own = own_labels(node, viewer)
+    current = [x | {"own": x["name"] in own} for x in node["labels"]["nodes"]]
+    return current, removed_labels(node, viewer)

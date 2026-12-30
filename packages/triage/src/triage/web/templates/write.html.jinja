@@ -7,8 +7,8 @@
 <p class="field-error" role="alert"></p>
 {% set rows = writes.rows %}
 <p>{% if key == "write_labels" %}{{ plural(rows | map(attribute="labels") | map("length") | sum, "new label") }} on {{ plural(rows | length, "PR") }}{% else %}{{ plural(rows | length, "new description") }}{% endif %}</p>
-{% for repo, labels in writes.missing.items() %}
-<p><span class="badge warn">Not in {{ repo | short_repos }}</span> <span class="chips">{% for x in labels %}{{ chip(x, None) }}{% endfor %}</span></p>
+{% for repo, labels in writes.create.items() %}
+<p><span class="badge">Creates in {{ repo | short_repos }}</span> <span class="chips">{% for x in labels %}{{ chip(x, None) }}{% endfor %}</span></p>
 {% endfor %}
 {% for repo in writes.unread %}
 <p><span class="badge warn">Labels of {{ repo | short_repos }} not read yet</span></p>
@@ -28,7 +28,7 @@
 {% for r in rows %}
 <tr role="row">
 <td role="cell" class="head title">{{ pr_link(r.repo, r.number, r.title) }}</td>
-<td role="cell" data-label="New labels"><span class="chips">{% for x in r.chips %}{{ chip(*x) }}{% endfor %}</span></td>
+<td role="cell" data-label="New labels"><span class="chips">{% for x in r.chips %}{{ chip(*x) }}{% endfor %}</span>{% if r.off %}<p><span class="badge">Removes</span> <span class="chips">{% for x in r.off_chips %}{{ chip(*x) }}{% endfor %}</span></p>{% endif %}</td>
 </tr>
 {% endfor %}
 </tbody>
@@ -47,7 +47,7 @@
 {% endif %}
 </table>
 </div>
-{% else %}
+{% elif not writes.create %}
 {% call empty() %}No change.{% endcall %}
 {% endif %}
 {% if not on and not writes.unread %}

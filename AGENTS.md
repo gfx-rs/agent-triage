@@ -34,12 +34,13 @@ Run these at the root of the repository.
 - Nothing checks out, builds or runs the code of a PR.
 - The MCP server sends GraphQL only through `triage_mcp.github.ReadClient`. `triage_mcp` imports
   no other package.
-- The GitHub writes are `add_labels`, `describe_label` and `set_person` (assignees and review
-  requests) of `triage.github.Writer`, the only holder of the token that can write. The first two
-  have a setting, and `set_person` has the switch `apply_to_github` of the reviewer. Each is 0 at
-  the start, and the `Writer` reads it before each write. The bot removes only an assignee or a
-  review request that it added. All reads use `github.Client`. Do not add another write without a
-  request from the user. Tests and checks must not write to GitHub.
+- The GitHub writes are `add_labels`, `remove_labels`, `create_label`, `describe_label`, `set_check`
+  and `set_person` (assignees and review requests) of `triage.github.Writer`, the only holder of the
+  token that can write. `set_person` has the switch `apply_to_github` of the reviewer, and each
+  other one has a setting. All but `write_checks` are 0 at the start, and the `Writer` reads them
+  before each write. The bot removes only a label, an assignee or a review request that it added.
+  All reads use `github.Client`. Do not add another write without a request from the user. Tests and
+  checks must not write to GitHub.
 - A new secret in the environment goes into `cli.SECRETS`, so that no child process inherits it.
 - A change of a table is a new step in `store.STEPS`. Never change a step that a service has run.
 - The tools of `triage work` are in a sandbox (`triage.sandbox`). A new file that they need goes into

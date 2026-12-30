@@ -45,8 +45,9 @@ prompt_runs_per_day = 50 # of them, the runs for a new `prompt_version`
 prompt_paused = 0 # 1: no run for a new `prompt_version` starts
 max_concurrent_runs = 5 # the most claude processes at one time, 1 to 16
 retriage_hours = 24 # a PR with a new head gets an automatic run at most once in this time
+relabel_hours = 24 # a `type` or `impact` label that someone removed comes back after this time
 # The GitHub writes, 0 (off) or 1 (on). They need a GitHub App.
-write_labels = 0 # add the labels of the runs to the PRs
+write_labels = 0 # set the labels of the runs on the PRs
 write_label_descriptions = 0 # set the descriptions of the labels of [[repo.tag]]
 write_checks = 1 # show the state of each PR as a check run
 
@@ -119,13 +120,11 @@ description = "Not a bug: a feature, an API, a refactor, docs or a dependency bu
 [[repo.tag]]
 label = "impact: webgpu impls"
 field = "webgpu.true"
-virtual = true
 description = "Affects WebGPU implementations built on wgpu: Firefox, Deno, Servo."
 
 [[repo.tag]]
 label = "impact: native"
 field = "webgpu.false"
-virtual = true
 description = "Does not affect WebGPU implementations: not reachable from them, or no effect at run time."
 
 # Free tags: labels that the model can choose, by family. A tag can also be a path label.

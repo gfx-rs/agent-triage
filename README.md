@@ -119,8 +119,20 @@ The PR page shows the weight under **Priority**. The link next to your name show
 the picks that the tool made for you, and the whole pool at that time. If you do not know why a PR
 came back, look at **History**.
 
-If Claude is wrong about bug or enhancement, set the label `type: bug` or `type: enhancement` on
-GitHub (`bug` or `enhancement` in wgpu-native). A label that a person sets wins.
+The labels of a PR on GitHub decide its category, if its author is not a maintainer:
+
+- `type: bug` or `type: enhancement` (`bug` or `enhancement` in wgpu-native).
+- `impact: webgpu impls` or `impact: native` (not in wgpu-native, where each PR is native).
+
+If Claude is wrong, change the label. With both labels of a pair, bug and WebGPU win. If a PR has no
+label of a pair, Claude's classification counts.
+
+While a maintainer has label writing turned on, the bot sets these labels:
+
+- It adds the label that Claude selects to each PR that has none of the pair.
+- If a later review selects the other one, the bot replaces its own label.
+- If you set the other label, yours stays and the bot removes its own.
+- If you remove a label and set no other one, Claude's label comes back after 24 hours.
 
 ## Search
 
@@ -173,10 +185,11 @@ such an attempt, its review is not public, but the PR can still enter the pool. 
 lists these PRs, and those that Claude failed to review.
 
 The tool writes to GitHub as a bot, never in your name. It shows the state of each PR as a check. It
-can also add labels, set their descriptions, and add assignees and review requests. It removes only
-assignees and requests that it added, and the assignees with **Inherit assignments** on who gave up
-the PR. All but the check is off until a maintainer turns it on. To stop the check, set **Show the
-state on each PR** to 0 under **Service**, then **Settings**. The checks that are there stay.
+can also create labels and set their descriptions, and add labels, assignees and review requests. It
+removes only labels, assignees and requests that it added, and the assignees with **Inherit
+assignments** on who gave up the PR. All but the check is off until a maintainer turns it on. To
+stop the check, set **Show the state on each PR** to 0 under **Service**, then **Settings**. The
+checks that are there stay.
 
 ## What is public
 

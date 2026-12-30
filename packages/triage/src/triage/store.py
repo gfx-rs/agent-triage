@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS pr (
   head_sha TEXT NOT NULL,
   committed_at TEXT,               -- commit time of the head; NULL until a facts read
   base_ref TEXT NOT NULL,
-  labels TEXT NOT NULL,            -- [{"name", "by", "human"}]
+  labels TEXT NOT NULL,            -- [{"name", "by", "human", "own"}], "own": the bot added it
   assignees TEXT NOT NULL,         -- [{"login", "by", "at", "human"}]
   reviews TEXT NOT NULL,           -- [{"by", "at", "state", "head"}], oldest first; no
                                    -- PENDING and no review that only answers threads
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS pr (
   files TEXT NOT NULL,             -- ["path"], each changed file of the PR
   updated_at TEXT NOT NULL,        -- updatedAt of GitHub
   seen_at TEXT NOT NULL,           -- the poll that last found the facts true
-  unlabeled TEXT,                  -- ["name"], the labels whose last removal is by a person; NULL
+  unlabeled TEXT,                  -- [{"name", "at"}], the last removals not by the bot; NULL
                                    -- until a facts read
   PRIMARY KEY (repo, number)
 );
@@ -406,6 +406,11 @@ def _step_12(db: sqlite3.Connection) -> None:
     """`SCHEMA` makes the new table `pr_check`."""
 
 
+def _step_13(db: sqlite3.Connection) -> None:
+    """Clear `pr.unlabeled`, whose items have a time now. The start of the daemon reads each PR."""
+    db.execute("UPDATE pr SET unlabeled = NULL")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
 STEPS = [
@@ -421,6 +426,7 @@ STEPS = [
     _step_10,
     _step_11,
     _step_12,
+    _step_13,
 ]
 
 
@@ -531,16 +537,27 @@ def open_prs(db: sqlite3.Connection, cfg: Config) -> list[sqlite3.Row]:
     return [r for r in rows if r["repo"] in slugs]
 
 
-def unsent(db: sqlite3.Connection, cfg: Config) -> list[tuple[sqlite3.Row, sqlite3.Row, dict]]:
-    """Return each open PR whose labels did not go to GitHub yet: its `pr` row, its run on the
-    current head and the `labels` of that run."""
+def unsent(
+    db: sqlite3.Connection, cfg: Config, since: str
+) -> list[tuple[sqlite3.Row, sqlite3.Row, dict]]:
+    """Return each open PR that waits for a label write: its `pr` row, its newest `ok` run and the
+    `labels` of that run.
+
+    The run read the current head and its labels did not go to GitHub yet, or the PR has
+    `Repo.field_changes`, which get `since`. For the second, `applied` is true and `new` is empty:
+    only the field tags change.
+    """
     runs, out = classifications(db), []
     for pr in open_prs(db, cfg):
         run = runs.get((pr["repo"], pr["number"]))
-        if run and run["head_sha"] == pr["head_sha"]:
-            found = json.loads(run["labels"])
-            if not found["applied"]:
-                out.append((pr, run, found))
+        if run is None:
+            continue
+        found = json.loads(run["labels"])
+        if found["applied"] or run["head_sha"] != pr["head_sha"]:
+            found |= {"new": [], "applied": True}
+        facts = json.loads(pr["labels"]), json.loads(pr["unlabeled"] or "[]")
+        if not found["applied"] or any(cfg.repo(pr["repo"]).field_changes(found, *facts, since)):
+            out.append((pr, run, found))
     return out
 
 

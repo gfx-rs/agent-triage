@@ -148,8 +148,8 @@ def can_go_on(db: sqlite3.Connection, cfg: Config) -> bool:
 def describe_labels(
     db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer
 ) -> None:
-    """Set each label description on GitHub that is not the one of the config, if the setting
-    `write_label_descriptions` is on.
+    """Set each label description on GitHub that is not the one of the config, and create each
+    label that a repository does not have, if the setting `write_label_descriptions` is on.
 
     An error of one repository that `github.stops` does not match is logged, and the next poll tries
     again.
@@ -163,6 +163,10 @@ def describe_labels(
                 if label:
                     writer.describe_label(db, label["id"], tag.description)
                     log.info("%s: description of %s set", repo.slug, tag.label)
+                else:
+                    writer.create_label(
+                        db, "write_label_descriptions", repo.slug, tag.label, tag.description
+                    )
         except Exception as e:
             if github.stops(e):
                 raise
@@ -172,25 +176,21 @@ def describe_labels(
 def apply_stored(
     db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer
 ) -> None:
-    """Add the labels of each stored run on the current head that has `labels.applied` false, while
-    the setting `write_labels` is on.
+    """Make the label changes of each run of `store.unsent`, while the setting `write_labels` is on.
 
-    The run gets `labels.applied` true and the missing labels. An error of one
-    PR that `github.stops` does not match is logged, and the next poll tries again.
+    A run whose labels went on gets `labels.applied` true. An error of one PR that
+    `github.stops` does not match is logged, and the next poll tries again.
     """
-    for pr, run, found in store.unsent(db, cfg):
+    for pr, run, found in store.unsent(db, cfg, assigner.relabel_since(db, store.now())):
         if not writer.on(db, "write_labels"):
             return
         with github.of_one_pr(pr["repo"], pr["number"], "label write"):
             activity.step(f"Write the labels of {pr['repo']}#{pr['number']}")
-            missing = classify.send_labels(
-                db, cfg, client, writer, pr["repo"], pr["node_id"], found["new"]
-            )
-            found |= {"applied": True, "missing": missing}
-            with store.write(db):
-                db.execute(
-                    "UPDATE run SET labels = ? WHERE id = ?", (store.json_text(found), run["id"])
-                )
+            classify.send_labels(db, cfg, client, writer, pr["repo"], pr["node_id"], found)
+            if not found["applied"]:
+                text = store.json_text(found | {"applied": True})
+                with store.write(db):
+                    db.execute("UPDATE run SET labels = ? WHERE id = ?", (text, run["id"]))
             log.info("%s labels applied", classify.tag(pr["repo"], pr["number"], run["id"]))
 
 
