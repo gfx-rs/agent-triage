@@ -22,11 +22,12 @@ from markupsafe import Markup
 from starlette.testclient import TestClient
 
 from conftest import WRITES
-from triage import activity, assigner, claude, daemon, facts, service, store
+from triage import activity, assigner, claude, daemon, facts, posting, service, store
 from triage import github as github_api
 from triage.config import Config, PathLabel, Repo, Reviewer, Tag, Web
 from triage.web import api, auth, views
 from triage.web import app as web
+from triage.web.limits import Window
 
 REPO = "o/r"
 # Its name on the pages.
@@ -63,6 +64,8 @@ DEFAULTS = {
     "write_labels": 0,
     "write_label_descriptions": 0,
     "write_checks": 0,
+    "write_reviews": 0,
+    "auto_reviews": 0,
 }
 
 
@@ -236,9 +239,11 @@ def add_pr(db, number, **over):
 def finding(**over) -> dict:
     return {
         "path": "src/a.rs",
+        "start_line": None,
         "line": 1,
         "title": "Finding title",
         "text": "Finding text.",
+        "suggestion": None,
         "blocking": True,
         "confidence": "high",
     } | over
@@ -439,6 +444,8 @@ def test_the_routes_for_each_account():
     assert {(m, p) for m, p, _, who in web.ROUTES if who == web.USER} == {
         ("POST", "/contributor/{login}/{owner}/{name}/order"),
         ("POST", "/contributor/{login}/{owner}/{name}/reset"),
+        ("POST", "/contributor/{login}/reviews"),
+        ("POST", "/pr/{owner}/{name}/{number:int}/post"),
     }
 
 
@@ -646,7 +653,7 @@ def test_public_pr_is_an_allowlist(db, cfg):
     assert [v["name"] for v in text["verdicts"]] == ["authorship", "type", "impact", "trivial"]
     extra = finding(note=MARK)
     href = f"https://github.com/{REPO}/blob/h/src/a.rs?plain=1#L1"
-    assert views.public_review(cfg, pr, run, [extra])["findings"] == [finding(href=href)]
+    assert views.public_review(cfg, pr, run, [extra])["findings"] == [finding(href=href, diff=None)]
     # An injection verdict and a draft leave no review.
     out = output(injection={"verdict": True, "quote": "q"})
     injected = dict(run) | {"output": json.dumps(out)}
@@ -745,6 +752,46 @@ def test_a_finding_links_to_its_code(client, github, cfg, db):
         assert views.code_href(cfg, pr, run, finding(path=bad)) is None, bad
     cfg.repos[0].slug = "o/other"
     assert views.code_href(cfg, pr, run, findings[0]) is None
+
+
+def test_a_finding_shows_its_range_its_code_and_its_suggestion(client, github, db):
+    patch = "diff --git a/src/a.rs b/src/a.rs\n@@ -1,3 +1,3 @@\n a\n-b\n+<i>\n c\n"
+    text = f'===== triage:file {{"path": "src/a.rs", "class": "source"}} =====\n{patch}'
+    findings = [
+        finding(start_line=1, line=3, suggestion="a\n<b>`x`\nc\n", title="`<a>` fails"),
+        finding(line=2, suggestion=""),
+        # Lines that the input does not have, also of a model that wants a very long page.
+        finding(start_line=1, line=2_000_000_000, suggestion=""),
+        finding(line=9, suggestion="new\n"),
+        finding(text="Not `closed <u>"),
+    ]
+    add_pr(db, 1, files=["src/a.rs"])
+    add_run(db, 1, out=output(findings=findings))
+    db.execute("UPDATE run SET input = ?", (text,))
+    for login in (None, "alice"):
+        if login:
+            log_in(client, github, login)
+        for path in (f"/pr/{REPO}/1", "/run/1"):
+            page = client.get(path).text
+            assert "<b><code>&lt;a&gt;</code> fails</b>" in page
+            assert "<code>src/a.rs:1-3</code></a> Finding text." in page
+            assert "Not `closed &lt;u&gt;" in page
+            diffs = re.findall(r'<pre class="code suggestion">(.*?)</pre>', page, re.S)
+            lines = [re.findall(r'<span class="(\w*)">(.*?)</span>\n', x) for x in diffs]
+            assert lines == [
+                [
+                    ("removed", "-a"),
+                    ("removed", "-&lt;i&gt;"),
+                    ("removed", "-c"),
+                    ("added", "+a"),
+                    ("added", "+&lt;b&gt;`x`"),
+                    ("added", "+c"),
+                ],
+                [("removed", "-&lt;i&gt;")],
+                [("removed", "-")],
+                [("removed", "-"), ("added", "+new")],
+            ]
+        assert "src/a.rs?plain=1#L1-L3" in client.get(f"/pr/{REPO}/1").text
 
 
 def test_each_confidence_shows(client, github, db):
@@ -1149,11 +1196,11 @@ def test_post_without_csrf_fails(client, github, db):
     header = {"X-CSRF-Token": token}
     assert client.post("/queue/fill", json={}).status_code == 403
     assert post(client, "/queue/fill", token="wrong").status_code == 403
-    # Only a JSON object of text values, of at most 16 KiB, passes.
+    # Only a JSON object of text values, of at most 64 KiB, passes.
     assert client.post("/queue/fill", data={"csrf": token}, headers=header).status_code == 403
     text = header | {"Content-Type": "text/plain"}
     assert client.post("/queue/fill", content=b"{}", headers=text).status_code == 403
-    for body in ([], {"size_half": 5}, {"size_half": "5", "x": "1" * 16_384}):
+    for body in ([], {"size_half": 5}, {"size_half": "5", "x": "1" * 65_536}):
         assert client.post("/settings", json=body, headers=header).status_code == 403, body
     assert client.post("/logout", json={}).status_code == 403
     # A deep body is refused, also with the token, and the server does not fail.
@@ -2324,7 +2371,7 @@ def test_the_api_gives_the_private_part_to_a_maintainer_only(client, github, db,
     old, token = auth.new_api_token(db, alice), auth.new_api_token(db, alice)
     status, value = get(token)
     private = value["private"]
-    assert (status, value | {"private": None}) == (200, public)
+    assert (status, value | {"private": None, "post": None}) == (200, public)
     assert private["output"]["security"]["verdict"] is True and private["priority"]
     assert private["runs"][0]["id"] == private["run_id"] and "input" not in private["runs"][0]
     # PR 2 has no public text.
@@ -2415,7 +2462,8 @@ def seed_service(db, cfg):
     add_pr(db, 5, assignees=[{"login": "x", "by": "x", "at": "2026-12-16T00:00:00Z", "human": 1}])
     review = {"by": "dan", "at": "2026-12-17T00:00:00Z", "state": "APPROVED", "head": "h"}
     add_pr(db, 6, reviews=[review])
-    add_run(db, 6)
+    findings = [finding(start_line=1, line=2, suggestion="x\n"), finding(), finding()]
+    run_id = add_run(db, 6, out=output(findings=findings))
     add_pr(db, 7)
     add_run(db, 7, status="running")
     add_assignment(db, 6, "alice")
@@ -2433,7 +2481,18 @@ def seed_service(db, cfg):
     db.execute("INSERT INTO github_limit VALUES ('core', 5000, 4000, '2026-12-17T13:00:00Z')")
     add_daemon(db, "2026-12-17T11:59:00Z", due="2026-12-17T12:10:00Z")
     assigner.dispatch(db, cfg, "alice", "one_more", "alice", store.now())
-    assigner.set_settings(db, {"size_half": 300}, "alice")
+    assigner.set_settings(db, {"size_half": 300, "write_reviews": 1}, "alice")
+    db.execute("UPDATE pr SET author_id = 99")
+    # On PR 6: a post that failed, one that is on GitHub, and a finding with none.
+    pr = db.execute("SELECT * FROM pr WHERE number = 6").fetchone()
+    for n, status in enumerate(("failed", "posted")):
+        who = {"user_id": 1, "maintainer": True, "repos": []}
+        posting.queue(db, pr, run_id, {n: None}, "alice", store.now(), **who)
+        db.execute(
+            "UPDATE post SET status = ?, error = 'Refused.', url = 'https://github.com/x'"
+            " WHERE status = 'waiting'",
+            (status,),
+        )
     loop = activity.Loop("Runs", (REPO, 7), "review", since=1_797_000_000.5)
     db.execute("INSERT INTO activity VALUES (1, ?)", (json.dumps([vars(loop)]),))
     line = {"id": 7, "at": 1_797_000_000.5, "level": "INFO", "loop": "", "text": "x", "trace": ""}
@@ -2443,13 +2502,15 @@ def seed_service(db, cfg):
 # The fields of the data of the pages that `api.pick` leaves out, by their place in the answer. The
 # pages do not show them, they only format a page, or an answer has them in another form or place.
 DAEMON = "docs_bytes git_bytes id login"
-RUN_ROW = "cuts docs input labels output prompt_sha prompt_version schema system_prompt trees"
+RUN_ROW = "cuts docs input labels origins output prompt_sha prompt_version schema"
 BOARD = "apply_to_github free inherit_assignments local resumed_at schedule slots theme"
 TOKENS = "cache_creation_input_tokens cache_read_input_tokens input_tokens output_tokens"
 LEFT_OUT = {
     "/prs categories": "x",
     "/pr/{owner}/{name}/{number:int} private": "entry said",
-    "/pr/{owner}/{name}/{number:int} private runs": f"{RUN_ROW} number repo",
+    "/pr/{owner}/{name}/{number:int} private review findings": "diff",
+    "/pr/{owner}/{name}/{number:int} review findings": "diff",
+    "/pr/{owner}/{name}/{number:int} private runs": f"{RUN_ROW} system_prompt trees number repo",
     "/contributor/{login} repos order": "author numbers repo",
     "/needs-look prs": "url",
     "/queues reviewers": "slots",
@@ -2459,10 +2520,10 @@ LEFT_OUT = {
     "/dispatches/{id:int}": "skips write_free",
     "/runs runs": f"{TOKENS} thinking_tokens",
     "/runs waiting": "running start",
-    "/run/{id:int}": "cuts error input labels output trigger",
+    "/run/{id:int}": "cuts error input labels origins output trigger",
     "/run/{id:int} attempts": "errors raw_output run_id tool_calls transcript turns unmatched"
     " usage",
-    "/run/{id:int} findings": "anchor",
+    "/run/{id:int} findings": "anchor diff",
     "/run/{id:int} sections": "id short",
     "/run/{id:int} text": "at findings model",
     "/run/{id:int} usage": "cached read_in",
@@ -2513,6 +2574,7 @@ def test_each_answer_of_the_api_has_its_schema(client, github, db, cfg, monkeypa
         return pick(schema, value)
 
     monkeypatch.setattr(api, "pick", spy)
+    client.app.app.state.can_write = True
     token = bearer(db, cfg)
     ids = {"/api/run/{id:int}": range(1, 9), "/api/dispatches/{id:int}": (1, 2)}
     for e in api.ENDPOINTS:
@@ -2533,8 +2595,9 @@ def test_each_answer_of_the_api_has_its_schema(client, github, db, cfg, monkeypa
             for answer in (public, full):
                 check_schema(document, "GET", e.url, answer)
             if public.status_code == 200 and "private" in public.json():
-                # A maintainer gets the public view and the private part.
-                assert public.json() == full.json() | {"private": None}, path
+                # A maintainer gets the public view, the private part and the state of the posts.
+                own = {"private": None} | ({"post": None} if "/pr/" in path else {})
+                assert public.json() == full.json() | own, path
                 assert full.json()["private"], path
                 # The input of a run is public.
                 inputs = {"system_prompt", "schema", "sections", "trees", "docs"}
@@ -2572,7 +2635,7 @@ def test_a_post_with_a_token(client, github, db, cfg, monkeypatch):
     row = db.execute("SELECT actor, subject FROM audit ORDER BY id DESC").fetchone()
     assert tuple(row) == ("alice", "size_half")
     # The body must be JSON with text values, and not too large.
-    refused = [send("/settings", {"size_half": 5}), send("/me", {"timezone": "x" * 17_000})]
+    refused = [send("/settings", {"size_half": 5}), send("/me", {"timezone": "x" * 65_536})]
     text = token | {"Content-Type": "text/plain"}
     refused.append(client.post("/api/settings", content=b"{}", headers=text))
     for answer in refused:
@@ -3267,16 +3330,211 @@ def test_an_order_with_no_effect_is_not_shown(client, github, db):
 
 def test_only_a_pr_of_the_config_gives_an_author_a_page(client, github, db):
     owned(db, repo="x/y")
+    assert client.get("/contributor/carol").status_code == 404
+    # The account itself always has one, for its choice.
     log_in(client, github, "carol")
-    assert "/contributor/" not in client.get("/").text
+    page = page_of(client)
+    assert 'name="auto_reviews"' in page and "PR 1" not in page and "first-time" not in page
+    assert client.get("/contributor/dora").status_code == 404
+
+
+CHOICE = "/contributor/carol/reviews"
+
+
+def chosen(client, login="carol") -> str | None:
+    """The selected choice on the page of a contributor, or None if the user cannot change it."""
+    form = re.search(r'<select id="auto-reviews".*?</select>', page_of(client, login), re.S)
+    return form and re.search(r"selected>(.*?)<", form[0])[1]
+
+
+def test_the_choice_of_a_contributor(client, github, db):
+    owned(db)
+
+    def refused(status, url=CHOICE):
+        assert post(client, url, {"auto_reviews": "on"}).status_code == status
+
+    assert chosen(client) is None
+    # For the reader of an automatic post.
+    login = '<span class="control"><a class="btn small" href="/login">Log in with GitHub</a></span>'
+    assert login in page_of(client, "carol")
+    log_in(client, github, "carol")
+    assert chosen(client) == "Default (off)" and login not in page_of(client, "carol")
+    assert client.post(CHOICE, json={"auto_reviews": "on"}).status_code == 403
+    for value in ("", "1", "ON"):
+        assert post(client, CHOICE, {"auto_reviews": value}).status_code == 422
+    assert post(client, CHOICE, {"auto_reviews": "on"}).json() == {"ok": True}
+    assert chosen(client) == "On" and posting.choice(db, 99) is True
+    # Another account, also one with the login that `carol` had.
+    github.ids |= {"dora": 8}
+    log_in(client, github, "dora")
+    assert chosen(client) is None
+    refused(404)
+    github.ids["carol"] = 8
+    log_in(client, github, "carol")
+    assert chosen(client) == "Default (off)"
+    assert post(client, CHOICE, {"auto_reviews": "off"}).status_code == 200
+    assert (posting.choice(db, 99), posting.choice(db, 8)) == (True, False)
+    log_in(client, github)
+    assert chosen(client) == "On"
+    assert post(client, CHOICE, {"auto_reviews": "default"}).status_code == 200
+    assert posting.choice(db, 99) is None
+    # A default that posts nothing is off.
+    assigner.set_settings(db, {"auto_reviews": 1}, "alice")
+    assert chosen(client) == "Default (off)"
+    assigner.set_settings(db, {"write_reviews": 1}, "alice")
+    assert chosen(client) == "Default (on)"
+    refused(404, "/contributor/nobody/reviews")
+    add_pr(db, 9, author="renovate", author_class="bot", author_id=5)
+    assert chosen(client, "renovate") is None
+    refused(404, "/contributor/renovate/reviews")
+    query = "SELECT actor, subject, old, new, reason FROM audit WHERE kind = 'author' ORDER BY id"
+    assert [tuple(r) for r in db.execute(query)] == [
+        ("carol", "carol", None, "true", "account 99"),
+        ("carol", "carol", None, "false", "account 8"),
+        ("alice", "carol", "true", None, None),
+    ]
+
+
+POST = f"/pr/{REPO}/1/post"
+
+
+@pytest.fixture
+def can_post(client, db) -> int:
+    """`write_reviews` with a GitHub App, and a run with 2 findings on the PR 1 of `carol`."""
+    client.app.app.state.can_write = True
+    assigner.set_settings(db, {"write_reviews": 1}, "alice")
+    owned(db, [1])
+    return add_run(db, 1, out=output(findings=[finding(), finding(title="<i> `x`")]))
+
+
+def posts_in(db) -> list[tuple]:
+    query = "SELECT actor, n, text FROM post JOIN post_finding ON post_id = post.id ORDER BY n"
+    return [tuple(r) for r in db.execute(query)]
+
+
+def test_an_author_posts_the_findings_of_an_own_pr(client, github, db, can_post):
+    body = {"run": str(can_post), "findings": "0 1"}
+    page = f"/pr/{REPO}/1"
+    button = 'data-open="post-findings"'
+    assert button not in client.get(page).text
+    assert client.post(POST, json=body).status_code == 404
+    github.ids |= {"dora": 8}
+    log_in(client, github, "dora")
+    assert button not in client.get(page).text and post(client, POST, body).status_code == 404
+    log_in(client, github, "carol")
+    text = client.get(page).text
+    assert button in text and "<textarea" not in text and text.count('name="finding"') == 2
+    assert client.post(POST, json=body).status_code == 403
+    r = post(client, POST, body | {"text-0": "Mine"})
+    assert r.status_code == 422 and "Only a maintainer" in r.text
+    for bad in ({"findings": ""}, {"findings": "7"}, {"findings": "x"}, {"run": ""}, {"run": "99"}):
+        assert post(client, POST, body | bad).status_code == 422, bad
+    assert posts_in(db) == []
+    assert post(client, POST, body | {"findings": "1"}).json() == {"ok": True}
+    assert posts_in(db) == [("carol", 1, None)]
+    text = client.get(page).text
+    assert text.count("Waiting for GitHub") == 1 and text.count('name="finding"') == 1
+    db.execute("UPDATE post SET status = 'failed', error = 'Because <b>.'")
+    text = client.get(page).text
+    assert "Because &lt;b&gt;." in text and text.count('name="finding"') == 2
+    client.cookies.clear()
+    assert "Because" not in client.get(page).text and "Not posted" not in client.get(page).text
+    db.execute("UPDATE post SET status = 'posted', url = 'https://github.com/x#r'")
+    assert client.get(page).text.count('href="https://github.com/x#r"') == 1
+    found = client.get(f"/api{page}").json()["review"]["findings"]
+    assert [f["comment_url"] for f in found] == [None, "https://github.com/x#r"]
+
+
+def test_a_front_end_can_post_findings_with_the_api(client, github, db, cfg, can_post, monkeypatch):
+    url = f"/api/pr/{REPO}/1"
+
+    def state(**headers) -> dict | None:
+        return client.get(url, headers=headers).json()["post"]
+
+    def row(may, text=None, status=None, error=None) -> dict:
+        return {"can_post": may, "status": status, "error": error, "text": text}
+
+    texts = ["**Finding title**\n\nFinding text.", "**\\<i> `x`**\n\nFinding text."]
+    assert state() is None
+    github.ids |= {"dora": 8}
+    log_in(client, github, "dora")
+    assert state() is None
+    # The author selects only, so there is no text to edit.
+    log_in(client, github, "carol")
+    assert state() == {"run_id": can_post, "findings": [row(True), row(True)]}
+    assert post(client, f"/api{POST}", {"run": str(can_post), "findings": "0"}).json()["ok"]
+    assert state()["findings"] == [row(False, status="waiting"), row(True)]
+    db.execute("UPDATE post SET status = 'sending'")
+    assert state()["findings"][0]["status"] == "waiting"
+    db.execute("UPDATE post SET status = 'failed', error = 'Refused.'")
+    # The token decides, not the session of another user, and a maintainer has no limit.
+    monkeypatch.setattr(client.app.app.state, "user_limits", [Window(0, 60)])
+    assert post(client, f"/api{CHOICE}", {"auto_reviews": "on"}).status_code == 429
+    token = bearer(db, cfg)
+    failed = row(True, texts[0], "failed", "Refused.")
+    assert state(**token) == {"run_id": can_post, "findings": [failed, row(True, texts[1])]}
+    body = {"run": str(can_post), "findings": "0 1", "text-1": "Mine"}
+    assert client.post(f"/api{POST}", json=body, headers=token).json() == {"ok": True}
+    assert posts_in(db)[1:] == [("alice", 0, None), ("alice", 1, "Mine")]
+    assert client.post(f"/api{CHOICE}", json={"auto_reviews": "on"}, headers=token).is_success
+    own = "/api/contributor/alice"
+    found = client.get(own, headers=token).json()["auto_reviews"]
+    assert found == {"choice": "default", "default": False}
+    assert client.post(f"{own}/reviews", json={"auto_reviews": "off"}, headers=token).is_success
+    assert (posting.choice(db, 99), posting.choice(db, 1)) == (True, False)
+    client.cookies.clear()
+    assert client.get("/api/contributor/carol").json()["auto_reviews"] is None
+
+
+def test_a_draft_has_no_findings_to_post_in_the_api(client, github, db, can_post):
+    db.execute("UPDATE pr SET draft = 1")
+    for login in ("alice", "carol"):
+        log_in(client, github, login)
+        r = client.get(f"/api/pr/{REPO}/1")
+        assert r.status_code == 200 and r.json()["post"] is None, login
+
+
+def test_a_maintainer_edits_the_findings_before_the_post(client, github, db, can_post):
+    log_in(client, github)
+    text = client.get(f"/pr/{REPO}/1").text
+    assert re.findall(r"<textarea[^>]*>(.*?)</textarea>", text, re.S) == [
+        "**Finding title**\n\nFinding text.",
+        "**\\&lt;i&gt; `x`**\n\nFinding text.",
+    ]
+    body = {"run": str(can_post), "findings": "0 1", "text-1": "Mine <b>"}
+    assert post(client, POST, body).json() == {"ok": True}
+    assert posts_in(db) == [("alice", 0, None), ("alice", 1, "Mine <b>")]
+    assert 'data-open="post-findings"' not in client.get(f"/pr/{REPO}/1").text
+
+
+def test_the_post_button_needs_the_setting_the_app_and_a_review(client, github, db, can_post):
+    log_in(client, github)
+
+    def button() -> bool:
+        return 'data-open="post-findings"' in client.get(f"/pr/{REPO}/1").text
+
+    assert button()
+    client.app.app.state.can_write = False
+    assert not button()
+    client.app.app.state.can_write = True
+    for change in ("state = 'closed'", "draft = 1"):
+        db.execute(f"UPDATE pr SET {change}")
+        assert not button()
+        db.execute("UPDATE pr SET state = 'open', draft = 0")
+    assigner.set_settings(db, {"write_reviews": 0}, "alice")
+    assert not button()
+    assigner.set_settings(db, {"write_reviews": 1}, "alice")
+    injection = {"verdict": True, "quote": "q"}
+    add_run(db, 1, out=output(injection=injection))
+    assert not button()
 
 
 def test_orders_do_not_push_other_rows_out_of_the_audit_log(db, monkeypatch):
     monkeypatch.setattr(views, "LIMIT", 2)
     insert = "INSERT INTO audit (at, actor, kind, subject) VALUES ('', 'a', ?, '')"
-    for kind in ("setting", "setting", "setting", "order", "order", "order"):
+    for kind in ("setting", "setting", "setting", "order", "post", "author"):
         db.execute(insert, (kind,))
-    assert [r["kind"] for r in views.audit(db)] == ["order", "order", "setting", "setting"]
+    assert [r["kind"] for r in views.audit(db)] == ["author", "post", "setting", "setting"]
 
 
 def test_the_limits_of_a_contributor(client, github, db, monkeypatch):
@@ -3312,11 +3570,12 @@ def test_the_link_to_the_own_page(client, github, db):
     owned(db)
     log_in(client, github, "carol")
     link = f'<a href="/contributor/carol">{user("carol")}</a>'
-    page = client.get("/").text
-    assert link in page and "not a maintainer" not in page
+    assert link in client.get("/").text
+    # The account has another login, and then no open PR: the page is the one of its login.
     log_in(client, github, "mallory-9")
+    assert f'<a href="/contributor/carol">{user("mallory-9")}</a>' in client.get("/").text
     db.execute("UPDATE pr SET state = 'closed'")
-    assert link not in client.get("/").text and "not a maintainer" in client.get("/").text
+    assert f'<a href="/contributor/mallory-9">{user("mallory-9")}</a>' in client.get("/").text
 
 
 def test_priority_tiles(client, db, cfg):

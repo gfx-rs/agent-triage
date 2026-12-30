@@ -79,6 +79,7 @@ def run_push(
                 return
             try:
                 push.push(db, cfg, client, writer)
+                push.push_posts(db, cfg, client, writer)
                 push.push_checks(db, cfg, writer, wake)
             except claude.Stopped:
                 return
@@ -155,9 +156,10 @@ def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) ->
     when `claude.STOP` is set.
 
     Publish the activity. Each change in the web UI has an `audit` row: set `wake_push` for a new
-    row, but not for an order, which changes no assignment, and `wake` for a request of a run and
-    for a change of one of `RUN_SETTINGS` or of the pause of the prompt backlog. The start or
-    the end of a run moves the run queue, which the check runs show: set `wake_push`.
+    row, but not for an order or a choice of an author, which push nothing, and `wake` for a
+    request of a run and for a change of one of `RUN_SETTINGS` or of the pause of the prompt
+    backlog. The start or the end of a run moves the run queue, which the check runs show: set
+    `wake_push`.
     """
     with contextlib.closing(store.connect(store.path(cfg))) as db:
         last = db.execute("SELECT coalesce(max(id), 0) FROM audit").fetchone()[0]
@@ -171,7 +173,7 @@ def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) ->
                 query = "SELECT id, kind, subject FROM audit WHERE id > ? ORDER BY id"
                 for row in db.execute(query, (last,)).fetchall():
                     last = row["id"]
-                    if row["kind"] != "order":
+                    if row["kind"] not in ("order", "author"):
                         wake_push.set()
                     if row["kind"] == "request" or row["subject"] in runs:
                         wake.set()

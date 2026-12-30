@@ -145,6 +145,8 @@ CREATE TABLE IF NOT EXISTS run (
   labels TEXT,                     -- see `classify.labels`
   cost_usd REAL,                   -- sum of the attempts
   error TEXT,                      -- at most 1,000 characters
+  origins TEXT,                    -- ["run/n"], for each finding the first one of the same problem:
+                                   -- its run and its index there; NULL unless ok, and in old runs
   FOREIGN KEY (repo, number) REFERENCES pr (repo, number)
 );
 CREATE INDEX IF NOT EXISTS run_pr ON run (repo, number, id);
@@ -161,6 +163,41 @@ CREATE TABLE IF NOT EXISTS attempt (
   cost_usd REAL,
   duration_ms INTEGER,
   PRIMARY KEY (run_id, n)
+);
+
+CREATE TABLE IF NOT EXISTS post (
+  -- A review with findings of a run that the bot posts, or tried to post, on GitHub.
+  id INTEGER PRIMARY KEY,
+  repo TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  run_id INTEGER NOT NULL REFERENCES run (id),
+  actor TEXT,                      -- the login that pressed the button; NULL: automatic
+  at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('waiting', 'sending', 'posted', 'failed')),
+  error TEXT,                      -- why it failed
+  url TEXT,                        -- the review on GitHub
+  review_id TEXT                   -- its node ID, until its comments are read
+);
+CREATE INDEX IF NOT EXISTS post_pr ON post (repo, number);
+
+CREATE TABLE IF NOT EXISTS post_finding (
+  post_id INTEGER NOT NULL REFERENCES post (id),
+  n INTEGER NOT NULL,              -- the index of the finding in its run
+  origin TEXT NOT NULL,            -- of `run.origins`
+  text TEXT,                       -- the Markdown of a maintainer; NULL: that of the finding
+  inline INTEGER NOT NULL DEFAULT 0,  -- 1: a comment on a line, not a part of the review text
+  comment_id TEXT,                 -- the node ID of that comment
+  url TEXT,                        -- and its URL
+  state TEXT NOT NULL DEFAULT 'open' CHECK
+    (state IN ('open', 'fixed', 'done')),  -- 'fixed': gone for the newest run; 'done': the bot
+                                   -- then tried to mark the comment as resolved
+  PRIMARY KEY (post_id, n)
+);
+
+CREATE TABLE IF NOT EXISTS author (
+  -- The choice of an author for `auto_reviews`; no row: the setting.
+  id INTEGER PRIMARY KEY,          -- account ID on GitHub
+  auto_reviews INTEGER NOT NULL    -- 0 or 1
 );
 
 CREATE TABLE IF NOT EXISTS usage (
@@ -411,6 +448,22 @@ def _step_13(db: sqlite3.Connection) -> None:
     db.execute("UPDATE pr SET unlabeled = NULL")
 
 
+def _step_14(db: sqlite3.Connection) -> None:
+    """Add `run.origins`, and let `audit.kind` be 'post' or 'author'. `SCHEMA` makes the new tables
+    `post`, `post_finding` and `author`."""
+    if "origins" not in {c["name"] for c in db.execute("PRAGMA table_info(run)")}:
+        db.execute("ALTER TABLE run ADD COLUMN origins TEXT")
+    row = db.execute("SELECT sql FROM sqlite_master WHERE name = 'audit'").fetchone()
+    # A new database has no assigner table here.
+    if row is None or "'author'" in row["sql"]:
+        return
+    db.execute("CREATE TEMP TABLE old_audit AS SELECT * FROM audit")
+    db.execute("DROP TABLE audit")
+    db.execute(row["sql"].replace("'order')", "'order', 'post', 'author')"))
+    db.execute("INSERT INTO audit SELECT * FROM old_audit")
+    db.execute("DROP TABLE old_audit")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
 STEPS = [
@@ -427,6 +480,7 @@ STEPS = [
     _step_11,
     _step_12,
     _step_13,
+    _step_14,
 ]
 
 
@@ -570,10 +624,11 @@ def open_files(db: sqlite3.Connection, slug: str) -> list[dict]:
 
 def changes(db: sqlite3.Connection) -> str:
     """Return a text that is another one after each change that an open page of the web UI shows: of
-    the facts of an open PR, of a run, and each change with an `audit` row."""
+    the facts of an open PR, of a run or of a post, and each change with an `audit` row."""
     query = """SELECT count(*), sum(unixepoch(seen_at)),
       (SELECT max(id) FROM audit),
-      (SELECT max(id) FROM run), (SELECT count(*) FROM run WHERE status = 'running')
+      (SELECT max(id) FROM run), (SELECT count(*) FROM run WHERE status = 'running'),
+      (SELECT max(id) FROM post), (SELECT count(*) FROM post WHERE status IN ('posted', 'failed'))
       FROM pr WHERE state = 'open'"""
     return "-".join(str(x or 0) for x in tuple(db.execute(query).fetchone()))
 
@@ -615,7 +670,7 @@ _NEWEST = """SELECT max(id) FROM run AS r
 # The classification of each PR: its newest `ok` run on the current head, else on any head. A row
 # has the columns that the readers of a classification use, not the large texts, with `PUBLIC`.
 CLASSIFICATION = f"""SELECT run.id, run.repo, run.number, run.head_sha, run.status, run.started_at,
-  run.model, run.prompt_version, run.output, run.labels, {PUBLIC}
+  run.model, run.prompt_version, run.output, run.origins, run.labels, {PUBLIC}
   FROM pr JOIN run ON run.id = coalesce(({_NEWEST} AND r.head_sha = pr.head_sha), ({_NEWEST}))"""
 
 
@@ -637,22 +692,43 @@ def classifications(db: sqlite3.Connection, where: str = "1") -> dict[tuple[str,
 EARLIER_CAP = 50
 
 
+def origins(run: sqlite3.Row) -> list[str]:
+    """Return `run.origins` of an `ok` run. In an old run, each finding is the first of its kind."""
+    if run["origins"]:
+        return loads(run["origins"])
+    return [f"{run['id']}/{n}" for n in range(len(loads(run["output"])["findings"]))]
+
+
 def last_findings(db: sqlite3.Connection, repo: str, number: int, head: str) -> list[dict]:
-    """Return the findings of the newest `ok` run of a PR that is `reviewed` (`PUBLIC`) and has no
-    injection verdict: at most `EARLIER_CAP`, the blocking ones first. Each has the commit of that
-    run as `head`. There are none if that run read the commit `head`: a new review of the same code
-    starts with no list.
+    """Return the earlier findings that a run of a PR on the commit `head` gets: at most
+    `EARLIER_CAP`, each with the commit of its run as `head` and its `origin`.
+
+    They come only from `ok` runs that are `reviewed` (`PUBLIC`) and have no injection verdict:
+    first the findings with a `post_finding` that is not `done`, from the newest such run that has
+    them, then the others of the newest run. The others are left out if that run read `head`: a new
+    review of the same code starts with no list.
     """
     query = (
-        f"SELECT head_sha, output, {PUBLIC} FROM run"
+        f"SELECT id, head_sha, output, origins, {PUBLIC} FROM run"
         " WHERE repo = ? AND number = ? AND status = 'ok' AND reviewed"
         " AND NOT json_extract(output, '$.injection.verdict') ORDER BY id DESC"
     )
-    run = db.execute(query, (repo, number)).fetchone()
-    if run is None or run["head_sha"] == head:
-        return []
-    findings = json.loads(run["output"])["findings"]
-    return [f | {"head": run["head_sha"]} for f in findings[:EARLIER_CAP]]
+    posted = "SELECT origin FROM post JOIN post_finding ON post_id = post.id"
+    posted += " WHERE repo = ? AND number = ? AND state != 'done'"
+    posted = {r["origin"] for r in db.execute(posted, (repo, number))}
+    first, others, seen = [], [], set()
+    for i, run in enumerate(db.execute(query, (repo, number))):
+        found = zip(origins(run), json.loads(run["output"])["findings"], strict=True)
+        for origin, finding in list(found):
+            finding = finding | {"head": run["head_sha"], "origin": origin}
+            if origin in posted - seen:
+                first.append(finding)
+            elif i == 0 and run["head_sha"] != head:
+                others.append(finding)
+        seen |= set(origins(run))
+        if posted <= seen:
+            break
+    return (first + others)[:EARLIER_CAP]
 
 
 def clean(text: str) -> str:

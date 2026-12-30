@@ -98,13 +98,14 @@ CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY,
   at TEXT NOT NULL,
   actor TEXT NOT NULL,             -- a login, 'daemon' or 'config'
-  kind TEXT NOT NULL CHECK (kind IN ('setting', 'reviewer', 'assignment', 'request', 'order')),
-  subject TEXT NOT NULL,           -- setting key, reviewer login, assignment id, owner/name#n, or
-                                   -- `owner/name author` of an order
+  kind TEXT NOT NULL CHECK
+    (kind IN ('setting', 'reviewer', 'assignment', 'request', 'order', 'post', 'author')),
+  subject TEXT NOT NULL,           -- setting key, reviewer login, assignment id, owner/name#n,
+                                   -- `owner/name author` of an order, or the login of an author
   old TEXT,                        -- JSON
   new TEXT,                        -- JSON
-  reason TEXT                      -- for an assignment: the rule and the fact; for an order of
-                                   -- its author: the account id
+  reason TEXT                      -- for an assignment: the rule and the fact; for a change of
+                                   -- an author: the account id
 );
 """
 
@@ -150,6 +151,8 @@ LIMITS = {
     "write_labels": Limit(0, 1, integer=True),
     "write_label_descriptions": Limit(0, 1, integer=True),
     "write_checks": Limit(0, 1, integer=True),
+    "write_reviews": Limit(0, 1, integer=True),
+    "auto_reviews": Limit(0, 1, integer=True),
 }
 
 

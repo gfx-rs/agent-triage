@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 from starlette.responses import JSONResponse, Response
 
-from .. import activity, assigner, run_queue, store
+from .. import activity, assigner, posting, run_queue, store
 from . import app, views
 
 # The parts of a JSON schema. `null` permits null, and `note` adds a description.
@@ -172,13 +172,20 @@ FINDING = shape(
     "Finding",
     {
         "path": null(STR),
+        "start_line": note(null(INT), "The first line of a range that ends at `line`."),
         "line": null(INT),
         "href": note(null(STR), "The place on GitHub."),
         "title": STR,
         "text": STR,
+        "suggestion": note(
+            null(STR),
+            "The code that replaces the lines. An empty text deletes them. The `sections` of the"
+            " run have the patches with the old lines.",
+        ),
         "blocking": BOOL,
         "confidence": CONFIDENCE,
     },
+    {"comment_url": note(null(STR), "Its comment on GitHub. Only in the answer of a PR.")},
     text=HOSTILE,
 )
 REVIEW = shape(
@@ -274,7 +281,10 @@ AUDIT = shape(
         "id": INT,
         "at": TIME,
         "actor": note(STR, "A login, `daemon` or `config`."),
-        "kind": note(STR, "Such as `setting`, `reviewer`, `assignment`, `request` or `order`."),
+        "kind": note(
+            STR,
+            "Such as `setting`, `reviewer`, `assignment`, `request`, `order`, `post` or `author`.",
+        ),
         "subject": note(
             STR, "A setting, a login, the id of an assignment, a PR or `owner/name author`."
         ),
@@ -329,6 +339,30 @@ PR_PRIVATE = shape(
     },
     text="Also for a PR with no public result.",
 )
+POST = shape(
+    "Post",
+    {
+        "run_id": note(INT, "The `run` of the write."),
+        "findings": note(
+            rows(
+                {
+                    "can_post": BOOL,
+                    "status": note(
+                        null(one_of("waiting", "posted", "failed")), "Null for one with no post."
+                    ),
+                    "error": note(null(STR), "Why the post failed."),
+                    "text": note(
+                        null(STR),
+                        "The Markdown of the comment with no footer, for a maintainer to edit. Null"
+                        " for an author, and if `can_post` is false.",
+                    ),
+                }
+            ),
+            "One for each finding of the review, in the same order.",
+        ),
+    },
+    text="What the user of the request can post on GitHub.",
+)
 PR = shape(
     "PR",
     {
@@ -339,7 +373,10 @@ PR = shape(
         "label_colors": note(COLORS, COLORS_TEXT),
     }
     | SUMMARY_FIELDS
-    | {"private": null(PR_PRIVATE)},
+    | {
+        "post": note(null(POST), "Null if the user cannot post, or if there is no public finding."),
+        "private": null(PR_PRIVATE),
+    },
     CLASSIFIED_FIELDS
     | {
         "review": null(REVIEW),
@@ -415,14 +452,9 @@ def prs(page) -> dict:
 
 
 def pr(page) -> dict | None:
-    if (row := app.pr_row(page)) is None:
+    if (found := app.pr_data(page)) is None:
         return None
-    now = store.now()
-    run = store.classification(page.db, row["repo"], row["number"])
-    public, private = app.pr_views(page, row, run, now)
-    if text := public.get("text"):
-        text["related"] = views.linked(page.db, page.cfg, text["related"])
-    fresh = next(f for f in views.freshness(page.db, page.cfg, now) if f["repo"] == row["repo"])
+    row, run, private = (found[k] for k in ("row", "run", "private"))
     if private:
         private |= {
             "priority": private["entry"],
@@ -431,14 +463,36 @@ def pr(page) -> dict | None:
             "related": private["said"] and private["said"]["related"],
             "audit": [_audit(a) for a in private["audit"]],
         }
-    return public | {
+    post = None
+    # A draft has no public review.
+    if found["posts"] and found["pr"].get("review"):
+        post = {"run_id": run["id"], "findings": _posts(page, found)}
+    return found["pr"] | {
         "url": views.github_url(row["repo"], row["number"]),
         "head_sha": row["head_sha"],
-        "refreshed_at": fresh["at"],
-        "stale": fresh["stale"],
-        "label_colors": views.label_colors(page.db).get(row["repo"], {}),
+        "refreshed_at": found["fresh"]["at"],
+        "stale": found["fresh"]["stale"],
+        "label_colors": found["colors"],
+        "post": post,
         "private": private,
     }
+
+
+def _posts(page, found: dict) -> list[dict]:
+    """The `findings` of `POST`, from `app.pr_data`."""
+    out, repos = [], [r.slug for r in page.cfg.repos]
+    for n, post in enumerate(found["posts"]):
+        may, status = n in found["left"], post and post["status"]
+        finding = found["pr"]["review"]["findings"][n]
+        out.append(
+            {
+                "can_post": may,
+                "status": "waiting" if status == "sending" else status,
+                "error": post and post["error"],
+                "text": posting.markdown(finding, repos) if may and page.maintainer else None,
+            }
+        )
+    return out
 
 
 CONTRIBUTOR = obj(
@@ -456,25 +510,28 @@ CONTRIBUTOR = obj(
                 "can_order": note(BOOL, "The user of this request can set the order."),
             }
         ),
+        "auto_reviews": note(
+            null(
+                obj(
+                    {
+                        "choice": one_of(*app.CHOICES),
+                        "default": note(BOOL, "What `default` stands for."),
+                    }
+                )
+            ),
+            "Whether the bot posts the findings on the PRs of the author by itself. Null if the"
+            " user of this request cannot change it.",
+        ),
         "freshness": many(FRESHNESS),
     }
 )
 
 
 def contributor(page) -> dict | None:
-    found = views.contributor(
-        page.db,
-        page.cfg,
-        page.request.path_params["login"],
-        assigner.settings(page.db),
-        store.now(),
-        page.user_id,
-        maintainer=page.maintainer is not None,
-    )
-    fresh = views.freshness(page.db, page.cfg, store.now())
-    return found and found | {
-        "freshness": [f for f in fresh if f["repo"] in {r["repo"] for r in found["repos"]}]
-    }
+    if (found := app.contributor_data(page)) is None:
+        return None
+    choice = found["choice"] and {"choice": found["choice"], "default": found["default"]}
+    return found["author"] | {"auto_reviews": choice, "freshness": found["fresh"]}
 
 
 LISTED = REF | {"title": STR, "run_id": INT}
@@ -589,16 +646,8 @@ QUEUES = obj(
 
 
 def queue(page) -> dict | None:
-    login = page.request.path_params.get("login", page.maintainer)
-    try:
-        me = assigner.reviewer(page.db, page.cfg, login)
-    except ValueError:
-        return None
-    hour, now = int(assigner.settings(page.db)["dispatch_hour"]), store.now()
-    return {
-        "queue": views.board(page.db, page.cfg, me, now, hour),
-        "freshness": views.freshness(page.db, page.cfg, now),
-    }
+    found = app.queue_data(page)
+    return found and {"queue": found["me"], "freshness": found["fresh"]}
 
 
 def queues(page) -> dict:
@@ -1038,7 +1087,8 @@ AUDITS = obj(
     {
         "rows": note(
             many(AUDIT),
-            f"The newest {views.LIMIT}, and also the newest {views.LIMIT} of the kind `order`.",
+            f"The newest {views.LIMIT}, and also the newest {views.LIMIT} of the kinds"
+            " `order`, `post` and `author`, which contributors write.",
         )
     }
 )
@@ -1259,6 +1309,11 @@ TABLE = {
             "Remove the order of an author in a repository: the oldest PR is first again.",
         ),
         post(
+            "/contributor/{login}/reviews",
+            "Select if the bot posts the findings on the PRs of an author by itself.",
+            obj({"auto_reviews": one_of(*app.CHOICES)}),
+        ),
+        post(
             f"{PR_PATH}/assign",
             "Give the PR to a reviewer.",
             REVIEWER,
@@ -1266,6 +1321,21 @@ TABLE = {
         ),
         post(f"{PR_PATH}/unblock/{{login}}", "Let the dispatches give the PR to a reviewer again."),
         post(f"{PR_PATH}/triage", "Ask for an AI review."),
+        post(
+            f"{PR_PATH}/post",
+            "Post findings of the AI review on GitHub. Read the PR again for the result.",
+            note(
+                obj(
+                    {
+                        "run": note(STR, "`post.run_id` of the PR."),
+                        "findings": note(STR, "The index of each finding, from 0, with spaces."),
+                    }
+                )
+                | {"patternProperties": {"^text-[0-9]+$": STR}},
+                "A maintainer can also give `text-<index>`: the Markdown that replaces the text of"
+                " that finding.",
+            ),
+        ),
         post("/refresh", "Read the PRs from GitHub. The answer comes after the read."),
         get("/security", "The PRs with a security verdict.", security, SECURITY),
         get("/needs-look", "The PRs that need a look of a person.", needs_look, NEEDS_LOOK),

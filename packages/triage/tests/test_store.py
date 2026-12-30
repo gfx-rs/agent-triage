@@ -99,7 +99,7 @@ def test_step_10_keeps_each_run_and_what_refers_to_it(db):
     db.execute(attempt, (ids[1],))
     db.execute("PRAGMA user_version = 9")
     store.init(db)
-    new = {"prompt_version": None}
+    new = {"prompt_version": None, "origins": None}
     assert [dict(r) for r in db.execute("SELECT * FROM run")] == [r | new for r in old]
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     # The attempt still refers to the table, which takes the new trigger and still refuses others.
@@ -112,6 +112,33 @@ def test_step_10_keeps_each_run_and_what_refers_to_it(db):
         add_run(db, trigger="other")
     names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert {"run_pr", "run_started"} <= names
+
+
+def test_step_14_keeps_the_audit_rows_and_adds_the_origins(cfg, db):
+    assigner.init(db, cfg)
+    new = db.execute("SELECT sql FROM sqlite_master WHERE name = 'audit'").fetchone()[0]
+    old = new.replace("'order', 'post', 'author')", "'order')")
+    assert old != new
+    db.execute("DROP TABLE audit")
+    db.execute(old)
+    insert = "INSERT INTO audit (at, actor, kind, subject) VALUES ('x', 'eve', ?, 's')"
+    for kind in ("setting", "order"):
+        db.execute(insert, (kind,))
+    before = [dict(r) for r in db.execute("SELECT * FROM audit")]
+    for table in ("post_finding", "post", "author"):
+        db.execute(f"DROP TABLE {table}")
+    add_pr(db)
+    run = add_run(db, output=json.dumps({"findings": [{}, {}]}))
+    db.execute("ALTER TABLE run DROP COLUMN origins")
+    db.execute("PRAGMA user_version = 13")
+    store.init(db)
+    assert [dict(r) for r in db.execute("SELECT * FROM audit")] == before
+    for kind in ("post", "author"):
+        db.execute(insert, (kind,))
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        db.execute(insert, ("other",))
+    assert store.origins(store.classification(db, SLUG, 1)) == [f"{run}/0", f"{run}/1"]
+    assert db.execute("SELECT count(*) FROM post").fetchone()[0] == 0
 
 
 def test_step_11_keeps_each_assignment(cfg, db):
@@ -221,16 +248,50 @@ def test_last_findings_are_of_the_newest_ok_run_that_reviewed_the_pr(db):
         return add_run(db, output=output, schema=schema, **over)
 
     reviewed("a")
-    reviewed("b", head="o" * 40)
+    b = reviewed("b", head="o" * 40)
     reviewed("c", schema="{}")
     reviewed("d", injection=True)
     add_run(db, status="failed")
     assert store.last_findings(db, SLUG, 1, "o" * 40) == []
-    assert store.last_findings(db, SLUG, 1, head) == [{"title": "b", "head": "o" * 40}]
+    assert store.last_findings(db, SLUG, 1, head) == [
+        {"title": "b", "head": "o" * 40, "origin": f"{b}/0"}
+    ]
     many = {"findings": [{"title": str(n)} for n in range(60)], "injection": {"verdict": False}}
     add_run(db, output=json.dumps(many), schema='{"blocking"}')
     titles = [f["title"] for f in store.last_findings(db, SLUG, 1, head)]
     assert titles == [str(n) for n in range(store.EARLIER_CAP)]
+
+
+def test_last_findings_have_the_open_posted_ones_of_each_run_first(db):
+    add_pr(db)
+    head = "n" * 40
+
+    def run(titles, origins=None, head=head):
+        output = {"findings": [{"title": t} for t in titles], "injection": {"verdict": False}}
+        values = {"output": json.dumps(output), "schema": '{"blocking"}', "head": head}
+        return add_run(db, origins=json.dumps(origins) if origins else None, **values)
+
+    def last():
+        found = store.last_findings(db, SLUG, 1, head)
+        return [(f["title"], f["head"][0], f["origin"]) for f in found]
+
+    first = run("abc", head="o" * 40)
+    post = {"repo": SLUG, "number": 1, "run_id": first, "at": "x", "status": "posted"}
+    post = store.insert(db, "post", post)
+    for n in (0, 1):
+        store.insert(db, "post_finding", {"post_id": post, "n": n, "origin": f"{first}/{n}"})
+    # The newest run read the same head: only the posted ones, in their newest words.
+    second = run(["x", "B"], [f"{first + 1}/0", f"{first}/1"])
+    assert last() == [("B", "n", f"{first}/1"), ("a", "o", f"{first}/0")]
+    db.execute("UPDATE run SET head_sha = ? WHERE id = ?", ("p" * 40, second))
+    assert last() == [
+        ("B", "p", f"{first}/1"),
+        ("a", "o", f"{first}/0"),
+        ("x", "p", f"{second}/0"),
+    ]
+    # A finding that the bot marked as resolved does not go in.
+    db.execute("UPDATE post_finding SET state = 'done' WHERE n = 0")
+    assert [t for t, *_ in last()] == ["B", "x"]
 
 
 def test_classification_prefers_the_current_head(db):

@@ -10,9 +10,11 @@ blocks a merge. When you have answered a review, re-request it on GitHub: that p
 the queue of the reviewer. If you have many open PRs, log in with GitHub and put them in the order
 in which you want their reviews: the first one gets the best chance, and a new PR goes to the
 bottom. Each PR has a public page with Claude's findings, the labels, the priority and the
-reviewers, and a link to the prompt and the input of the review. Claude can be wrong, and it cannot
-comment on, approve, close or merge a PR. A few results, such as a possible security problem, are
-only for maintainers.
+reviewers, and a link to the prompt and the input of the review. If posts are on, press **Post to
+GitHub** there to put findings on your PR as review comments. Under your name in the header, you
+choose if the bot posts the findings of each new review by itself. Claude can be wrong, and it
+cannot approve, close or merge a PR. A few results, such as a possible security problem, are only
+for maintainers.
 
 The rest of this page is for the maintainers. The tool calls you a reviewer. To start, log in with
 GitHub, press your name in the header and uncheck **Paused**. To run or change the tool, see
@@ -35,6 +37,24 @@ the specs. After its first review, the PR can enter the **pool**: the PRs that w
   **Pause** to stop this.
 - **Claude login ends**, or **ended**, in the header: at that time, Claude's reviews stop. The person
   who runs the server must [log in again](deploy/README.md#a-claude-login-that-ends).
+
+### Findings on GitHub
+
+The bot can post findings as a review on the PR. This is off until a maintainer sets **Post reviews**
+to 1 under **Service**, then **Settings**.
+
+- **Post to GitHub**, on the PR page, posts the findings that you select. A maintainer can do this
+  on each PR and edit the comments first. An author can do it on their own PRs, with no edits. The
+  review names who posted it.
+- **Automatic AI reviews on GitHub**, on the page of a contributor, is the choice of each author: on,
+  off or the default. With it, the bot posts the findings of each new review that are not on the PR
+  yet, but not those of a review for the **Prompt backlog**. The default is **Automatic by default** in the settings of the tool: off at the start.
+- A comment is on the lines of the finding, with a suggested change if Claude has one. The end of it
+  says **Blocking** or **Minor**, and the confidence.
+- When a later review by Claude says that a finding is fixed or was wrong, the bot hides its comment
+  as resolved.
+- A review of the bot never approves a PR or requests changes, and does not count as a review of a
+  person.
 
 ## How a PR moves
 
@@ -143,9 +163,9 @@ put it in quotes to find it in the text. The URL holds the search, so you can sh
 
 - **PRs**: `category:`, `author:`, `label:`, `review:`, `reviewer:`, `assignee:`, `repo:`, `pr:` and
   `is:draft`.
-- **Audit**: `id:`, `actor:`, `kind:`, `reviewer:` and `pr:`. The table has the newest 500 orders of
-  PRs and the newest 500 other rows. For an older one, type its ID and press Enter. This also works
-  for **Runs** and **Dispatches**.
+- **Audit**: `id:`, `actor:`, `kind:`, `reviewer:` and `pr:`. The table has the newest 500 rows of
+  what contributors can do too (`order`, `post` and `author`) and the newest 500 other rows. For an
+  older one, type its ID and press Enter. This also works for **Runs** and **Dispatches**.
 
 ## Your settings
 
@@ -189,11 +209,11 @@ such an attempt, its review is not public, but the PR can still enter the pool. 
 lists these PRs, and those that Claude failed to review.
 
 The tool writes to GitHub as a bot, never in your name. It shows the state of each PR as a check. It
-can also create labels and set their descriptions, and add labels, assignees and review requests. It
-removes only labels, assignees and requests that it added, and the assignees with **Inherit
-assignments** on who gave up the PR. All but the check is off until a maintainer turns it on. To
-stop the check, set **Show the state on each PR** to 0 under **Service**, then **Settings**. The
-checks that are there stay.
+can also create labels and set their descriptions, add labels, assignees and review requests, and
+post findings as reviews. It removes only labels, assignees and requests that it added, and the
+assignees with **Inherit assignments** on who gave up the PR. All but the check is off until a
+maintainer turns it on. To stop the check, set **Show the state on each PR** to 0 under **Service**,
+then **Settings**. The checks that are there stay.
 
 ## What is public
 

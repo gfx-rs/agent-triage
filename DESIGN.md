@@ -5,9 +5,9 @@ formula turns the classification and the facts of each PR into a weight. A weigh
 gives PRs to reviewers. The two repositories share the reviewers, the pool and the dispatches.
 
 The model reads the PR with read-only tools and returns tags, short reasons and findings. Most of
-its output is public. It cannot run code, write a file, write to GitHub, assign a reviewer or set a
-priority. Each run and each dispatch, with its weights, is stored with its inputs, so a maintainer
-can see why a result happened.
+its output is public, and the bot can post the findings on the PR. It cannot run code, write a file,
+write to GitHub, assign a reviewer or set a priority. Each run and each dispatch, with its weights,
+is stored with its inputs, so a maintainer can see why a result happened.
 
 This file is the contract between the code (`packages/`), the prompt and guidance (`config/`) and
 the config (`config/triage.toml`): the rules, and the reasons that the code does not show. The code
@@ -49,7 +49,8 @@ A steered model can change only:
   fewest PRs. The maintainer category comes from the author, a fact.
 - The injection verdict, which hides the model's texts from the public and puts the PR on the "needs
   a human look" list.
-- The texts of its output, and the next run of the PR, through its findings.
+- The texts of its output, and the next run of the PR, through its findings. With `write_reviews` on,
+  its findings and suggested changes go on the PR as comments of the bot.
 
 The MCP server is safe because the model picks only the arguments of fixed reads: objects of mirrors
 that the overseer fetched, files of the doc store, fixed GraphQL queries on the `readable`
@@ -87,7 +88,14 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | The bot removes only an assignee or a review request that it added, or an assignee with "Inherit assignments" on who gave up the PR, and does not undo a removal by a person | `triage.assigner`, `triage.push` | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_reviewer_who_gives_up_a_pr_is_no_longer_an_assignee`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once` |
 | The check run of a PR has only values of the public view, and is never a failure | `triage.web.views.status_line`, `triage.github.Writer.set_check` | `test_web::test_the_status_line_has_only_public_values`, `test_push::test_a_check_run_loses_its_text_with_the_public_result`, `test_github::test_set_check`, `test_push::test_a_check_run_needs_the_setting` |
 | A review request of the bot does not count as one of a person | `triage.facts.row`, `triage.assigner` | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules` |
-| Each GitHub write but the check run is off at the start, also in an old database | `config/triage.toml`, `triage.assigner.init` | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off` |
+| Each GitHub write but the check run is off at the start, also in an old database, and so is the automatic post | `config/triage.toml`, `triage.assigner.init` | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off` |
+| Only findings of the public review of an open PR that is not a draft go to GitHub. A run with an injection verdict posts nothing | `triage.posting.obstacle`, `is_public` | `test_posting::test_only_findings_of_the_public_review_of_an_open_pr_can_be_posted`, `test_posting::test_a_run_with_no_public_findings_posts_nothing`, `test_posting::test_a_post_looks_at_the_pr_again_before_it_goes_out` |
+| Model text in a comment makes no mention, image, HTML, emoji, math or list, and no link but `#1` and `owner/name#1` of a config repository. Only its code spans, its bold title and its suggestion have an effect | `triage.posting.escape`, `code_span` | `test_posting::test_model_text_has_no_effect_on_github_but_code`, `test_posting::test_the_comment_of_a_finding`, `test_posting::test_a_finding_in_the_text_of_the_review` |
+| A posted review is always a `COMMENT`: it never approves or requests changes | `triage.github.Writer.post_review` | `test_posting::test_a_post_is_one_review_with_a_comment_for_each_finding_in_the_diff` |
+| The bot sends no finding again that is on the PR, or that can be there | `triage.push.push_posts`, `triage.posting.queue`, `run_ended` | `test_posting::test_a_post_that_a_run_deleted_does_not_go_out`, `test_posting::test_a_post_with_no_answer_never_goes_out_again`, `test_posting::test_a_post_that_a_stop_of_the_process_cut_never_goes_out_again`, `test_posting::test_a_later_run_posts_only_what_is_not_there_and_marks_what_is_fixed` |
+| An automatic post needs both the setting of the write and the choice of the author, or `auto_reviews` if the author made none | `triage.posting.automatic` | `test_posting::test_an_automatic_post_follows_the_setting_and_the_choice`, `test_posting::test_no_post_goes_out_while_the_setting_is_off` |
+| A line number of the model costs no time or memory, whatever its value | `triage.patch`, `triage.web.views.suggested` | `test_web::test_a_finding_shows_its_range_its_code_and_its_suggestion`, `test_posting::test_a_range_that_starts_above_the_diff_is_cut` |
+| A review of the bot does not count as one of a person | `triage.facts.row` | `test_facts::test_a_review_of_the_app_is_no_review` |
 | The label and the description write go on only when a maintainer types the text of the changes as they are at that moment, also for a direct request | `triage.web.app.write_on`, `settings_post`, `triage.web.views.write_changes` | `test_web::test_the_general_settings_do_not_turn_on_a_github_write`, `test_web::test_a_github_write_goes_on_only_for_the_changes_that_the_page_shows`, `test_web::test_the_page_of_a_github_write_shows_what_the_daemon_writes` |
 | No child process gets the login secrets or the key of the GitHub App in its environment, and only `claude` gets its login token | `triage.cli.main`, `triage.claude` | `test_cli::test_no_child_process_gets_a_secret`, `test_claude::test_the_model_process_gets_the_login_token`, `test_claude::test_login_ends` |
 | Runs a day, `max_concurrent_runs` and the usage limits | `triage.store.day_runs`, `triage.daemon`, `triage.store.usage_holds` | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`, `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run` |
@@ -96,9 +104,11 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | Public pages and API answers show only the public view, and are the same for two PRs that differ only in the security verdict or the no-classification reason | `triage.web.views.public_pr`, `public_boards` | `test_web::test_public_pages_hold_only_the_public_view`, `test_web::test_public_pr_is_an_allowlist`, `test_web::test_public_queues`, `test_web::test_security_flag_is_invisible_on_public_pages`, `test_web::test_reason_is_invisible_on_public_pages` |
 | A public run page holds no private field and no text of the transcript, is the same with and without a flag, and is the page of an unknown run if the run is not public | `triage.web.views.public_run` | `test_web::test_a_public_run_page_has_no_private_text`, `test_web::test_public_run_is_an_allowlist`, `test_web::test_a_flag_is_invisible_on_a_public_run_page`, `test_web::test_a_run_that_is_not_public_looks_like_an_unknown_one` |
 | Maintainer routes give 404 to others; the account ID checked at each request | `triage.web.app.guard` | `test_web::test_maintainer_routes_refuse_others`, `test_web::test_removed_maintainer_loses_access`, `test_web::test_a_maintainer_is_an_account_id` |
-| An account that is not a maintainer writes only the order of its own open PRs: by account ID, not by login, as a full permutation, with a limit a minute and a day, and an audit row for each change | `triage.web.app.guard`, `USER_LIMITS`, `triage.assigner.set_order` | `test_web::test_nobody_else_orders_the_prs_of_a_contributor`, `test_web::test_the_limits_of_a_contributor`, `test_web::test_a_maintainer_orders_the_prs_of_others`, `test_order::test_only_the_account_of_the_author_sets_an_order`, `test_order::test_an_order_is_a_permutation_of_the_open_prs`, `test_order::test_each_change_of_an_order_has_an_audit_row` |
+| An account that is not a maintainer posts findings only on its own PRs, by account ID, and sends no text | `triage.posting.queue`, `triage.web.app.post_findings` | `test_posting::test_an_author_posts_only_on_an_own_pr_and_sends_no_text`, `test_web::test_an_author_posts_the_findings_of_an_own_pr`, `test_web::test_a_front_end_can_post_findings_with_the_api` |
+| An account that is not a maintainer changes only its own choice for the automatic posts, by account ID | `triage.web.app.author_choice` | `test_web::test_the_choice_of_a_contributor` |
+| An account that is not a maintainer orders only its own open PRs: by account ID, not by login, as a full permutation, with a limit a minute and a day, and an audit row for each change | `triage.web.app.guard`, `USER_LIMITS`, `triage.assigner.set_order` | `test_web::test_nobody_else_orders_the_prs_of_a_contributor`, `test_web::test_the_limits_of_a_contributor`, `test_web::test_a_maintainer_orders_the_prs_of_others`, `test_order::test_only_the_account_of_the_author_sets_an_order`, `test_order::test_an_order_is_a_permutation_of_the_open_prs`, `test_order::test_each_change_of_an_order_has_an_audit_row` |
 | An API token opens only the `/api/` routes, and one that is not valid gets 401, not the public view | `triage.web.app.guard` | `test_web::test_the_api_gives_the_private_part_to_a_maintainer_only`, `test_web::test_a_post_with_a_token` |
-| An API route has the access of its page. Its answer has only the fields of its schema, and those that only a maintainer sees are in `private` | `triage.web.api.Endpoint`, `pick` | `test_web::test_each_route_is_in_the_api_with_the_same_access`, `test_web::test_each_answer_of_the_api_has_its_schema` |
+| An API route has the access of its page. Its answer has only the fields of its schema, and those that only a maintainer sees are in `private`. Only `post`, `can_order` and `auto_reviews` also depend on the account | `triage.web.api.Endpoint`, `pick` | `test_web::test_each_route_is_in_the_api_with_the_same_access`, `test_web::test_each_answer_of_the_api_has_its_schema` |
 | Another origin can read only the `/api/` routes, with no cookie, and with dev login only with a token | `triage.web.app.Headers` | `test_web::test_other_origins_read_the_api_only` |
 | Escaping, CSP and script rules; links hold no model text but a checked path | `triage.web.app`, `static/app.js` | `test_web::test_model_text_is_escaped`, `test_web::test_run_page`, `test_web::test_model_output_links_only_config_repos`, `test_web::test_a_finding_links_to_its_code`, `test_web::test_headers`, (web) `test_moats::test_scripts_come_only_from_the_static_file` |
 | CSRF token header and JSON body on each POST but `/webhook`. An API POST with a valid token needs no CSRF token | `triage.web.app.guard` | `test_web::test_post_without_csrf_fails`, `test_web::test_a_post_of_a_session_to_the_api`, `test_web::test_a_post_with_a_token` |
@@ -143,8 +153,8 @@ Tokens and sessions:
 - With no GitHub App and no `GH_READ_TOKEN`, the tools get the token of the operator, which can
   possibly write. The overseer warns.
 - Dev login has no authentication: each request that reaches the port is a maintainer.
-- A stolen maintainer session can turn on the GitHub writes, raise the limits of the runs, and make
-  an API token that stays valid after the session. The audit log shows each.
+- A stolen maintainer session can turn on the GitHub writes, post texts as the bot, raise the limits
+  of the runs, and make an API token that stays valid after the session. The audit log shows each.
 - A stolen API token can do the same, but it cannot make another token. It does not expire. A token
   has these rights also if it was made while tokens could only read.
 
@@ -153,6 +163,10 @@ A steered or wrong model:
 - PR text can steer `type`, `webgpu`, the tags, the drops and the public texts. The page shows the
   texts with no check by a maintainer.
 - The injection and security verdicts are the judgment of the model, and can miss.
+- A posted text can still be wrong or rude, and a suggestion can hold bad code that the author
+  applies with one click. A later injection verdict does not remove a posted comment.
+- `posting.escape` keeps GitHub from acting on model text. Another bot that reads the raw text of
+  comments can still find a command in it.
 - Only the prompt keeps security words, and problems of the base branch, out of the public texts. A
   tag such as `tag: crash` on a PR that the model flags is public.
 - A visitor can see that a PR had a run whose texts the page hides, because an assignee is public.
@@ -186,6 +200,17 @@ Limits and leftovers:
   then a value of the bot can count as one of a person.
 - `overlapping_prs` is as fresh as the last facts refresh. `triage run` on a database that no poll
   filled has none.
+- If a post has no answer from GitHub, a person must post its findings again. An automatic post never
+  repeats them.
+- If the model does not link a finding to the earlier one that it repeats, the finding goes out again.
+- A commit whose short hash has only digits can become a link, as `escape` leaves numbers alone.
+- After a post, the bot finds its comments by path and text. Of two with the same path and text, only
+  one is known, so only that one gets resolved. It reads at most 100 comments of a review, and
+  looks for them for one day.
+- A fixed finding in the text of a review, not on a line, cannot be marked as resolved.
+- An author whose account ID is not known yet gets no automatic post until the next read of the PR.
+- GitHub may refuse `minimizeComment` for the permissions of the app. Then the comments of fixed
+  findings stay as they are, and the log has one line for each.
 - Mirrors only grow. The rate limits by client IP are in memory, so a restart resets them.
 - The overseer reads the whole `git diff` into memory. For very many files under 4 MiB, only the git
   timeout bounds it.
@@ -246,12 +271,14 @@ All writes are in `github.Writer` and need a GitHub App. All but `write_checks` 
 | `write_labels`                  | Sets the labels of a run on its PR, and creates the missing ones.                     |
 | `write_label_descriptions`      | Sets the description of each `[[repo.tag]]`, and creates the missing ones.            |
 | `write_checks`                  | Makes or changes the check run "wgpu triage" of a PR.                                 |
+| `write_reviews`                 | Posts findings as a review, and marks the comments of fixed ones as resolved.         |
 | `apply_to_github` of a reviewer | Adds or removes the reviewer as an assignee, and makes or removes the review request. |
 
-The only labels that the bot removes are its own `type` and `impact` labels. There is no comment,
-close or approval. The `Writer` reads the setting just before each write, and asks for a token that
-can write only while it is on.
+The only labels that the bot removes are its own `type` and `impact` labels. There is no close,
+approval or request for changes. The `Writer` reads the setting just before each write, and asks for
+a token that can write only while it is on.
 
+`write_checks` and `write_reviews` are usual settings, with no confirmation.
 `/settings/write_labels` and `/settings/write_label_descriptions` turn on the first two. Such a page
 shows each change that the write makes to the state of the last poll, selected by the functions that
 the daemon uses (`Repo.labels_to_send`, `Repo.description_changes`), and what no poll has read. A
@@ -275,14 +302,53 @@ write. `on_github` rows tell what the bot added:
 - A push reads the PR from GitHub just before it writes. A refusal is logged once, with no other
   try, but the removal of an assignee that a person set is tried at each push.
 
-After the assignments, the push writes a check run for each open PR whose `views.status_line` or
-head is another one than in its `pr_check` row. A new wake of the push ends this after a write, so
-the assignments do not wait for it. The line says whose turn it is and the result of the AI review,
-or the place of the PR in the run queue. It comes from `public_pr` only, and links to the page of
-the PR. The conclusion is always `neutral`. The line of a draft says only that it is a draft. While
-the setting is off, the old lines stay as they are.
+After the assignments and the posts, the push writes a check run for each open PR whose
+`views.status_line` or head is another one than in its `pr_check` row. A new wake of the push ends
+this after a write, so the assignments do not wait for it. The line says whose turn it is and the
+result of the AI review, or the place of the PR in the run queue. It comes from `public_pr` only,
+and links to the page of the PR. The conclusion is always `neutral`. The line of a draft says only
+that it is a draft. While the setting is off, the old lines stay as they are.
 
 The start or the end of a run wakes the push, so the lines of all PRs in the run queue follow it.
+
+### Posts of findings
+
+A post is one review of the bot with some findings of a run. `posting` selects and stores it (`post`,
+`post_finding`), and `push.push_posts` sends it. `write_reviews` allows all posts.
+
+- **Automatic**: at the end of an `ok` run, all its findings with no earlier post. The author
+  chooses at `/contributor/{login}`: on, off, or the default, which is `auto_reviews`. So this one
+  setting changes the default from opt-in to opt-out. The run must be of the current head, and bots
+  get no automatic post. A `prompt` run queues none: else each new `prompt_version` posts on each
+  open PR. Its findings go out with the next other run that repeats them, or by the button.
+- **By a person**: "Post to GitHub" on the PR page. A maintainer selects the findings and can change
+  their Markdown. The author of the PR selects only. The review names who posted it and tells if a
+  maintainer changed a text.
+- The findings of the classification of an open PR that is not a draft can go out, and only while
+  its texts are public.
+
+A finding whose lines are in one hunk of the diff that the run read becomes a comment on its lines,
+with its suggestion as a GitHub suggestion. With no suggestion, only the last line must be in a hunk,
+and the comment starts at the hunk. The others go in the text of the review, each with a link to its
+code. If GitHub refuses the review (422), all go in the text of a second try, which names no commit.
+Findings that do not fit in the text are left out: the review gives their count, and a later post can
+have them. The severity and the confidence are the footer of each finding.
+
+Just before it sends a post, the push reads the PR again. If the post does not fit any more, an
+automatic one is deleted, so that the next run can post its findings, and one of a person fails. The
+end of a run also deletes an automatic post that waits: only the findings of the newest run go out.
+
+A post is `waiting`, then `sending` before the request, then `posted` or `failed`. It goes back to
+`waiting` only if no review can be on GitHub: no connection, no valid token (401), or a rate limit
+(429, or 403 with its headers). Another refusal (4xx) ends the post in the same way as one that does
+not fit. With no answer, or a 5xx, it is `failed`, and only a person can send its findings again. At
+the start of a push, `sending` means that the process stopped in between: also `failed`.
+
+`run.origins` tells which findings of different runs are the same problem: the model links a finding
+to an earlier one, and the first finding that does takes over the origin of that one. So a problem
+that is on the PR is not posted again by a later run. When a later public run answers `fixed` or
+`wrong` for a posted finding, the push hides its comment as resolved (`minimizeComment`), one try
+for each. `resolveReviewThread` would need the permission to write the code of the repository.
 
 ### GitHub tokens
 
@@ -369,14 +435,17 @@ with a header line, `===== triage:<kind> {metadata} =====`:
 
 - `facts`: the PR, its path labels, its CI state, `overlapping_prs` (other open PRs that change the
   same files), `referenced` issues and PRs, the names of the trees and docs, and the omitted files.
-- `body`, `comment`, `review`, `thread`, `thread-comment`, `resolved-thread`: the conversation. When
-  it is too long, the oldest items are left out.
+- `body`, `comment`, `review`, `thread`, `thread-comment`, `resolved-thread`: the conversation, with
+  no hidden comment and no thread whose first comment is hidden, such as one on a fixed finding.
+  When it is too long, the oldest items are left out.
 - `file`: a patch. The patches share a budget, in the order source, test, generated, and in each the
   smallest first. A patch that does not fit is in `diff.omitted`, never cut; the model reads it with
   `diff_file`.
 - `earlier-finding`: the findings of the newest `ok` run with no injection verdict, if it read
-  another head: a new review of the same code is a fresh one. No other field of that run goes in, so
-  that `security` and `injection` cannot get into a public text.
+  another head: a new review of the same code is a fresh one. The posted findings that are not
+  resolved go in first, whatever run and head they are of, so that the model can tell when they are
+  fixed. No other field of a run goes in, so that `security` and `injection` cannot get into a public
+  text.
 
 `document.defuse` replaces the marker in all PR text, so only a header starts a line with it.
 
@@ -423,9 +492,10 @@ its docs.
 
 The evidence comes first in the schema, so the model writes it first. `output.py` has the schema,
 and `config/prompt.md` the full rule of each field. `injection`, `security` and `serious_fix` are
-private: they go only on maintainer pages. `earlier` answers each finding of the last run (`fixed`,
-`still_there` or `wrong`), and only the run page of a maintainer shows it. A repository with
-`impact` has no `webgpu` field.
+private: they go only on maintainer pages. `earlier` answers each earlier finding (`fixed`,
+`still_there` or `wrong`), and only the run page of a maintainer shows it. A finding has a place of
+one line or a range, and can have a `suggestion`, the code that replaces these lines. A repository
+with `impact` has no `webgpu` field.
 
 The prompt must keep these decisions:
 
@@ -441,8 +511,11 @@ The prompt must keep these decisions:
 - A finding is a problem that the PR causes, one in code that it adds or rewrites, or a part of its
   goal that it does not reach. A problem that a maintainer rejected is not one. There is no limit on
   the count.
-- The text of a finding is a casual, terse review comment. It names what fails, each place to fix
-  and the spec rule that it breaks.
+- The text of a finding is a casual, terse review comment that its author can act on: when it fails,
+  the fact from outside the diff that shows it, and the fix with each place that needs it.
+- The place of a finding is the smallest range that holds the change, on lines of the diff if that is
+  possible: only these can have a comment.
+- A suggestion is the complete, exact new code of that range, else there is none.
 - An earlier finding is no fact: the answer comes from the code, and the run still reviews the whole
   PR.
 - `security` is about the base branch. A problem that the PR adds is a finding, whatever its effect.
@@ -452,7 +525,8 @@ The prompt must keep these decisions:
 Validation, after the schema: each text becomes one line with no control or format characters, cut
 at a cap that stops only runaway text. `trivial` becomes false if there is a finding, an injection
 verdict or an incomplete diff, and `serious_fix` with an injection verdict. A `related` item stays
-only if a tool or the input gave it.
+only if a tool or the input gave it. A suggestion keeps its line breaks and tabs, and goes if it has
+no place, changes nothing or is over its cap: a cut would be wrong code.
 
 ### Labels
 
@@ -509,7 +583,9 @@ One file, `var/triage.sqlite`, in WAL mode. The SQL comments of `store.SCHEMA` a
 
 - A `run`, `attempt`, `dispatch` or `audit` row does not change after it ends, and nothing deletes
   it. The one exception is `labels.applied`, when a later poll sends the labels.
-- Each change of a setting, a reviewer, an assignment or an order writes an `audit` row in its transaction.
+- Each change of a setting, a reviewer, an assignment, an order or the choice of an author, and each
+  post by a person, writes an `audit` row in its transaction.
+- A `post` row stays, but an automatic one that did not go out is deleted.
 - `sync`, each dispatch and each manual change run in one `BEGIN IMMEDIATE` transaction, so two
   dispatches cannot take the same PR.
 - The long texts are zstd BLOBs, which `store.pack` makes and `store.Row` reads. The `sqlite3` shell
@@ -660,7 +736,8 @@ Their values are the `data-q-` attributes of the rows, never parsed text; those 
 public view (`views.qualifiers`). A bare number is an ID or a PR number, and a name that no row has
 is plain text. The search is in the URL, as `?q=`. The server reads only its `id:`: the runs, the
 dispatches and the audit log show the newest `views.LIMIT` rows and the row of that ID. The audit log
-has as many `order` rows in addition, so that contributors cannot push the others out.
+has as many rows of the kinds `order`, `post` and `author` in addition, so that contributors cannot
+push the others out.
 
 ### Access
 
@@ -670,11 +747,14 @@ has as many `order` rows in addition, so that contributors cannot push the other
   token is dropped after one read. A user whose account ID is in `[[reviewer]]` is a maintainer: a
   login can change hands after a rename. Each request checks it. All others get the public view, and
   404 on a maintainer route.
-- `/contributor/{login}` shows the PRs of an author. Its two POSTs, the save and the reset of the
-  order of the PRs in one repository, are open to each user who is logged in. They need a maintainer,
-  or the account that opened each of these PRs (`pr.author_id`): one PR with no known ID, or of
-  another account with the same login, refuses the write. The author only selects which of their own
-  PRs has the highest `concurrency`.
+- `/contributor/{login}` shows the PRs of an author. Each user who is logged in has one, also with
+  no PR. Two of its POSTs save and reset the order of the PRs in one repository. They need a
+  maintainer, or the account that opened each of these PRs (`pr.author_id`): one PR with no known
+  ID, or of another account with the same login, refuses the write. The author only selects which of
+  their own PRs has the highest `concurrency`. Its third POST is the choice for the automatic posts,
+  for a maintainer or that account itself.
+- "Post to GitHub" needs a maintainer or the account that opened the PR. A waiting or failed post
+  shows only to them. The link of a posted one is public.
 - The session is a signed cookie that ends `session_hours` after the login. An open `/changes` stream
   can go on for 10 minutes after the end of the session or the token. It holds only counts.
 - `/webhook` has no limit for each address, as GitHub sends from many. It reads 4 bodies at a time,
@@ -684,16 +764,17 @@ has as many `order` rows in addition, so that contributors cannot push the other
 - Each POST but `/webhook` needs the CSRF token in a header and a JSON body. No other site can send
   that header: the CORS preflight does not allow it. A POST to `/api/` with a valid token needs no
   CSRF token, as a browser never adds the `Authorization` header by itself.
-- Model text is escaped plain text, never markdown. It makes a link only in two cases, from checked
-  parts: an issue or PR of a config repository, and the place of a finding.
+- Model text on a page is escaped plain text, never markdown, but text in backticks is `<code>`. It
+  makes a link only in two cases, from checked parts: an issue or PR of a config repository, and the
+  place of a finding.
 - Scripts come only from `static/app.js`, which uses `textContent`. The CSP allows no inline script.
   The one HTML that it adds is a live region or the activity panel of the same server.
 - Each response has `X-Robots-Tag: noindex`. There is no `robots.txt`, as a crawler must read a page
   to find its `noindex`.
 - An API token, which a reviewer makes at `/me`, opens the `/api/` routes only. It does not expire,
   and only its SHA-256 is stored.
-- Rate limits are by client IP, for the login and for visitors, not for maintainers. The POSTs of an
-  order also have limits by account ID (`app.USER_LIMITS`).
+- Rate limits are by client IP, for the login and for visitors, not for maintainers. The POSTs of
+  the accounts that are not maintainers also have limits by account ID (`app.USER_LIMITS`).
 - The server has one slow CPU, so a page must stay cheap. It reads the open PRs, their runs and their
   assignments with one query each, never one query a PR; only a queue makes queries for each of its
   assignments. It does no work that grows with `var/`: the daemon stores the sizes of the folders.
@@ -711,6 +792,11 @@ routes: `/api` and `/api/openapi.json` come from it.
 The schema of an answer is also its serializer: `api.pick` gives only the fields that the schema
 names, so no field of a template goes out by itself. A public answer has the public view, and
 `private` for a maintainer. Its texts are hostile: the reader must escape them.
+
+Three fields show what the user can write: `post` of a PR, and `can_order` and `auto_reviews` of an
+author. `post` has the state of the post of each finding and, for a maintainer, the Markdown to edit.
+A finding has no diff of its suggestion, as the lines and the patches of the run are in the API.
+With a token, the account is that of the token, also if the request has a session.
 
 Each origin can read `/api/`, as the answers never allow cookies: a page of another origin is a
 visitor unless it sends a token. With dev login a visitor is a maintainer, so there an answer to

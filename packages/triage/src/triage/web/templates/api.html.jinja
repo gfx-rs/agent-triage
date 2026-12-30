@@ -21,7 +21,7 @@
 
 {# A schema at the top of a body or an answer. #}
 {% macro content(s) %}
-{% if s.properties %}{{ fields(s) }}{% else %}<p>{{ type(s) }}{% if s.description %}. {{ prose(s.description) }}{% endif %}</p>{% endif %}
+{% if s.properties %}{{ fields(s) }}{% if s.description %}<p>{{ prose(s.description) }}</p>{% endif %}{% else %}<p>{{ type(s) }}{% if s.description %}. {{ prose(s.description) }}{% endif %}</p>{% endif %}
 {% endmacro %}
 
 {% block main %}
@@ -34,7 +34,7 @@
 <li>Without a token, an answer has the public view: <code>private</code> is null.</li>
 <li>A POST needs <code>Content-Type: application/json</code>. Its body is a JSON object of at most {{ limits.body // 1024 }} KiB, with a text for each value, or <code>{}</code> if the route has no fields.</li>
 <li>A page of another origin can use the API. The browser sends no session with its requests, so it needs a token for more than the public view.</li>
-<li>Visitors: {{ limits.visitor }} requests a minute for each address. Maintainers have no limit. An author can write an order {% for n, seconds in limits.user %}{% if not loop.first %} and {% endif %}{{ n }} times {{ "a minute" if seconds == 60 else "a day" }}{% endfor %}.</li>
+<li>Visitors: {{ limits.visitor }} requests a minute for each address. Maintainers have no limit. An author can write {% for n, seconds in limits.user %}{% if not loop.first %} and {% endif %}{{ n }} times {{ "a minute" if seconds == 60 else "a day" }}{% endfor %}.</li>
 </ul>
 <pre>curl -H "Authorization: Bearer $TOKEN" {{ base_url }}/api/queue
 curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \

@@ -135,6 +135,9 @@ def conversation(cfg: Config, repo: Repo, pr: dict) -> dict:
     threads = []
     for t in pr["reviewThreads"]["nodes"]:
         comments = t["comments"]["nodes"]
+        if comments and comments[0]["isMinimized"]:
+            minimized += 1
+            continue
         if t["isResolved"] or t["isOutdated"]:
             last = comments[-1] if comments else None
             threads.append(
@@ -442,11 +445,11 @@ def _section(kind: str, meta: dict | None = None, text: str = "") -> str:
 
 def earlier_findings(findings: list[dict]) -> str:
     """Return a section for each finding of `store.last_findings`, with an `id` from 1."""
-    keys = ("head", "path", "line", "blocking")
+    keys = ("head", "path", "start_line", "line", "blocking")
     return "".join(
         _section(
             "earlier-finding",
-            {"id": n} | {k: f[k] for k in keys},
+            {"id": n} | {k: f.get(k) for k in keys},
             f"{f['title']}\n{f['text']}",
         )
         for n, f in enumerate(findings, 1)

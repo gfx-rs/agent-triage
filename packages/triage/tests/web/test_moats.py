@@ -39,6 +39,7 @@ def test_scripts_come_only_from_the_static_file():
         "url",
         "form.action",
         "button.dataset.dispatch",
-        "button.dataset.act",
         '"/logout"',
     }
+    changes = set(re.findall(r"\bchange\(button, error, ([^,)]*)", script))
+    assert changes == {"url", "button.dataset.act", "form.action"}

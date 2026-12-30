@@ -12,6 +12,7 @@ import pytest
 from conftest import NOW, SLUG, add_pr, commit, make_repo, output_value, pr_node, set_writes
 from conftest import git as git_cmd
 from triage import (
+    assigner,
     classify,
     claude,
     config,
@@ -278,6 +279,7 @@ def test_run_stores_the_run(cfg, db, work, setup):
         ),
         "cost_usd": 0.25,
         "error": None,
+        "origins": "[]",
     }
     assert row["input"].startswith("===== triage:facts =====\n")
     assert '{"path": "core/a.rs", "class": "source"}' in row["input"]
@@ -317,8 +319,8 @@ def test_the_tools_of_the_worker_run_in_the_sandbox(cfg, db, setup):
 
 def test_a_run_gets_the_findings_of_the_last_run_on_another_head(cfg, db, setup):
     answers, *_ = setup
-    lost = {"path": "core/a.rs", "line": 1, "title": "No check", "text": "It panics."}
-    lost |= {"blocking": True, "confidence": "high"}
+    lost = {"path": "core/a.rs", "start_line": None, "line": 1, "title": "No check"}
+    lost |= {"text": "It panics.", "suggestion": None, "blocking": True, "confidence": "high"}
     security = {"verdict": True, "reach": "web", "confidence": "high", "reason": "SECRET-1"}
     private = {"security": security, "injection": {"verdict": False, "quote": ""}}
     private["serious_fix"] = {"verdict": True, "confidence": "high", "reason": "SECRET-3"}
@@ -329,21 +331,56 @@ def test_a_run_gets_the_findings_of_the_last_run_on_another_head(cfg, db, setup)
     answers.append(([], claude.TaskError("Claude process timed out")))
     with pytest.raises(classify.Failed):
         run(db, cfg)
-    fixed = {"1": {"status": "fixed", "reason": "The check is there."}}
-    answers.append(([], result(output_value(earlier=fixed, findings=[lost]))))
+    there = {"1": {"status": "still_there", "reason": "No check is there."}}
+    again = [lost | {"earlier": e} for e in (None, 1, 1)]
+    answers.append(([], result(output_value(earlier=there, findings=again))))
     run(db, cfg)
     answers.append(([], result(output_value())))
     run(db, cfg)
     first, _, second, third = runs(db)
-    header = {"id": 1, "head": old, "path": "core/a.rs", "line": 1, "blocking": True}
+    header = {"id": 1, "head": old, "path": "core/a.rs", "start_line": None, "line": 1}
+    header |= {"blocking": True}
     section = f"===== triage:earlier-finding {json.dumps(header)} =====\nNo check\nIt panics.\n"
     assert second["input"].endswith(section + document.END)
     # The private fields of the last run are not in the input.
     assert "SECRET" in first["output"] and "SECRET" not in second["input"]
-    assert json.loads(second["output"])["earlier"] == fixed
+    assert json.loads(second["output"])["earlier"] == there
+    # The first finding that repeats an earlier one keeps its origin.
+    assert json.loads(first["origins"]) == [f"{first['id']}/0"]
+    own = [f"{second['id']}/{n}" for n in (0, 2)]
+    assert json.loads(second["origins"]) == [own[0], f"{first['id']}/0", own[1]]
     # The third run reads the same head as the second one.
     for row in (first, third):
         assert "earlier-finding" not in row["input"] and '"earlier"' not in row["schema"]
+
+
+def test_the_end_of_a_run_queues_the_automatic_post(cfg, db, setup):
+    answers, *_ = setup
+    place = {"path": "core/a.rs", "start_line": None, "line": 1, "suggestion": None}
+    lost = place | {"title": "Lost", "text": "x", "blocking": True, "confidence": "high"}
+    db.execute("UPDATE pr SET author_id = 7")
+
+    def posts():
+        query = "SELECT run_id, n, actor, state FROM post JOIN post_finding ON post_id = post.id"
+        return [tuple(r) for r in db.execute(query)]
+
+    answers.append(([], result(output_value(findings=[lost]))))
+    first = run(db, cfg)
+    assert posts() == []
+    assigner.set_settings(db, {"write_reviews": 1, "auto_reviews": 1}, "eve")
+    # The setting changes nothing for the runs before it: only the end of a run queues a post.
+    answers.append(([], result(output_value(findings=[lost]))))
+    second = run(db, cfg)
+    assert second == first + 1 and posts() == [(second, 0, None, "open")]
+    # The posted finding is in the input, also for the same head. One that the model withdraws is
+    # gone too.
+    db.execute("UPDATE post SET status = 'posted'")
+    states = {"fixed": "fixed", "still_there": "open", "wrong": "fixed"}
+    for status, state in states.items():
+        answer = {"1": {"status": status, "reason": "r"}}
+        answers.append(([], result(output_value(earlier=answer))))
+        run(db, cfg)
+        assert posts() == [(second, 0, None, state)]
 
 
 def test_injection_withholds_model_labels_and_the_setting_off_writes_nothing(cfg, db, setup):

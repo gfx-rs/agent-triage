@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import jinja2
-from markupsafe import Markup
+from markupsafe import Markup, escape
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -44,7 +44,7 @@ from starlette.responses import (
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from .. import activity, assigner, config, run_queue, store
+from .. import activity, assigner, config, posting, run_queue, store
 from ..config import Config
 from . import auth, views
 from .limits import Window
@@ -73,7 +73,8 @@ PREFLIGHT = {
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Access-Control-Max-Age": "86400",
 }
-MAX_BODY_BYTES = 16 * 1024
+# Room for the texts of a post.
+MAX_BODY_BYTES = 64 * 1024
 BAD_REQUEST = (
     "The request needs `Content-Type: application/json` and a JSON object with text values,"
     f" at most {MAX_BODY_BYTES // 1024} KiB."
@@ -103,6 +104,8 @@ NUMBER = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9})?")
 NOT_NUMBER = "The value must be a number such as 3 or 0.5"
 # The numbers of an order.
 NUMBERS = re.compile(r"[0-9]{1,9}( [0-9]{1,9})*")
+# The choices of an author for the automatic posts.
+CHOICES = {"default": None, "on": True, "off": False}
 # The POSTs of an account that is not a maintainer: the most, and the seconds for them.
 USER_LIMITS = ((10, 60), (50, 24 * 3600))
 
@@ -152,7 +155,10 @@ class Page:
 
     @property
     def user_id(self) -> int | None:
-        """The account ID of the session, or None for a visitor and in the public view."""
+        """The account ID of the user, or None for a visitor and in the public view."""
+        if self.maintainer:
+            # A request with an API token can have the session of another user.
+            return self.cfg.reviewer(self.maintainer).id
         return self.request.session.get("id") if self.login else None
 
     def render(self, template: str, status: int = 200, **data) -> HTMLResponse:
@@ -170,7 +176,8 @@ class Page:
             data["changes"] = self.changes
         else:
             zone = "UTC"
-            data["own_page"] = contributor_url(views.own_author(self.db, self.cfg, self.user_id))
+            own = views.own_author(self.db, self.cfg, self.user_id) or self.login
+            data["own_page"] = contributor_url(own)
         return render(
             self.request, template, status, self.login, self.maintainer, zone=zone, **data
         )
@@ -255,6 +262,11 @@ def plain(value):
         f"\\u{{{ord(c):04x}}}" if c not in "\n\t" and unicodedata.category(c) in HIDDEN else c
         for c in text
     )
+
+
+def code(value) -> Markup:
+    """Model text with each part in `backticks` as `<code>`. All else of it is escaped text."""
+    return Markup(re.sub(r"`([^`]+)`", r"<code>\1</code>", str(escape(plain(value)))))
 
 
 def as_json(value, **options) -> str:
@@ -390,6 +402,7 @@ def templates(cfg: Config) -> jinja2.Environment:
     )
     env.filters["pretty"] = lambda value: as_json(value, indent=2)
     env.filters["compact"] = lambda value: as_json(value, separators=(", ", ": "))
+    env.filters["code"] = code
     env.filters["fields"] = fields
     env.filters["num"] = number
     env.filters["short"] = short
@@ -404,6 +417,9 @@ def templates(cfg: Config) -> jinja2.Environment:
     env.filters["days"] = days
     env.filters["age"] = age
     env.filters["until"] = until
+    env.globals["comment_text"] = functools.partial(
+        posting.markdown, repos=[r.slug for r in cfg.repos]
+    )
     env.globals["label_key"] = config.label_key
     env.globals["plural"] = views.plural
     env.globals["queue_text"] = views.queue_text
@@ -576,6 +592,10 @@ def pr_row(page: Page) -> sqlite3.Row | None:
 def pr_views(page: Page, row, run, now: datetime) -> tuple[dict, dict | None]:
     """The public view of a PR, and the private one for a maintainer. `run` is its
     classification."""
+    if run is not None:
+        # The diff of a suggestion comes from the patches that the run read.
+        text = page.db.execute("SELECT input FROM run WHERE id = ?", (run["id"],)).fetchone()
+        run = dict(run) | dict(text)
     settings = assigner.settings(page.db)
     entry = views.weigh(page.db, page.cfg, row, run, settings, now)
     held = assigner.open_assignments(page.db, row["repo"], row["number"])
@@ -585,27 +605,72 @@ def pr_views(page: Page, row, run, now: datetime) -> tuple[dict, dict | None]:
     private = None
     if page.maintainer:
         private = views.pr_private(page.db, page.cfg, row, run, entry, now)
+    for view in (public, private or {}):
+        if review := view.get("review"):
+            for finding, post in zip(review["findings"], posting.posts(page.db, run), strict=True):
+                finding["comment_url"] = post and post["status"] == "posted" and post["url"] or None
     return public, private
 
 
-def pr(page: Page) -> Response:
+def pr_data(page: Page) -> dict | None:
+    """The data of a PR for its page and the API, or None if there is no such PR.
+
+    `posts` has the `posting.posts` for a user who can post findings, and `left` the indexes of the
+    findings that this user can post.
+    """
     if (row := pr_row(page)) is None:
-        return page.error(404, "Not found.")
+        return None
     now = store.now()
     run = store.classification(page.db, row["repo"], row["number"])
     public, private = pr_views(page, row, run, now)
     if text := public.get("text"):
         text["related"] = views.linked(page.db, page.cfg, text["related"])
     colors = views.label_colors(page.db).get(row["repo"], {})
-    return page.render(
-        "pr.html.jinja",
-        pr=public,
-        private=private,
-        fresh=next(f for f in views.freshness(page.db, page.cfg, now) if f["repo"] == row["repo"]),
-        settings=assigner.settings(page.db),
-        colors=colors,
-        reviewers=assigner.reviewers(page.db, page.cfg),
-    )
+    posts, left = [], []
+    if posting.is_public(run) and posting.can_post(row, page.user_id, page.maintainer is not None):
+        posts = posting.posts(page.db, run)
+        on = page.request.app.state.can_write and assigner.settings(page.db)["write_reviews"] == 1
+        if on and not posting.obstacle(row, run, run["id"]):
+            left = [n for n, p in enumerate(posts) if p is None or p["status"] == "failed"]
+    fresh = next(f for f in views.freshness(page.db, page.cfg, now) if f["repo"] == row["repo"])
+    return {
+        "row": row,
+        "run": run,
+        "pr": public,
+        "private": private,
+        "posts": posts,
+        "left": left,
+        "fresh": fresh,
+        "colors": colors,
+    }
+
+
+def pr(page: Page) -> Response:
+    if (data := pr_data(page)) is None:
+        return page.error(404, "Not found.")
+    settings, reviewers = assigner.settings(page.db), assigner.reviewers(page.db, page.cfg)
+    return page.render("pr.html.jinja", settings=settings, reviewers=reviewers, **data)
+
+
+def post_findings(page: Page) -> Response:
+    """Queue a post of the findings of the body: `run`, the indexes `findings` and, for each text
+    that a maintainer changed, `text-<index>`."""
+    row, body = pr_row(page), page.body
+    maintainer = page.maintainer is not None
+    if row is None or not posting.can_post(row, page.user_id, maintainer):
+        return page.error(404, "Not found.")
+    run, chosen = body.get("run", ""), body.get("findings", "")
+    if not NUMBERS.fullmatch(run) or not NUMBERS.fullmatch(chosen):
+        return answer({"findings": "Select a finding."})
+    texts = {int(n): body.get(f"text-{n}") for n in chosen.split()}
+    user = page.maintainer or page.login
+    who = {"user_id": page.user_id, "maintainer": maintainer}
+    who["repos"] = [r.slug for r in page.cfg.repos]
+    try:
+        posting.queue(page.db, row, int(run.split()[0]), texts, user, store.now(), **who)
+    except ValueError as e:
+        return answer({"findings": str(e)})
+    return answer({})
 
 
 def run(page: Page) -> Response:
@@ -617,35 +682,80 @@ def run(page: Page) -> Response:
     return page.render("run.html.jinja", colors=colors, **data)
 
 
-def queue(page: Page) -> Response:
-    """The queue of the reviewer of the path, or of the logged-in maintainer."""
+def queue_data(page: Page) -> dict | None:
+    """The queue of the reviewer of the path, or of the logged-in maintainer, for its page and the
+    API. None if there is no such reviewer."""
     login = page.request.path_params.get("login", page.maintainer)
     try:
         me = assigner.reviewer(page.db, page.cfg, login)
     except ValueError:
+        return None
+    hour, now = int(assigner.settings(page.db)["dispatch_hour"]), store.now()
+    return {
+        "me": views.board(page.db, page.cfg, me, now, hour),
+        "fresh": views.freshness(page.db, page.cfg, now),
+    }
+
+
+def queue(page: Page) -> Response:
+    if (data := queue_data(page)) is None:
         return page.error(404, "Not found.")
-    hour = int(assigner.settings(page.db)["dispatch_hour"])
-    board = views.board(page.db, page.cfg, me, store.now(), hour)
-    fresh = views.freshness(page.db, page.cfg, store.now())
-    everyone = assigner.reviewers(page.db, page.cfg)
-    return page.render("queue.html.jinja", me=board, reviewers=everyone, fresh=fresh)
+    reviewers = assigner.reviewers(page.db, page.cfg)
+    return page.render("queue.html.jinja", reviewers=reviewers, **data)
 
 
-def contributor(page: Page) -> Response:
-    data = views.contributor(
+def own_account(page: Page) -> int | None:
+    """The `views.account` of the path for the user."""
+    login = page.request.path_params["login"]
+    who = (page.login, page.user_id, page.maintainer is not None)
+    return views.account(page.db, login, *who)
+
+
+def contributor_data(page: Page) -> dict | None:
+    """The data of an author for the page and the API, or None if there is no such author.
+
+    `choice` is the key of `CHOICES`, or None for a user who cannot change it, and `default` is
+    whether the choice "default" posts.
+    """
+    author = views.contributor(
         page.db,
         page.cfg,
         page.request.path_params["login"],
         assigner.settings(page.db),
         store.now(),
+        page.login,
         page.user_id,
         maintainer=page.maintainer is not None,
     )
-    if data is None:
-        return page.error(404, "Not found.")
-    repos = {r["repo"] for r in data["repos"]}
+    if author is None:
+        return None
+    choice = None
+    if (account := own_account(page)) is not None:
+        on = posting.choice(page.db, account)
+        choice = next(name for name, value in CHOICES.items() if value is on)
+    current = assigner.settings(page.db)
+    default = current["write_reviews"] == current["auto_reviews"] == 1
+    repos = {r["repo"] for r in author["repos"]}
     fresh = [f for f in views.freshness(page.db, page.cfg, store.now()) if f["repo"] in repos]
-    return page.render("contributor.html.jinja", author=data, fresh=fresh)
+    return {"author": author, "fresh": fresh, "choice": choice, "default": default}
+
+
+def contributor(page: Page) -> Response:
+    if (data := contributor_data(page)) is None:
+        return page.error(404, "Not found.")
+    return page.render("contributor.html.jinja", **data)
+
+
+def author_choice(page: Page) -> Response:
+    """Store the choice `auto_reviews` of the body for the author of the path."""
+    login = page.request.path_params["login"]
+    if (account := own_account(page)) is None:
+        return page.error(404, "Not found.")
+    if (value := page.body.get("auto_reviews")) not in CHOICES:
+        return answer({"auto_reviews": "Select one of the choices."})
+    user = page.maintainer or page.login
+    posting.set_choice(page.db, account, login, CHOICES[value], user, own=page.maintainer is None)
+    return answer({})
 
 
 def order(reset: bool):
@@ -1253,7 +1363,9 @@ def redirect_uri(base_url: str) -> str:
 ROUTES = [
     ("GET", "/", index, ALL),
     ("GET", "/pr/{owner}/{name}/{number:int}", pr, ALL),
+    ("POST", "/pr/{owner}/{name}/{number:int}/post", post_findings, USER),
     ("GET", "/contributor/{login}", contributor, ALL),
+    ("POST", "/contributor/{login}/reviews", author_choice, USER),
     ("POST", "/contributor/{login}/{owner}/{name}/order", order(reset=False), USER),
     ("POST", "/contributor/{login}/{owner}/{name}/reset", order(reset=True), USER),
     ("GET", "/runs", runs, MAINTAINER),

@@ -70,7 +70,7 @@ def test_only_the_writer_sends_a_rest_write():
 
 
 def test_the_web_ui_names_no_model_and_no_github_client():
-    allowed = {"activity", "assigner", "config", "run_queue", "store"}
+    allowed = {"activity", "assigner", "config", "patch", "posting", "run_queue", "store"}
     for path in (Path(triage.__file__).parent / "web").glob("*.py"):
         text = path.read_text()
         for node in ast.walk(ast.parse(text)):

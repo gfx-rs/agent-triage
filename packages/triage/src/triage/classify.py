@@ -29,6 +29,7 @@ from . import (
     git,
     github,
     output,
+    posting,
     sandbox,
     store,
     usage,
@@ -232,8 +233,9 @@ def _log_end(db, run_id: int) -> None:
     log.log(level, "%s %s", tag(run["repo"], run["number"], run_id), text)
 
 
-def finish(db, run_id: int, values: dict) -> None:
-    """End the run: set `values`, `finished_at` and the cost of its attempts."""
+def finish(db, run_id: int, values: dict, then: Callable[[], None] = lambda: None) -> None:
+    """End the run: set `values`, `finished_at` and the cost of its attempts, and call `then`, all
+    in one transaction."""
     values = values | {"finished_at": store.ts(store.now())}
     sets = ", ".join(f"{k} = ?" for k in values)
     cost = "(SELECT sum(cost_usd) FROM attempt WHERE run_id = run.id)"
@@ -241,6 +243,17 @@ def finish(db, run_id: int, values: dict) -> None:
         db.execute(
             f"UPDATE run SET {sets}, cost_usd = {cost} WHERE id = ?", [*values.values(), run_id]
         )
+        then()
+
+
+def origins(run_id: int, value: dict, earlier: list[dict]) -> list[str]:
+    """Return `run.origins` for the validated output `value` of a run that got `earlier`."""
+    out = []
+    for n, f in enumerate(value["findings"]):
+        origin = earlier[e - 1]["origin"] if (e := f.get("earlier")) else None
+        # Of two that repeat the same one, the second is a problem of its own.
+        out.append(origin if origin and origin not in out else f"{run_id}/{n}")
+    return out
 
 
 def _attempt(
@@ -506,6 +519,11 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
         except Exception as e:
             # `daemon.apply_stored` tries again at the next poll.
             log.warning("%s label write failed: %r", tag(slug, number, run_id), e)
+    answers = value.get("earlier", {}).items()
+    gone = {
+        doc["earlier_findings"][int(n) - 1]["origin"]: x["status"] != "still_there"
+        for n, x in answers
+    }
     finish(
         db,
         run_id,
@@ -515,6 +533,8 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
             "output": store.json_text(value),
             "cuts": store.json_text(cuts),
             "labels": store.json_text(found),
+            "origins": store.json_text(origins(run_id, value, doc["earlier_findings"])),
         },
+        lambda: posting.run_ended(db, run_id, gone, writer.on(db, "write_reviews")),
     )
     return run_id

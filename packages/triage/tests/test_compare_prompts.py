@@ -39,8 +39,10 @@ def replay(cfg, db, work, monkeypatch, tmp_path):
         file = server_args[server_args.index("--context") + 1]
         tools = Context.load(Path(file).read_text())
         calls[tools.number] = message, tools
-        value = output_value(findings=[FINDING])
+        finding = FINDING | {"start_line": None, "suggestion": None}
+        value = output_value(findings=[finding])
         if "earlier" in schema["properties"]:
+            finding["earlier"] = 1
             value["earlier"] = {"1": {"status": "still_there", "reason": "r"}}
         return claude.Result(value, {}, "new-model", 0.25, 10)
 

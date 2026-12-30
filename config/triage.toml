@@ -6,7 +6,7 @@ max_output_tokens = 64000
 max_thinking_tokens = 32000
 # Raise it by 1 when a change of the prompt, the guidance, the text of a tag, the model or the effort
 # can change the results: each open PR then gets a new run in the background. Not for a typo.
-prompt_version = 2
+prompt_version = 3
 # The tested version of the CLI: only its `--restricted` keeps it from reading a file that PR text
 # names. Another version stops the runs of `triage work`, and gives a warning in `triage serve`.
 # README of `deploy/`, "A new version of the claude CLI", has the test.
@@ -50,6 +50,8 @@ relabel_hours = 24 # a `type` or `impact` label that someone removed comes back 
 write_labels = 0 # set the labels of the runs on the PRs
 write_label_descriptions = 0 # set the descriptions of the labels of [[repo.tag]]
 write_checks = 1 # show the state of each PR as a check run
+write_reviews = 0 # post findings as reviews of the bot
+auto_reviews = 0 # 1: post the findings of each new run, if the author did not choose
 
 [web]
 base_url = "https://triage.wgpu.rs"

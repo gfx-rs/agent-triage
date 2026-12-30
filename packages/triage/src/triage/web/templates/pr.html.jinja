@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import KIND, author_note, lines, on_github, state_badge, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_person, audit_heads, finding_list, review_note, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, soon with context %}
+{% from "macros.html.jinja" import KIND, author_note, lines, on_github, state_badge, error_text, kind_link, assignment_actions, reviewer_options, phase_badge, review_person, audit_heads, finding_list, post_form, review_note, related_list, verdict_rows, sure, verdict_line, label_table, audit_cells, factor_tiles, run_link, usd, status_badge, empty, chips, run_request, freshness, refresh, soon with context %}
 {% block title %}{{ pr.repo | short_repos }}#{{ pr.number }}{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}{{ refresh([fresh]) }}{% else %}{{ freshness(fresh) }}{% endif %}</p>{% endblock %}
 {% block width %} narrow{% endblock %}
@@ -79,7 +79,8 @@
 <summary>Automated review <span class="muted">{{ plural(items | length, "finding") }}</span></summary>
 <p>{% if review %}{{ verdict_line(review) }}{% endif %} {{ run_link((review or said).run_id) }}</p>
 {{ review_note(review or said) }}
-{% if items %}{{ finding_list(items) }}{% endif %}
+{% if items %}{{ finding_list(items, posts) }}{% endif %}
+{% if left %}{{ post_form(review, left, "/pr/" ~ pr.repo ~ "/" ~ pr.number ~ "/post") }}{% endif %}
 </details>
 {% endif %}
 {% if said and said.related %}

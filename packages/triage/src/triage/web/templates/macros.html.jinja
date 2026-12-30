@@ -457,14 +457,47 @@ Next: {% if r.next_dispatch is none %}none{% if r.paused %}, paused{% endif %}{%
 <span class="chips">{% for x in labels %}{{ chip(x, colors.get(label_key(x))) }}{% endfor %}</span>
 {%- endmacro %}
 
+{# The lines of the diff of `views.suggested`. #}
+{% macro suggestion(diff) -%}
+<pre class="code suggestion">{% for line in diff %}<span class="{{ {"+": "added", "-": "removed"}[line[0]] }}">{{ line }}</span>
+{% endfor %}</pre>
+{%- endmacro %}
+
 {# The findings of a run. The place of a finding links to `anchor`, its file in the input of the
-page, or to `href`, if it has one. #}
-{% macro finding_list(items) %}
+page, or to `href`, if it has one. `posts` has the `posting.posts` for a user that can post. #}
+{% macro finding_list(items, posts=[]) %}
 <ul class="findings">
 {% for f in items %}
-<li>{% if f.title is defined %}<b>{{ f.title }}</b>{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}{{ sure(f.confidence) }}<br>{% endif %}{% if f.path %}{% set place %}{{ f.path }}{% if f.line is not none %}:{{ f.line }}{% endif %}{% endset %}{% set to = "#" ~ f.anchor if f.anchor else f.href %}{% if to %}<a href="{{ to }}"{% if not f.anchor %} target="_blank" rel="noopener"{% endif %}><code>{{ place }}</code></a>{% else %}<code>{{ place }}</code>{% endif %} {% endif %}{{ f.text }}</li>
+<li>{% if f.title is defined %}<b>{{ f.title | code }}</b>{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}{{ sure(f.confidence) }}{% if f.comment_url %} <a class="github named" href="{{ f.comment_url }}" target="_blank" rel="noopener" aria-label="The comment on GitHub">GitHub</a>{% endif %}{{ post_state(posts[loop.index0]) }}<br>{% endif %}{% if f.path %}{% set place %}{{ f.path }}{% if f.line is not none %}:{% if f.start_line %}{{ f.start_line }}-{% endif %}{{ f.line }}{% endif %}{% endset %}{% set to = "#" ~ f.anchor if f.anchor else f.href %}{% if to %}<a href="{{ to }}"{% if not f.anchor %} target="_blank" rel="noopener"{% endif %}><code>{{ place }}</code></a>{% else %}<code>{{ place }}</code>{% endif %} {% endif %}{{ f.text | code }}{% if f.diff %}
+{{ suggestion(f.diff) }}{% endif %}</li>
 {% endfor %}
 </ul>
+{% endmacro %}
+
+{# The state of a post that is not on GitHub. #}
+{% macro post_state(post) -%}
+{% if post and post.status == "failed" %} <span class="badge bad">Not posted</span> <span class="muted">{{ post.error }}</span>
+{%- elif post and post.status != "posted" %} <span class="badge info" data-waits>Waiting for GitHub</span>
+{%- endif %}
+{%- endmacro %}
+
+{# The button and the dialog that post findings of `review`, those with the indexes `left`. Only a
+maintainer can change the texts. Import it `with context`. #}
+{% macro post_form(review, left, url) %}
+<p><button type="button" class="btn small" data-open="post-findings">Post to GitHub…</button></p>
+<dialog class="dispatch post" id="post-findings" aria-label="Post to GitHub">
+<form action="{{ url }}" data-run="{{ review.run_id }}" autocomplete="off">
+<h2>Post to GitHub</h2>
+<ul>
+{% for n in left %}
+{% set f = review.findings[n] %}
+<li><label><input type="checkbox" name="finding" value="{{ n }}" checked> <span>{{ f.title | code }}{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}</span></label>
+{% if maintainer %}{% set text = comment_text(f) %}<textarea name="text-{{ n }}" rows="{{ text.count("\n") + 2 + text | length // 80 }}" aria-label="Comment">{{ text }}</textarea>{% endif %}</li>
+{% endfor %}
+</ul>
+<p class="actions"><button class="btn primary">Post</button> <button class="btn" formmethod="dialog">Cancel</button> <span class="act-error" role="alert"></span></p>
+</form>
+</dialog>
 {% endmacro %}
 
 {# Who made the findings of a `views.public_review` or a `views.model_said`, and when, and what it

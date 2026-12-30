@@ -5,6 +5,7 @@ import unicodedata
 
 import jsonschema
 
+from . import patch
 from .config import Repo
 
 RELATIONS = ["duplicate", "superseded_by", "supersedes", "blocked_by", "fixes", "related"]
@@ -18,6 +19,7 @@ EARLIER = ["fixed", "still_there", "wrong"]
 # they stop only runaway text.
 TEXT_CAP = 2000
 SUMMARY_CAP = 1000
+SUGGESTION_CAP = 4000
 MAX_RELATED = 5
 # The Unicode categories that `_cut` removes.
 DROPPED = {"Cf", "Cs", "Co", "Cn"}
@@ -44,7 +46,8 @@ def schema(repo: Repo, readable: list[str], path_labels: list[str], earlier: int
     the model writes it first. `tags` holds free tags only, and `drop` only `path_labels`, the
     path labels of the PR. A finding has no `low` confidence. A repository with `impact` gets no
     `webgpu` field. `earlier` is the count of the earlier findings in the input: the field `earlier`
-    requires an answer for each, by its `id`, and is not in the schema if there are none.
+    requires an answer for each, by its `id`, and each finding has `earlier`, the `id` of the one
+    that it repeats or null. The schema has neither if there are none.
     """
     labels = [t.label for t in repo.free_tags]
     tag_label = {"enum": labels} if labels else {"type": "string"}
@@ -55,9 +58,11 @@ def schema(repo: Repo, readable: list[str], path_labels: list[str], earlier: int
             "type": "array",
             "items": _object(
                 path={"type": ["string", "null"]},
+                start_line={"type": ["integer", "null"], "minimum": 1},
                 line={"type": ["integer", "null"], "minimum": 1},
                 title=text,
                 text=text,
+                suggestion={"type": ["string", "null"]},
                 blocking={"type": "boolean"},
                 confidence={"enum": CONFIDENCE[1:]},
             ),
@@ -101,6 +106,10 @@ def schema(repo: Repo, readable: list[str], path_labels: list[str], earlier: int
         answers = _object(**{str(n): answer for n in range(1, earlier + 1)})
         value["required"].insert(0, "earlier")
         value["properties"] = {"earlier": answers} | value["properties"]
+        finding = value["properties"]["findings"]["items"]
+        finding["required"].insert(0, "earlier")
+        repeats = {"enum": [*range(1, earlier + 1), None]}
+        finding["properties"] = {"earlier": repeats} | finding["properties"]
     if repo.impact:
         value["required"].remove("webgpu")
         del value["properties"]["webgpu"]
@@ -116,15 +125,18 @@ def errors(schema: dict, value) -> list[str]:
     ]
 
 
-def _cut(text: str, cap: int, name: str, cuts: list[str]) -> str:
-    """Return `text` on one line, cut at `cap` characters with `…`. Record a cut in `cuts`.
+def _clean(text: str, keep: str = "") -> str:
+    """Return `text` with each control character (Unicode category Cc) that is not in `keep` as a
+    space. Format characters (Cf, such as bidi controls), surrogates, private use and unassigned
+    characters go."""
+    kept = (" " if unicodedata.category(c) == "Cc" and c not in keep else c for c in text)
+    return "".join(c for c in kept if unicodedata.category(c) not in DROPPED)
 
-    A control character (Unicode category Cc) becomes a space. Format characters (Cf, such as
-    bidi controls), surrogates, private use and unassigned characters go.
-    """
-    kept = (" " if unicodedata.category(c) == "Cc" else c for c in text)
-    text = "".join(c for c in kept if unicodedata.category(c) not in DROPPED)
-    text = " ".join(text.split())
+
+def _cut(text: str, cap: int, name: str, cuts: list[str]) -> str:
+    """Return `text` after `_clean` on one line, cut at `cap` characters with `…`. Record a cut in
+    `cuts`."""
+    text = " ".join(_clean(text).split())
     if len(text) <= cap:
         return text
     cuts.append(name)
@@ -136,6 +148,27 @@ def clean_place(finding: dict, cuts: list[str]) -> None:
     finding["path"] = _cut(finding["path"] or "", TEXT_CAP, "finding.path", cuts) or None
     if finding["path"] is None:
         finding["line"] = None
+
+
+def _clean_change(finding: dict, files: dict[str, str], cuts: list[str]) -> None:
+    """Correct the range and the suggestion of a finding with a clean place.
+
+    `files` has the patch of each file at hand. A suggestion goes if it has no place, if it is over
+    its cap or if it changes nothing.
+    """
+    # The schema lets 2.0 pass as an integer.
+    ends = {int(finding[k]) for k in ("start_line", "line") if finding["path"] and finding[k]}
+    finding["line"] = max(ends, default=None)
+    finding["start_line"] = min(ends) if len(ends) == 2 else None
+    if (text := finding["suggestion"]) is None:
+        return
+    text = finding["suggestion"] = _clean(text.replace("\r\n", "\n"), keep="\n\t")
+    if len(text) > SUGGESTION_CAP:
+        cuts.append("finding.suggestion")
+        finding["suggestion"] = None
+    old = patch.old_lines(files.get(finding["path"], ""), finding)
+    if finding["line"] is None or old == patch.new_lines(text):
+        finding["suggestion"] = None
 
 
 def validate(
@@ -152,8 +185,13 @@ def validate(
     v, cuts = copy.deepcopy(raw), []
     for e in v.get("earlier", {}).values():
         e["reason"] = _cut(e["reason"], TEXT_CAP, "earlier.reason", cuts)
+    files = {f["path"]: f["patch"] for f in doc["diff"].get("files", ())}
     for f in v["findings"]:
         clean_place(f, cuts)
+        _clean_change(f, files, cuts)
+        # A problem that is not there any more cannot be the one that the finding repeats.
+        if f.get("earlier") and v["earlier"][str(f["earlier"])]["status"] != "still_there":
+            f["earlier"] = None
         f["title"] = _cut(f["title"], TEXT_CAP, "finding.title", cuts)
         f["text"] = _cut(f["text"], TEXT_CAP, "finding.text", cuts)
     v["findings"].sort(key=lambda f: not f["blocking"])

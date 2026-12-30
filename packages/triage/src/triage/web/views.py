@@ -19,7 +19,7 @@ from datetime import datetime, time, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from .. import assigner, run_queue, store
+from .. import assigner, patch, run_queue, store
 from ..config import DOCS_RETRY, RUN_SETTINGS, WRITE_SETTINGS, Config, Repo, label_key
 
 TYPES = ("bug", "enhancement")
@@ -63,6 +63,7 @@ SETTING_GROUPS = {
     "Model runs": RUN_SETTINGS,
     "Labels on GitHub": ("relabel_hours",),
     "Check run on GitHub": ("write_checks",),
+    "AI reviews on GitHub": ("write_reviews", "auto_reviews"),
 }
 
 
@@ -95,6 +96,8 @@ LABELS = {
     "write_labels": "Labels of PRs",
     "write_label_descriptions": "Descriptions of labels",
     "write_checks": "Show the state on each PR (1: on)",
+    "write_reviews": "Post reviews (1: on)",
+    "auto_reviews": "Automatic by default (1: on)",
     "timezone": "Time zone",
     "paused": "Paused",
     "theme": "Theme",
@@ -434,8 +437,8 @@ PLAIN_PATH = re.compile(r"(?!\.+(/|$))[\w.+-]+(/(?!\.+(/|$))[\w.+-]+)*", re.ASCI
 def code_href(cfg: Config, pr, run, finding: dict) -> str | None:
     """The place of a finding on GitHub, at the commit that the run read, or None.
 
-    The URL holds only the slug of the config, the head of the run, a path and the integer of the
-    line. The path is one of `pr.files` or a `PLAIN_PATH`, so it cannot leave that commit.
+    The URL holds only the slug of the config, the head of the run, a path and the integers of the
+    lines. The path is one of `pr.files` or a `PLAIN_PATH`, so it cannot leave that commit.
     """
     slug = next((r.slug for r in cfg.repos if r.slug == pr["repo"]), None)
     path = finding["path"] or ""
@@ -443,7 +446,34 @@ def code_href(cfg: Config, pr, run, finding: dict) -> str | None:
         return None
     # Without `plain`, GitHub shows a Markdown file with no lines.
     line = f"?plain=1#L{int(finding['line'])}" if finding["line"] else ""
+    if start := finding.get("start_line"):
+        line = line.replace("#L", f"#L{int(start)}-L")
     return f"https://github.com/{slug}/blob/{run['head_sha']}/{quote(path)}{line}"
+
+
+# The most characters of the lines that a suggestion replaces, on a page.
+OLD_CAP = 20_000
+
+
+def suggested(run, findings: list[dict]) -> list[list[str] | None]:
+    """The suggestion of each finding of a run as the lines of a diff, or None if it has none.
+
+    The old lines come from the patches of the input. One empty `-` line stands for lines that are
+    not there or that are over `OLD_CAP`.
+    """
+    if not any(f.get("suggestion") is not None for f in findings):
+        return [None] * len(findings)
+    files = {s["path"]: s["text"] for s in input_sections(run["input"] or "") if s["path"]}
+
+    def lines(f: dict) -> list[str] | None:
+        if f.get("suggestion") is None:
+            return None
+        old = patch.old_lines(files.get(f["path"], ""), f)
+        if old is None or sum(map(len, old)) > OLD_CAP:
+            old = [""]
+        return [f"-{x}" for x in old] + [f"+{x}" for x in patch.new_lines(f["suggestion"])]
+
+    return [lines(f) for f in findings]
 
 
 def public_review(cfg: Config, pr, run, findings: list[dict]) -> dict | None:
@@ -471,14 +501,17 @@ def public_review(cfg: Config, pr, run, findings: list[dict]) -> dict | None:
         "findings": [
             {
                 "path": f["path"] and str(f["path"]),
+                "start_line": f.get("start_line") and int(f["start_line"]),
                 "line": f["line"] and int(f["line"]),
                 "href": code_href(cfg, pr, run, f),
                 "title": str(f["title"]),
                 "text": str(f["text"]),
+                "suggestion": None if diff is None else str(f["suggestion"]),
+                "diff": diff,
                 "blocking": bool(f["blocking"]),
                 "confidence": _enum(f.get("confidence"), CONFIDENCE),
             }
-            for f in findings
+            for f, diff in zip(findings, suggested(run, findings), strict=True)
         ],
     }
 
@@ -852,16 +885,31 @@ def own_author(db, cfg: Config, user_id: int | None) -> str | None:
     return next((r["author"] for r in db.execute(query, (user_id,)) if r["repo"] in slugs), None)
 
 
+def account(db, login: str, user: str | None, user_id: int | None, maintainer: bool) -> int | None:
+    """The ID of the account of the author `login`, if the account `user_id` with the login `user`
+    can change its choice for the posts of findings, else None."""
+    query = "SELECT author_id, author_class FROM pr WHERE lower(author) = lower(?)"
+    row = db.execute(f"{query} ORDER BY updated_at DESC", (login,)).fetchone()
+    if user is not None and user.lower() == login.lower():
+        # The PRs of the login can be of an account that had it before.
+        return user_id
+    if row is None or row["author_class"] == "bot":
+        return None
+    return row["author_id"] if maintainer or row["author_id"] == user_id else None
+
+
 def contributor(
     db,
     cfg: Config,
     login: str,
     settings: dict,
     now: datetime,
+    user: str | None,
     user_id: int | None,
     maintainer: bool,
 ) -> dict | None:
-    """The public page of the author `login`, or None if the `pr` table has no PR of it.
+    """The public page of the author `login`, or None if the `pr` table has no PR of it and it is
+    not `user`, the login of the account `user_id`.
 
     `repos` has each repository with a PR of the author: its count of `merged` PRs, None for a bot,
     the public view of each open PR that is not a draft, in the order of the ranks, and of each
@@ -875,9 +923,12 @@ def contributor(
     rows = db.execute(query, (login,)).fetchall()
     by_repo = {r.slug: [p for p in rows if p["repo"] == r.slug] for r in cfg.repos}
     rows = [p for found in by_repo.values() for p in found]
-    if not rows:
+    if rows:
+        author, author_class = rows[-1]["author"], rows[-1]["author_class"]
+    elif user is not None and user.lower() == login.lower():
+        author, author_class = user, "maintainer" if maintainer else "contributor"
+    else:
         return None
-    author, author_class = rows[-1]["author"], rows[-1]["author_class"]
     keys = {(p["repo"], p["number"]) for p in rows if p["state"] == "open"}
     classified, others, _ = index(db, cfg, settings, now, only=keys)
     shown = {(v["repo"], v["number"]): v for v in classified + others}
@@ -1384,10 +1435,11 @@ def model_said(db, cfg: Config, run, files: dict[str, str] | None = None) -> dic
         return None
     output = json.loads(run["output"])
     files = files or {}
+    findings = [f for f in output.get("findings", []) if isinstance(f, dict)]
+    diffs = suggested(run, findings)
     findings = [
-        f | {"anchor": files.get(f.get("path"))}
-        for f in output.get("findings", [])
-        if isinstance(f, dict)
+        f | {"anchor": files.get(f.get("path")), "diff": d}
+        for f, d in zip(findings, diffs, strict=True)
     ]
     return {
         "run_id": run["id"],
@@ -1951,15 +2003,16 @@ def audit_columns(rows: list[dict]) -> list[str]:
 
 
 def audit(db, also: int | None = None) -> list[dict]:
-    """The newest `LIMIT` audit rows, as many of the kind `order`, and the row `also`. Contributors
-    write `order` rows, which must not push the others out. An assignment row also has the `repo`,
-    `number` and `reviewer` of its assignment, or None for each.
+    """The newest `LIMIT` audit rows, as many of the kinds that contributors write, and the row
+    `also`: those of contributors must not push the others out. An assignment row also has the
+    `repo`, `number` and `reviewer` of its assignment, or None for each.
     """
+    own = "kind IN ('order', 'post', 'author')"
     rows = db.execute(
         "SELECT audit.*, a.repo, a.number, a.reviewer FROM audit LEFT JOIN assignment a"
         " ON audit.kind = 'assignment' AND audit.subject = CAST(a.id AS TEXT)"
-        " WHERE audit.id IN (SELECT id FROM audit WHERE kind != 'order' ORDER BY id DESC LIMIT ?)"
-        " OR audit.id IN (SELECT id FROM audit WHERE kind = 'order' ORDER BY id DESC LIMIT ?)"
+        f" WHERE audit.id IN (SELECT id FROM audit WHERE NOT {own} ORDER BY id DESC LIMIT ?)"
+        f" OR audit.id IN (SELECT id FROM audit WHERE {own} ORDER BY id DESC LIMIT ?)"
         " OR audit.id = ? ORDER BY audit.id DESC",
         (LIMIT, LIMIT, also),
     )

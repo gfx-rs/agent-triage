@@ -37,9 +37,9 @@ tabs are the daemon log, the runs, the dispatches, the audit log, the reviewers 
 
 Without a [GitHub App](#github-app), the service writes nothing to GitHub. With one, it writes a
 check run on each open PR while the setting `write_checks` is 1, as in the config. You can turn on
-the other writes: the labels and their descriptions at `/settings`, "GitHub writes", where you confirm the
-list of the changes, and the assignees and review requests for each reviewer at `/me` or
-`/reviewers`.
+the other writes: the labels and their descriptions at `/settings`, "GitHub writes", where you
+confirm the list of the changes, the findings at `/settings`, "AI reviews on GitHub", and the
+assignees and review requests for each reviewer at `/me` or `/reviewers`.
 
 ## Change what Claude does
 
@@ -124,6 +124,7 @@ Paths are in `packages/triage/src/triage/`, unless they start with `packages/`.
 | What brings a PR back, expiry                     | `assigner/sync.py`                                                            |
 | Return, Block, Keep, Leave, Reassign, Assign      | `assigner/manual.py`                                                          |
 | The writes to GitHub                              | `github.Writer`, `push.py`, `assigner/github_changes.py`                      |
+| Which findings go to GitHub, and their Markdown   | `posting.py`, `patch.py` (the lines of the diff)                              |
 | A page                                            | `web/app.py` (routes), `web/views.py` (data), `web/templates/`, `web/static/` |
 | A route of the API                                | `web/api.py`                                                                  |
 | The tables                                        | `store.SCHEMA`, `assigner/tables.py`                                          |
@@ -155,8 +156,9 @@ see `test_an_old_assignment_table_gets_the_later_column`.
 **A change of an assignment.** Use `change` and `end` of `assigner/sync.py`, which write the audit
 row, or `insert_assignment` with `audit`.
 
-**A new route.** Add it to `ROUTES` in `web/app.py` with its access, `ALL` or `MAINTAINER`. For
-`ALL`, add it to `test_the_routes_for_all` too. Then add its twin to `TABLE` in `web/api.py`: `post`
+**A new route.** Add it to `ROUTES` in `web/app.py` with its access: `ALL`, `USER` (each
+user who is logged in, for their own data) or `MAINTAINER`. For `ALL`, add it to
+`test_the_routes_for_all` too. Then add its twin to `TABLE` in `web/api.py`: `post`
 with its body and answer, or `get` with a reader and a schema. A route that has no use in the API goes
 into `NOT_IN_THE_API` of `test_web.py`.
 

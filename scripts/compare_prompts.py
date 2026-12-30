@@ -6,8 +6,7 @@ which must not exist, with the ids of the old runs. The prompt, the model and th
 the config of the working directory. No label goes to GitHub.
 
 The GitHub tools read GitHub as it is now. The CI logs are there only if the PR has the same head.
-An input with earlier findings keeps them, also those of the same head, which a new run does not
-get.
+An input with earlier findings keeps them, also those that a new run does not get.
 """
 
 import argparse

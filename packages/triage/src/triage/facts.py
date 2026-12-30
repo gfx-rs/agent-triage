@@ -104,10 +104,12 @@ def _same(a: str, b: str) -> bool:
 def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict:
     """Return the `pr` row of a `github.FACTS` node, with no `author_merged`.
 
-    `viewer` is the login of the overseer's token. Its actions are human if it is a reviewer.
+    `viewer` is the login of the overseer's token. Its actions are human if it is a reviewer. The
+    reviews of the app itself are left out.
     Each text has a lone surrogate as `?`, so that SQLite can store it.
     """
     own, unlabeled = github.own_labels(node, viewer), github.removed_labels(node, viewer)
+    given = [r for r in node["reviews"]["nodes"] if not github.is_app(r["author"], viewer)]
     if cfg.is_reviewer(viewer):
         viewer = None
     labeled = [e for e in node["labeled"]["nodes"] if e]
@@ -144,7 +146,7 @@ def row(cfg: Config, repo: Repo, node: dict, viewer: str, now: datetime) -> dict
             "state": r["state"],
             "head": (r["commit"] or {}).get("oid"),
         }
-        for r in node["reviews"]["nodes"]
+        for r in given
         if r["state"] != "PENDING" and not _only_replies(r)
     ]
     requests = [

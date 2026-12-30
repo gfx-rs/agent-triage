@@ -1,17 +1,31 @@
-"""The push of the assignments and the check runs to GitHub. See DESIGN.md, "GitHub writes"."""
+"""The push of the assignments, the posts of findings and the check runs to GitHub.
+
+See DESIGN.md, "GitHub writes".
+"""
 
 import logging
 import sqlite3
 import threading
+from datetime import timedelta
+from urllib.parse import quote
 
-from . import activity, assigner, claude, github, store
+import httpx
+
+from triage_mcp import git as mcp_git
+from triage_mcp.github import GraphQLError
+
+from . import activity, assigner, claude, document, facts, git, github, patch, posting, store
 from .config import Config
 from .web import views
 
 log = logging.getLogger(__name__)
 
+# Why a post failed if the answer of GitHub did not come. It is not sent again.
+LOST = "GitHub did not answer. The review can be there: look before you post again."
 # The seconds after each write of a check run. GitHub allows 80 such writes a minute.
 CHECK_PAUSE = 1
+# How long the push looks for the comments of a posted review.
+COMMENTS_WAIT = timedelta(days=1)
 
 
 def push(db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer) -> None:
@@ -52,6 +66,190 @@ def push(db: sqlite3.Connection, cfg: Config, client: github.Client, writer: git
                     else:
                         log.warning("%s#%d: GitHub refused to %s %s %s", *text)
                 assigner.store_change(db, c, done)
+
+
+def push_posts(
+    db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer
+) -> None:
+    """Send each post that waits as one review, read the comments of the new reviews, and mark the
+    comment of each fixed finding as resolved.
+
+    A post is `sending` before its request. One that is still `sending` at the start of a push has
+    no answer: it fails, and is not sent again. While `write_reviews` is off, no post waits.
+    """
+    db.execute("UPDATE post SET status = 'failed', error = ? WHERE status = 'sending'", (LOST,))
+    query = "SELECT * FROM post WHERE status = 'waiting' ORDER BY id"
+    waiting = db.execute(query).fetchall()
+    if not writer.on(db, "write_reviews"):
+        for post in waiting:
+            _drop(db, post, "The posts are off.")
+        return
+    activity.step("Post the reviews", len(waiting))
+    for post in waiting:
+        activity.advance()
+        with github.of_one_pr(post["repo"], post["number"], "post of a review"):
+            _post(db, cfg, client, writer, post)
+    for post in db.execute("SELECT * FROM post WHERE review_id NOT NULL").fetchall():
+        with github.of_one_pr(post["repo"], post["number"], "read of a posted review"):
+            _read_comments(db, cfg, client, post)
+    old = store.ts(store.now() - COMMENTS_WAIT)
+    db.execute("UPDATE post SET review_id = NULL WHERE review_id NOT NULL AND at < ?", (old,))
+    fixed = db.execute(
+        "SELECT f.*, repo, number FROM post_finding f JOIN post ON post.id = post_id"
+        " WHERE state = 'fixed' AND status IN ('posted', 'failed') AND review_id IS NULL"
+    ).fetchall()
+    for f in fixed:
+        with github.of_one_pr(f["repo"], f["number"], "resolve of a comment") as errors:
+            if f["comment_id"]:
+                writer.resolve_comment(db, f["comment_id"])
+        # An error that is not a refusal can go away.
+        if not errors or isinstance(errors[0], GraphQLError):
+            key = (f["post_id"], f["n"])
+            db.execute("UPDATE post_finding SET state = 'done' WHERE post_id = ? AND n = ?", key)
+
+
+def _drop(db: sqlite3.Connection, post: sqlite3.Row, why: str | bool) -> None:
+    """End a post that is not on GitHub. An automatic one goes, so that a later run can post its
+    findings."""
+    if post["actor"]:
+        db.execute("UPDATE post SET status = 'failed', error = ? WHERE id = ?", (why, post["id"]))
+        return
+    with store.write(db):
+        posting.forget(db, [post["id"]])
+
+
+def _post(db, cfg: Config, client: github.Client, writer: github.Writer, post: sqlite3.Row) -> None:
+    """Send a post, or drop it if the PR of now does not take it."""
+    repo, number = post["repo"], post["number"]
+    if not facts.refresh_pr(db, cfg, client, repo, number):
+        return _drop(db, post, "The PR does not exist.")
+    pr, run = views.find_pr(db, repo, number), store.classification(db, repo, number)
+    why = posting.obstacle(pr, run, post["run_id"])
+    if not why and post["actor"] is None:
+        # The PR has a new commit, or the author turned the posts off.
+        why = run["head_sha"] != pr["head_sha"] or not posting.automatic(db, pr)
+    if why:
+        return _drop(db, post, why)
+    query = "SELECT n, text FROM post_finding WHERE post_id = ? ORDER BY n"
+    texts = dict(tuple(r) for r in db.execute(query, (post["id"],)))
+    findings, repos = store.loads(run["output"])["findings"], [r.slug for r in cfg.repos]
+    base_url = cfg.web.base_url.rstrip("/")
+    if post["actor"] is None:
+        who = f"Posted automatically. [Turn it off]({base_url}/contributor/{quote(pr['author'])})"
+    else:
+        edited = any(text is not None for text in texts.values())
+        who = f"{'Edited and posted' if edited else 'Posted'} by {post['actor']}."
+    patches = _patches(cfg, repo, run["id"], db)
+
+    def send(inline: dict[int, tuple[int, int]], head: str | None) -> tuple[dict | None, list[int]]:
+        comments = []
+        for n, (start, last) in inline.items():
+            place = {"path": findings[n]["path"], "line": last, "side": "RIGHT"}
+            if start != last:
+                place |= {"start_line": start, "start_side": "RIGHT"}
+            comments.append(place | {"body": posting.comment(findings[n], texts[n], repos)})
+        others = {
+            n: posting.in_body(f := findings[n], text, views.code_href(cfg, pr, run, f), repos)
+            for n, text in texts.items()
+            if n not in inline
+        }
+        body, left = posting.review_text(run, len(texts), others, who, base_url)
+        return writer.post_review(db, repo, number, head, body, comments), left
+
+    def end(status: str, error: str | None = None) -> None:
+        values = (status, error, post["id"])
+        db.execute("UPDATE post SET status = ?, error = ? WHERE id = ?", values)
+
+    places = {
+        n: patch.comment_lines(patches.get(findings[n]["path"], ""), findings[n]) for n in texts
+    }
+    inline = {n: place for n, place in places.items() if place}
+    sending = "UPDATE post SET status = 'sending' WHERE id = ? AND status = 'waiting'"
+    if not db.execute(sending, (post["id"],)).rowcount:
+        # A run ended and deleted it.
+        return None
+    try:
+        answer, left = send(inline, run["head_sha"])
+        if answer is None:
+            # A line is not in the diff of GitHub, or the commit is not in the PR any more.
+            inline = {}
+            answer, left = send(inline, None)
+    except (httpx.ConnectError, httpx.ConnectTimeout, RuntimeError):
+        # No request came to GitHub: no connection, no token, or the setting went off.
+        end("waiting")
+        raise
+    except httpx.HTTPStatusError as e:
+        status, headers = e.response.status_code, e.response.headers
+        limited = "retry-after" in headers or headers.get("x-ratelimit-remaining") == "0"
+        if status in (401, 429) or status == 403 and limited:
+            end("waiting")
+        elif status < 500:
+            _drop(db, post, f"GitHub refused the review ({status}).")
+        else:
+            end("failed", LOST)
+        raise
+    except Exception:
+        end("failed", LOST)
+        raise
+    if answer is None:
+        return _drop(db, post, "GitHub refused the review (422).")
+    with store.write(db):
+        db.execute(
+            "UPDATE post SET status = 'posted', url = ?, review_id = ? WHERE id = ?",
+            (answer["html_url"], answer["node_id"] if inline else None, post["id"]),
+        )
+        db.executemany(
+            "UPDATE post_finding SET inline = 1 WHERE post_id = ? AND n = ?",
+            [(post["id"], n) for n in inline],
+        )
+        db.executemany(
+            "DELETE FROM post_finding WHERE post_id = ? AND n = ?", [(post["id"], n) for n in left]
+        )
+    count = store.count(len(texts) - len(left), "finding")
+    log.info("%s#%d: review with %s posted", repo, number, count)
+
+
+def _patches(cfg: Config, repo: str, run_id: int, db: sqlite3.Connection) -> dict[str, str]:
+    """Return the patch of each file of the diff that a run read, by path, or none if the mirror
+    does not have its commits."""
+    run = db.execute("SELECT base_sha, head_sha FROM run WHERE id = ?", (run_id,)).fetchone()
+    mirror, commits = git.mirror(cfg.var, repo), [run["base_sha"], run["head_sha"]]
+    if None in commits or not git.has_commits(mirror, commits):
+        return {}
+    return {f["path"]: f["patch"] for f in document.split_diff(mcp_git.diff(mirror, *commits))}
+
+
+def _read_comments(
+    db: sqlite3.Connection, cfg: Config, client: github.Client, post: sqlite3.Row
+) -> None:
+    """Store the ID and the URL of each comment of a posted review. GitHub can show them late: then
+    the next push reads them."""
+    run = db.execute("SELECT output FROM run WHERE id = ?", (post["run_id"],)).fetchone()
+    findings = store.loads(run["output"])["findings"]
+    query = "SELECT n, text FROM post_finding WHERE post_id = ? AND inline ORDER BY n"
+    mine = db.execute(query, (post["id"],)).fetchall()
+    found = github.review_comments(client, post["review_id"])
+    if len(found) < min(len(mine), 100):
+        log.info("%s#%d: the comments are not there yet", post["repo"], post["number"])
+        return
+
+    def key(path: str, body: str) -> tuple[str, str]:
+        return path, " ".join(body.split())
+
+    repos = [r.slug for r in cfg.repos]
+    by_text = {key(c["path"], c["body"]): c for c in found}
+    with store.write(db):
+        for r in mine:
+            f = findings[r["n"]]
+            c = by_text.get(key(f["path"], posting.comment(f, r["text"], repos)))
+            if c is None:
+                log.warning("%s#%d: a comment is not found", post["repo"], post["number"])
+                continue
+            db.execute(
+                "UPDATE post_finding SET comment_id = ?, url = ? WHERE post_id = ? AND n = ?",
+                (c["id"], c["url"], post["id"], r["n"]),
+            )
+        db.execute("UPDATE post SET review_id = NULL WHERE id = ?", (post["id"],))
 
 
 def push_checks(

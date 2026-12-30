@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from conftest import SLUG, add_pr, add_run
+from conftest import SLUG, add_pr, add_run, output_value
 from triage import (
     activity,
     assigner,
@@ -24,6 +24,7 @@ from triage import (
     docs,
     facts,
     github,
+    posting,
     push,
     service,
     store,
@@ -151,7 +152,7 @@ def test_the_stop_ends_the_workers_of_a_doc_build(app):
 def test_an_error_of_a_push_ends_neither_the_push_loop_nor_the_server(
     cfg, app, monkeypatch, caplog
 ):
-    wake, pushes, checks = threading.Event(), [], []
+    wake, pushes, posts, checks = threading.Event(), [], [], []
 
     def fail(db, cfg, client, writer):
         pushes.append((client, writer, db.execute("SELECT 1").fetchone()[0]))
@@ -168,13 +169,14 @@ def test_an_error_of_a_push_ends_neither_the_push_loop_nor_the_server(
         raise claude.Stopped
 
     monkeypatch.setattr(push, "push", fail)
+    monkeypatch.setattr(push, "push_posts", lambda db, *args: posts.append(args))
     monkeypatch.setattr(push, "push_checks", lambda db, *args: checks.append(args))
     monkeypatch.setattr(service, "WATCH_RETRY", 0)
     loop = functools.partial(service.run_push, cfg, "client", "writer", wake)
     wake.set()
     service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
     assert pushes == [("client", "writer", 1)] * 3
-    assert checks == [(cfg, "writer", wake)]
+    assert posts == [(cfg, "client", "writer")] and checks == [(cfg, "writer", wake)]
     assert "the push stopped" in caplog.text and "boom" in caplog.text
 
 
@@ -328,6 +330,16 @@ def test_the_changes_of_a_maintainer_wake_the_loops(cfg, db, watch, monkeypatch)
     assigner.set_order(db, SLUG, "alice", [2, 1], "eve", store.now(), **who)
     assert db.execute("SELECT count(*) FROM audit WHERE kind = 'order'").fetchone()[0] == 1
     watch()
+    posting.set_choice(db, 7, "alice", True, "alice", own=True)
+    watch()
+    assigner.set_settings(db, {"write_reviews": 1}, "eve")
+    watch("push")
+    findings = json.dumps(output_value(findings=[{"title": "t"}]))
+    run = add_run(db, 2, schema='{"blocking"}', output=findings)
+    watch("push")
+    pr = db.execute("SELECT * FROM pr WHERE number = 2").fetchone()
+    posting.queue(db, pr, run, {0: None}, "eve", store.now(), repos=[], **who)
+    watch("push")
 
 
 def test_a_run_that_starts_or_ends_wakes_the_push(db, watch):

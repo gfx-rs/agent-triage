@@ -555,6 +555,37 @@ dialog.dispatch::backdrop {
   list-style: none;
 }
 
+dialog.post {
+  width: min(48rem, calc(100vw - 2rem));
+}
+
+dialog.post li {
+  margin-top: 0.75rem;
+}
+
+dialog.post label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+dialog.post textarea {
+  width: 100%;
+  margin-top: 0.3rem;
+  font-family: var(--mono);
+  font-size: 0.85em;
+  /* As high as its text. `rows` is an estimate for a browser that does not know this. */
+  field-sizing: content;
+}
+
+dialog.post .actions {
+  position: sticky;
+  bottom: -1rem;
+  margin: 0.75rem 0 -1rem;
+  padding: 0.75rem 0;
+  background: var(--surface);
+}
+
 /* Key and value lists */
 
 dl.kv {
@@ -1018,7 +1049,7 @@ details.block[open] > summary {
   border-bottom: 1px solid var(--border);
 }
 
-details.block > :not(summary) {
+details.block > :not(summary, dialog) {
   margin: 0.75rem;
 }
 
@@ -1038,7 +1069,8 @@ details.block > :not(summary) {
 .btn,
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -1082,7 +1114,8 @@ button.primary:hover {
 }
 
 input,
-select {
+select,
+textarea {
   padding: 0.4rem 0.55rem;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
@@ -1093,6 +1126,7 @@ select {
 
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 button:focus-visible,
 .btn:focus-visible,
 a:focus-visible,
@@ -2281,6 +2315,12 @@ ul.findings {
 
 ul.findings li + li {
   margin-top: 0.3rem;
+}
+
+pre.suggestion {
+  margin: 0.3rem 0 0.6rem;
+  width: fit-content;
+  max-width: 100%;
 }
 
 /* The input: a table of contents beside the sections; above them on a narrow screen. */

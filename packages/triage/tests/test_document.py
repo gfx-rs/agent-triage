@@ -187,6 +187,10 @@ def test_conversation_classes_limits_and_threads(cfg):
                 {"isResolved": False, "isOutdated": False, "path": "b" * 400, "line": None,
                  "originalLine": 9,
                  "comments": {"totalCount": 2, "nodes": [comment("2", body="t" * 1200)]}},
+                # The bot hides its comment on a fixed finding.
+                {"isResolved": False, "isOutdated": False, "path": "c", "line": 1,
+                 "originalLine": 1,
+                 "comments": connection([comment("3", minimized=True), comment("4")])},
             ]
         ),
     )  # fmt: skip
@@ -211,7 +215,7 @@ def test_conversation_classes_limits_and_threads(cfg):
     assert conv["threads"][1]["line"] == 9 and conv["threads"][1]["more_comments"] == 1
     assert conv["threads"][1]["path"] == "b" * 300
     assert conv["threads"][1]["comments"][0]["body"].startswith("t" * 1000 + "\n[")
-    assert conv["omitted"] == {"minimized_comments": 1, "older_comments": 1}
+    assert conv["omitted"] == {"minimized_comments": 2, "older_comments": 1}
 
 
 def test_conversation_cut_drops_the_oldest_first(cfg, monkeypatch):
@@ -447,13 +451,14 @@ def message_doc(cfg, text="t", path="core/a.rs", pr=None) -> dict:
 
 def earlier(text="t", path="core/a.rs") -> dict:
     """A finding of the last run, as `store.last_findings` gives it."""
-    place = {"path": path, "line": 3, "blocking": True, "confidence": "high"}
+    place = {"path": path, "start_line": 2, "line": 3, "blocking": True, "confidence": "high"}
     return {"title": text, "text": text, "head": "a" * 40} | place
 
 
 def test_message_sections(cfg):
     doc = message_doc(cfg)
     doc["earlier_findings"] = [earlier(), earlier() | {"path": None, "line": None}]
+    del doc["earlier_findings"][1]["start_line"]  # As in a run of an old schema.
     facts = {
         "pr": doc["pr"],
         "overlapping_prs": [],
@@ -479,9 +484,9 @@ def test_message_sections(cfg):
         '===== triage:file {"path": "core/a.rs", "class": "source"} =====\n'
         "diff --git a/core/a.rs b/core/a.rs\n@@ -1 +1 @@\n-a\n+t\n"
         f'===== triage:earlier-finding {{"id": 1, "head": "{"a" * 40}", "path": "core/a.rs",'
-        ' "line": 3, "blocking": true} =====\nt\nt\n'
+        ' "start_line": 2, "line": 3, "blocking": true} =====\nt\nt\n'
         f'===== triage:earlier-finding {{"id": 2, "head": "{"a" * 40}", "path": null,'
-        ' "line": null, "blocking": true} =====\nt\nt\n'
+        ' "start_line": null, "line": null, "blocking": true} =====\nt\nt\n'
         "===== triage:end =====\n"
     )
 

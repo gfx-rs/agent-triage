@@ -157,6 +157,23 @@ def test_row(cfg):
     assert facts.row(cfg, make_repo(), facts_node(commits=far), VIEWER, NOW)["committed_at"] is None
 
 
+def test_a_review_of_the_app_is_no_review(cfg):
+    """The app posts findings as its own reviews: they are not the review of a person."""
+    viewer = "triage[bot]"
+    own = review("triage", "COMMENTED", "1", "AI review", [False]) | {
+        "author": user("triage", "Bot")
+    }
+    # A person can have the login of the app without its suffix.
+    others = [review("triage", "COMMENTED", "2", "Hm"), review("bob", "APPROVED", "3")]
+    node = facts_node(reviews=connection([own, *others]))
+    row = facts.row(cfg, cfg.repos[0], node, viewer, NOW)
+    assert [(r["by"], r["at"]) for r in json.loads(row["reviews"])] == [
+        ("triage", "2"),
+        ("bob", "3"),
+    ]
+    assert "reviews(last: 100) { nodes {\n      author { login __typename }" in github.FACTS
+
+
 def test_the_labels_of_a_reviewer_token_are_human(cfg):
     labeled = [{"createdAt": "1", "actor": user("Eve"), "label": {"name": "bug"}}]
     node = facts_node(labels=connection([{"name": "bug"}]), labeled=connection(labeled))

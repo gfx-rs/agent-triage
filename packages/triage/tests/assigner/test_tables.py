@@ -108,10 +108,11 @@ def test_set_settings_is_one_change_and_audits_changed_keys(db):
 
 
 def test_an_old_database_gets_the_github_writes_off(db, cfg):
-    db.execute("DELETE FROM setting WHERE key LIKE 'write_%'")
+    db.execute("DELETE FROM setting WHERE key LIKE 'write_%' OR key = 'auto_reviews'")
     assigner.init(db, cfg)
     s = assigner.settings(db)
     assert (s["write_labels"], s["write_label_descriptions"]) == (0, 0)
+    assert (s["write_reviews"], s["auto_reviews"]) == (0, 0)
     db.execute("ALTER TABLE reviewer DROP COLUMN apply_to_github")
     db.execute("DROP TABLE on_github")
     db.execute("PRAGMA user_version = 0")

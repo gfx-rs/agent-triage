@@ -32,6 +32,8 @@ browserZone();
 document.querySelector("select[name=theme]")?.addEventListener("change", showTheme);
 dispatchButtons();
 changeButtons();
+postForm();
+postState();
 writeForm();
 movable();
 closeBoxes();
@@ -583,18 +585,20 @@ function logFilter(log) {
 }
 
 /** True if the user works in `region`: it has the focus in a field, a pressed button, an open menu
-    or text that is cut, a choice that is not sent, selected text, or a change that waits for its
+    or text that is cut, a choice or a comment that is not sent, selected text, or a change that waits for its
     second click or its answer, or that failed. The focus stays on a link, a button or the `<summary>`
     of a block after a click on it, so it does not count. */
 function inUse(region) {
   const selection = getSelection();
   const focus = document.activeElement;
+  const edited = (x) => x.value !== x.defaultValue;
   const chosen = (x) => x.value !== (x.querySelector("[selected]") ?? x.options[0])?.value;
   return (
     (region.contains(focus) && !focus.matches("a, button, .block > summary")) ||
     [...region.querySelectorAll("select:not(details select)")].some(chosen) ||
+    [...region.querySelectorAll("textarea")].some(edited) ||
     region.querySelector(
-      "details[open]:not(.block), a:active, button:active, button.confirm, [data-act]:disabled, .act-error:not(:empty)",
+      "dialog[open], details[open]:not(.block), a:active, button:active, button.confirm, [data-act]:disabled, .act-error:not(:empty)",
     ) !== null ||
     (!selection.isCollapsed && selection.containsNode(region, true))
   );
@@ -793,23 +797,72 @@ function changeButtons() {
     const reviewer = button.dataset.reviewer ?? box.querySelector("select")?.value;
     const list = document.getElementById(button.dataset.order);
     const order = list && [...list.children].map((row) => row.dataset.number).join(" ");
-    button.disabled = true;
-    error.textContent = "";
-    try {
-      const answer = await post(button.dataset.act, order ? { order } : reviewer ? { reviewer } : {});
-      if (answer.ok) {
-        const { token } = await answer.json();
-        if (token) return showToken(token);
-        return button.dataset.to ? location.assign(button.dataset.to) : location.reload();
-      }
-      if (answer.status === 422) error.textContent = await errorText(answer);
-      else if (answer.status === 429) error.textContent = "Too many changes. Try again later.";
-      else error.textContent = "Not changed. Load the page again.";
-    } catch {
-      error.textContent = "Not changed. The server did not answer.";
-    }
-    button.disabled = false;
+    const body = order ? { order } : reviewer ? { reviewer } : {};
+    const done = await change(button, error, button.dataset.act, body);
+    if (!done) return;
+    if (done.token) return showToken(done.token);
+    if (button.dataset.to) location.assign(button.dataset.to);
+    else location.reload();
   });
+}
+
+/** Sends the change of a pressed button. Gives the answer, or shows the error and gives null. */
+async function change(button, error, url, body) {
+  button.disabled = true;
+  error.textContent = "";
+  try {
+    const answer = await post(url, body);
+    if (answer.ok) return await answer.json();
+    if (answer.status === 422) error.textContent = await errorText(answer);
+    else if (answer.status === 429) error.textContent = "Too many changes. Try again later.";
+    else error.textContent = "Not changed. Load the page again.";
+  } catch {
+    error.textContent = "Not changed. The server did not answer.";
+  }
+  button.disabled = false;
+  return null;
+}
+
+/**
+ * Makes each `[data-open]` button open the dialog with that id, and the form of a `dialog.post` send
+ * the findings that are checked, with each text that is not the one of the page. The listeners are
+ * on the document, as in `changeButtons`.
+ */
+function postForm() {
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-open]");
+    if (button) document.getElementById(button.dataset.open).showModal();
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    const button = event.submitter ?? form.querySelector("button");
+    if (!form.matches("dialog.post form") || button.formMethod === "dialog") return;
+    event.preventDefault();
+    const findings = [...form.querySelectorAll("[name=finding]:checked")].map((x) => x.value);
+    const body = { run: form.dataset.run, findings: findings.join(" ") };
+    for (const n of findings) {
+      const text = form.elements[`text-${n}`];
+      if (text && text.value !== text.defaultValue) body[text.name] = text.value;
+    }
+    const error = form.querySelector(".act-error");
+    if (await change(button, error, form.action, body)) location.reload();
+  });
+}
+
+/** Fetches the findings of a page with no live regions again until no post of them waits. */
+async function postState() {
+  const box = document.getElementById("findings");
+  if (updateLive || !box?.querySelector("[data-waits]")) return;
+  await new Promise((resolve) => setTimeout(resolve, ACTIVITY_SLOW));
+  try {
+    const fresh = (await load(location.href)).getElementById("findings");
+    if (!fresh) return;
+    localTimes(fresh);
+    if (!inUse(box)) box.replaceWith(fresh);
+  } catch (error) {
+    if (error.status < 500) return;
+  }
+  postState();
 }
 
 /**

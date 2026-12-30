@@ -39,7 +39,7 @@ comments(last: 100) { totalCount nodes {
 reviewThreads(last: 100) { totalCount nodes {
   isResolved isOutdated path line originalLine
   comments(first: 30) { totalCount nodes {
-    author { login __typename } body createdAt
+    author { login __typename } body createdAt isMinimized
   } }
 } }
 """
@@ -131,7 +131,7 @@ FACT_FIELDS = (
     assignees(first: 100) { nodes { login } }
     reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
     reviews(last: 100) { nodes {
-      author { login } state submittedAt body commit { oid }
+      author { login __typename } state submittedAt body commit { oid }
       comments(first: 20) { nodes { replyTo { id } } }
     } }
     """
@@ -204,6 +204,15 @@ query($owner: String!, $name: String!, $number: Int!) {
         actor { __typename } user: requestedReviewer { ... on User { login } }
       }
     } }
+  } }
+}
+"""
+
+# The comments of a review.
+REVIEW_COMMENTS = """
+query($id: ID!) {
+  node(id: $id) { ... on PullRequestReview {
+    comments(first: 100) { nodes { id url path body } }
   } }
 }
 """
@@ -440,6 +449,45 @@ class Writer:
         resp.raise_for_status()
         return resp.json()["id"]
 
+    def post_review(
+        self,
+        db: sqlite3.Connection,
+        slug: str,
+        number: int,
+        head: str | None,
+        body: str,
+        comments: list[dict],
+    ) -> dict | None:
+        """Post one review of the commit `head`, or of the head of the PR if it is None. It
+        approves and refuses nothing. Return its answer, or None if GitHub refused it with a 422.
+        The setting is `write_reviews`."""
+        self._need(db, "write_reviews")
+        review = {"event": "COMMENT", "body": body, "comments": comments}
+        if head:
+            review["commit_id"] = head
+        # Do not try the request again: it can be done on GitHub.
+        resp = self.http.post(
+            f"{API}/repos/{slug}/pulls/{number}/reviews", json=review, auth=_sign(self.token)
+        )
+        if resp.status_code == 422:
+            # It has the fields `message` and `errors`.
+            log.warning("%s#%d: GitHub refused a review: %r", slug, number, resp.text[:1000])
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
+    def resolve_comment(self, db: sqlite3.Connection, comment_id: str) -> None:
+        """Hide a comment of the bot as resolved. The setting is `write_reviews`."""
+        # `resolveReviewThread` needs the permission to write the code of the repository.
+        self._run(
+            db,
+            "write_reviews",
+            "mutation($id: ID!) {"
+            " minimizeComment(input: { subjectId: $id, classifier: RESOLVED }) {"
+            " clientMutationId } }",
+            id=comment_id,
+        )
+
     def _need(self, db: sqlite3.Connection, setting: str) -> None:
         if not self.on(db, setting):
             raise RuntimeError(f"{setting} is off")
@@ -559,6 +607,13 @@ def people(client: Client, slug: str, number: int) -> dict | None:
     }
 
 
+def review_comments(client: Client, review_id: str) -> list[dict]:
+    """Return `{id, url, path, body}` of each comment of a review, at most 100. A review that does
+    not exist has none."""
+    node = client.run(REVIEW_COMMENTS, id=review_id)["node"]
+    return node["comments"]["nodes"] if node else []
+
+
 def pr_states(client: Client, ids: list[str]) -> list[str]:
     """Return the `pr_state` of each PR of `ids`, at most `STATE_BATCH` node ids."""
     nodes = client.run(STATES, ids=ids)["nodes"]
@@ -633,7 +688,7 @@ query($id: ID!) {
 )
 
 
-def _is_app(actor: dict | None, viewer: str) -> bool:
+def is_app(actor: dict | None, viewer: str) -> bool:
     """True if the actor of an event is the app whose login is `viewer`."""
     # An event names an app without the suffix.
     app = {"__typename": "Bot", "login": viewer.removesuffix("[bot]")}
@@ -643,7 +698,7 @@ def _is_app(actor: dict | None, viewer: str) -> bool:
 def own_labels(pr: dict, viewer: str) -> set[str]:
     """Return the labels of a PR with the `LABEL_EVENTS` that the app `viewer` added last."""
     last = {e["label"]["name"]: e["actor"] for e in pr["labeled"]["nodes"] if e}
-    return {name for name, actor in last.items() if _is_app(actor, viewer)}
+    return {name for name, actor in last.items() if is_app(actor, viewer)}
 
 
 def removed_labels(pr: dict, viewer: str) -> list[dict]:
@@ -653,7 +708,7 @@ def removed_labels(pr: dict, viewer: str) -> list[dict]:
     return [
         {"name": name, "at": e["createdAt"]}
         for name, e in last.items()
-        if not _is_app(e["actor"], viewer)
+        if not is_app(e["actor"], viewer)
     ]
 
 
