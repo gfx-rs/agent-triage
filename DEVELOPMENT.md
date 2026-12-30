@@ -112,7 +112,7 @@ Paths are in `packages/triage/src/triage/`, unless they start with `packages/`.
 
 | Task                                              | Code                                                                          |
 | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| When a run is due, the run limits, the loops      | `store.run_state`, `daemon.py`, `service.py`                                  |
+| When a run is due, the run limits, the loops      | `store.run_state`, `run_queue.py`, `daemon.py`, `service.py`                  |
 | What the model gets                               | `document.py` (the input), `classify.system_prompt`                           |
 | What the model returns                            | `output.py` (schema and validation), `classify.py` (labels)                   |
 | The `claude` process and the sandbox of the tools | `claude.py`, `sandbox.py`                                                     |

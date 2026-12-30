@@ -14,14 +14,12 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import activity, assigner, classify, claude, docs, facts, github, store, usage
+from . import activity, assigner, classify, claude, docs, facts, github, run_queue, store, usage
 from .config import DOCS_RETRY, MAX_CONCURRENT_RUNS, Config
 
 log = logging.getLogger(__name__)
 
 
-# The run order of the triggers. A `manual` run of the daemon comes from a `request` row.
-TRIGGER_RANK = {"manual": 0, "first": 1, "retry": 2, "head": 3, "prompt": 4}
 # The age of the last usage read at which the daemon reads it again before a run.
 USAGE_REREAD = timedelta(seconds=30)
 # The longest time in seconds that `make_runs` blocks. Python runs the handler of a SIGINT that a
@@ -102,36 +100,6 @@ def usage_reader(db: sqlite3.Connection) -> Callable[[bool], None]:
     return read
 
 
-def due(
-    db: sqlite3.Connection, cfg: Config, now: datetime, prompt: bool = True
-) -> list[tuple[sqlite3.Row, str]]:
-    """Return each PR that is due for a run, with the trigger, in run order.
-
-    A PR with a `request` row and no `running` run is due for a `manual` run. The order is by
-    trigger (`TRIGGER_RANK`), then by request time for `manual` and by ready time for the others,
-    oldest first. If nothing else is due and nothing holds them (`store.prompt_hold`), the result is
-    the next one of the `prompt` runs, or nothing if `prompt` is false.
-    """
-    requests = store.requests(db)
-    hours = assigner.settings(db)["retriage_hours"]
-    all_runs = store.open_runs(db)
-    out, old = [], []
-    for pr in store.open_prs(db, cfg):
-        key = (pr["repo"], pr["number"])
-        runs = all_runs[key]
-        trigger = store.run_state(pr, runs, cfg, hours, now)[0]
-        if key in requests and not any(r["status"] == "running" for r in runs):
-            out.append((pr, "manual", requests[key]["at"]))
-        elif trigger == "prompt":
-            old.append(pr)
-        elif trigger:
-            out.append((pr, trigger, pr["ready_at"]))
-    if prompt and old and not out and not store.prompt_hold(db, now):
-        return [(assigner.first_for_prompt(db, cfg, old, now), "prompt")]
-    out.sort(key=lambda d: (TRIGGER_RANK[d[1]], d[2], d[0]["repo"], d[0]["number"]))
-    return [(pr, trigger) for pr, trigger, _ in out]
-
-
 def can_go_on(db: sqlite3.Connection, cfg: Config) -> bool:
     """True if the next loop can make a run at once: a run is due that nothing holds, and the last
     run was `ok` and of another PR. The runs of an outage count for no limit, and a PR whose facts
@@ -141,7 +109,7 @@ def can_go_on(db: sqlite3.Connection, cfg: Config) -> bool:
     last = db.execute("SELECT repo, number, status FROM run ORDER BY id DESC LIMIT 1").fetchone()
     if last is None or last["status"] != "ok" or store.prompt_hold(db, now):
         return False
-    todo = due(db, cfg, now)
+    todo = run_queue.due(db, cfg, now)
     return bool(todo) and (todo[0][0]["repo"], todo[0][0]["number"]) != tuple(last)[:2]
 
 
@@ -254,7 +222,7 @@ def make_runs(
     started, errors, running = [], [], set()
     # The hand-out index of each run, so that errors come in hand-out order.
     order = {}
-    todo = due(db, cfg, store.now())
+    todo = run_queue.due(db, cfg, store.now())
     _log_header(db, cfg, todo, max_runs)
     activity.step("Model runs", len(todo))
     start = time.monotonic()
@@ -283,7 +251,7 @@ def make_runs(
         had_run = {v[:2] for v in handed.values()}
         busy = {handed[f][:2] for f in running}
         prompt = all(v[3] != "prompt" for v in handed.values())
-        for pr, trigger in due(db, cfg, store.now(), prompt):
+        for pr, trigger in run_queue.due(db, cfg, store.now(), prompt):
             if (pr["repo"], pr["number"]) not in (busy if trigger == "manual" else had_run):
                 return pr, trigger
         return None
@@ -357,7 +325,7 @@ def _log_header(db: sqlite3.Connection, cfg: Config, todo: list, max_runs: int |
     global _held
     now = store.now()
     triggers = Counter(trigger for _, trigger in todo)
-    due_text = ", ".join(f"{triggers[t]} {t}" for t in TRIGGER_RANK if triggers[t])
+    due_text = ", ".join(f"{triggers[t]} {t}" for t in run_queue.TRIGGER_RANK if triggers[t])
     text = f"{store.count(len(todo), 'run')} due ({due_text})" if todo else "no run due"
     if todo and max_runs is not None and max_runs < len(todo):
         text += f", at most {max_runs} in this poll"

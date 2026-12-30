@@ -10,7 +10,19 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import NOW, SLUG, add_pr, add_run, add_usage, set_writes
-from triage import activity, assigner, classify, claude, daemon, docs, facts, github, store, usage
+from triage import (
+    activity,
+    assigner,
+    classify,
+    claude,
+    daemon,
+    docs,
+    facts,
+    github,
+    run_queue,
+    store,
+    usage,
+)
 from triage.config import Repo, Tag
 from triage_mcp.github import GraphQLError, RateLimited
 
@@ -79,10 +91,10 @@ def test_due_order(cfg, db):
     add_run(db, 4, status="failed")
     # By trigger, then by ready time: a retry waits for each first run, also of a newer PR. A
     # repository that is not in the config gets no run.
-    due = [(pr["number"], trigger) for pr, trigger in daemon.due(db, cfg, NOW)]
+    due = [(pr["number"], trigger) for pr, trigger in run_queue.due(db, cfg, NOW)]
     assert due == [(2, "first"), (1, "first"), (4, "retry"), (3, "head")]
     assigner.set_settings(db, {"retriage_hours": 49}, "test")
-    assert 3 not in [pr["number"] for pr, _ in daemon.due(db, cfg, NOW)]
+    assert 3 not in [pr["number"] for pr, _ in run_queue.due(db, cfg, NOW)]
 
 
 def request(db, number, at):
@@ -104,7 +116,7 @@ def test_requested_runs_go_first(cfg, db):
     request(db, 2, "2026-12-17T02:00:00Z")
     request(db, 3, "2026-12-17T01:00:00Z")
     request(db, 4, "2026-12-17T00:00:00Z")
-    due = [(pr["number"], trigger) for pr, trigger in daemon.due(db, cfg, NOW)]
+    due = [(pr["number"], trigger) for pr, trigger in run_queue.due(db, cfg, NOW)]
     assert due == [(3, "manual"), (2, "manual"), (1, "first")]
 
 
@@ -135,7 +147,7 @@ def test_the_order_of_the_prompt_runs(cfg, db, fakes):
     reviewed(db, 6, version=1)
     reviewed(db, 7, pr={"draft": 1})
     order = []
-    while found := daemon.due(db, cfg, NOW):
+    while found := run_queue.due(db, cfg, NOW):
         [(pr, trigger)] = found
         assert trigger == "prompt"
         order.append(pr["number"])
@@ -150,7 +162,7 @@ def test_a_prompt_run_waits_for_each_other_run(cfg, db, fakes):
     add_pr(db, 3)
     reviewed(db, 4, version=1, head="o" * 40)
     request(db, 2, store.ts(NOW))
-    due = [(pr["number"], trigger) for pr, trigger in daemon.due(db, cfg, NOW)]
+    due = [(pr["number"], trigger) for pr, trigger in run_queue.due(db, cfg, NOW)]
     assert due == [(2, "manual"), (3, "first"), (4, "head")]
     fakes.fail = {3}
     # A failed run waits for the next poll as a `retry`, so no `prompt` run starts in this one.
@@ -204,9 +216,9 @@ def test_the_backlog_goes_on_with_no_sleep(cfg, db, monkeypatch, fakes):
     # A PR that is due again after its `ok` run waits for the sleep.
     assigner.set_settings(db, {"prompt_paused": 0}, "alice")
     assert daemon.can_go_on(db, cfg)
-    last = daemon.due(db, cfg, NOW)[0][0]["number"]
+    last = run_queue.due(db, cfg, NOW)[0][0]["number"]
     add_run(db, last, prompt_version=0, output='{"type": {"value": "bug"}}')
-    assert daemon.due(db, cfg, NOW) and not daemon.can_go_on(db, cfg)
+    assert run_queue.due(db, cfg, NOW) and not daemon.can_go_on(db, cfg)
 
 
 def test_a_failed_prompt_run(cfg, db, fakes):
@@ -223,10 +235,10 @@ def test_a_failed_prompt_run(cfg, db, fakes):
     db.execute("DELETE FROM run WHERE id > ?", (review + 1,))
     for setting, value in (("prompt_paused", 1), ("prompt_runs_per_day", 1)):
         assigner.set_settings(db, {"prompt_paused": 0, setting: value}, "test")
-        assert daemon.due(db, cfg, NOW) == [], setting
+        assert run_queue.due(db, cfg, NOW) == [], setting
     # A push gives the normal run of a new head.
     db.execute("UPDATE pr SET head_sha = 'new'")
-    assert [t for _, t in daemon.due(db, cfg, NOW)] == ["head"]
+    assert [t for _, t in run_queue.due(db, cfg, NOW)] == ["head"]
 
 
 def test_the_limit_of_the_prompt_runs(cfg, db, fakes):
@@ -249,7 +261,7 @@ def test_the_limit_of_the_prompt_runs(cfg, db, fakes):
     assert len(fakes.runs) == 1
     held = store.day_runs(db, NOW, prompt=True)
     assert held["held"] and held["until"] == store.ts(NOW + timedelta(seconds=1))
-    assert daemon.due(db, cfg, store.parse(held["until"]))
+    assert run_queue.due(db, cfg, store.parse(held["until"]))
 
 
 @pytest.mark.parametrize("change", ["pause", "session", "nothing"])
@@ -305,7 +317,7 @@ def test_a_stop_keeps_the_request_of_the_run(cfg, db, fakes):
     with pytest.raises(claude.Stopped):
         daemon.make_runs(db, cfg, None, "t", OFF, None)
     # The next start makes the run.
-    assert [(pr["number"], t) for pr, t in daemon.due(db, cfg, NOW)] == [(1, "manual")]
+    assert [(pr["number"], t) for pr, t in run_queue.due(db, cfg, NOW)] == [(1, "manual")]
 
 
 def test_a_poll_deletes_the_requests_of_prs_that_are_not_open(cfg, db, fakes):
@@ -540,7 +552,7 @@ def test_a_pr_that_breaks_the_cli_waits_after_max_failures(cfg, db, fakes):
     assert [r[0] for r in fakes.runs] == [1] * cfg.max_failures + [2]
     # After `FAILURE_HOURS`, #1 is due again.
     later = NOW + timedelta(hours=store.FAILURE_HOURS)
-    assert [(pr["number"], t) for pr, t in daemon.due(db, cfg, later)] == [
+    assert [(pr["number"], t) for pr, t in run_queue.due(db, cfg, later)] == [
         (1, "retry"),
         (2, "retry"),
     ]
@@ -1102,7 +1114,7 @@ def test_a_due_first_run_does_not_hold_the_dispatches(cfg, db, fakes, monkeypatc
 
     with pytest.raises(Stop):
         daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
-    assert daemon.due(db, cfg, NOW)[0][1] == "first"
+    assert run_queue.due(db, cfg, NOW)[0][1] == "first"
     assert calls == ["dispatches"]
 
 
@@ -1127,7 +1139,7 @@ def test_daemon_sleeps_when_the_runs_a_day_hold_the_next_run(cfg, db, fakes, mon
     with pytest.raises(Stop):
         daemon.daemon(db, cfg, None, "t", OFF, wake(sleep), threading.Event())
     assert fakes.runs == [(1, "first"), (2, "first")]
-    assert (3, "first") in [(pr["number"], t) for pr, t in daemon.due(db, cfg, NOW)]
+    assert (3, "first") in [(pr["number"], t) for pr, t in run_queue.due(db, cfg, NOW)]
 
 
 def test_each_run_handed_out_is_a_check_in(cfg, db, fakes, monkeypatch):
