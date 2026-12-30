@@ -94,7 +94,7 @@ def markdown(finding: dict, repos: Collection[str] = ()) -> str:
 def comment(finding: dict, text: str | None, repos: Collection[str] = ()) -> str:
     """Return the comment of a finding: `text`, or its `markdown` if that is None, and the
     footer."""
-    parts = ["Blocking" if finding["blocking"] else "Minor"]
+    parts = [severity(finding["blocking"]).capitalize()]
     if sure := finding.get("confidence"):
         parts.append(f"{sure.capitalize()} confidence")
     text = markdown(finding, repos) if text is None else text
@@ -115,14 +115,45 @@ def in_body(finding: dict, text: str | None, href: str | None, repos: Collection
     return f"{place}\n\n{body}"
 
 
+def severity(blocking: bool) -> str:
+    """Return the word for a finding on GitHub. "Blocking" reads as an order there."""
+    return "major" if blocking else "minor"
+
+
+def next_look(hours: int, automatic: bool, page: str, choice: str) -> str:
+    """Return what the author can expect after a push. `hours` is `retriage_hours`, `automatic` is
+    whether the bot posts new findings by itself, `page` is the URL of the PR, and `choice` that of
+    the page on which its author can change `automatic`."""
+    look = (
+        f"After you push, I'll take another look, at most once every {store.count(hours, 'hour')}."
+        " I'll hide the comments you've fixed"
+    )
+    if automatic:
+        return f"{look} and post anything new I find here."
+    return (
+        f"{look}. Anything new I find goes on [the triage page]({page}), and a person decides if it"
+        " gets posted here. If you'd rather have me post it right away, you can"
+        f" [turn on automatic reviews]({choice})."
+    )
+
+
 def review_text(
-    run: sqlite3.Row, count: int, texts: dict[int, str], who: str, base_url: str
+    run: sqlite3.Row,
+    blocking: dict[int, bool],
+    texts: dict[int, str],
+    who: str,
+    after: str,
+    base_url: str,
+    again: bool,
 ) -> tuple[str, list[int]]:
-    """Return the text of a review with `count` findings: what it is, the findings `texts` with no
-    place in the diff, by their index, and who posted it. Return too the indexes of the findings
-    that do not fit in it."""
-    # The room for the first part.
-    size = 500 + len(base_url) + len(who)
+    """Return the text of a review, and the indexes of the findings that do not fit in it.
+
+    `blocking` has each finding of the review, by its index, and `texts` those with no place in the
+    diff. `after` is the `next_look`, and `who` says who posted the review. The text is shorter if
+    the PR has a review of the bot already (`again`).
+    """
+    # The room for the text around the findings.
+    size = 1000 + len(base_url) + len(who) + len(after)
     parts, left = [], []
     for n, text in texts.items():
         if size + len(text) + len(SEPARATOR) > REVIEW_CAP:
@@ -130,12 +161,29 @@ def review_text(
             continue
         size += len(text) + len(SEPARATOR)
         parts.append(text)
-    count -= len(left)
-    first = f"AI review of {run['head_sha'][:10]}: {store.count(count, 'finding')}."
-    first += f" [Full review]({base_url}/run/{run['id']})"
+    words = [severity(b) for n, b in blocking.items() if n not in left]
+    one, more = len(words) == 1, "more " if again else ""
+    if len(set(words)) == 1:
+        found = f"{len(words)} {more}{words[0]} thing{'' if one else 's'}"
+    else:
+        counts = f"{words.count('major')} major, {words.count('minor')} minor"
+        found = f"{len(words)} {more}things: {counts}"
+    hello = "it's the wgpu review bot again" if again else "I'm the wgpu review bot"
+    first = f"**\N{ROBOT FACE} Beep boop, {hello}! I found {found}.**"
+    if not again:
+        what = (
+            "Fix it if it makes sense to you. If it's wrong"
+            if one
+            else "Fix the ones that make sense to you. If one's wrong"
+        )
+        first += (
+            f"\n\n{what} or not worth it, just say so and move on. A maintainer will still review"
+            f" this and has the final say.\n\n{after}"
+        )
+    last = f"AI review of {run['head_sha'][:10]}, {who} · [Full review]({base_url}/run/{run['id']})"
     if left:
-        first += f" with {len(left)} more"
-    return SEPARATOR.join([first, *parts, who]), left
+        last += f" with {len(left)} more"
+    return SEPARATOR.join([first, *parts]) + f"\n\n<sub>{last}</sub>", left
 
 
 def is_public(run: sqlite3.Row | None) -> bool:

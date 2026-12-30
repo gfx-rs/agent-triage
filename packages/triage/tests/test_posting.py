@@ -112,7 +112,7 @@ def test_the_comment_of_a_finding():
     f = finding("`a` *fails*", suggestion="let s = `x`;\n```\n", start_line=1)
     text = "**`a` \\*fails\\***\n\nIt fails.\n\n````suggestion\nlet s = `x`;\n```\n````"
     assert posting.markdown(f) == text
-    footer = "\n\n<sub>Blocking · High confidence</sub>"
+    footer = "\n\n<sub>Major · High confidence</sub>"
     assert posting.comment(f, None) == text + footer
     # A maintainer writes what they want, but the footer stays.
     assert posting.comment(f, "@bob <b>") == "@bob <b>" + footer
@@ -121,7 +121,7 @@ def test_the_comment_of_a_finding():
     assert posting.comment(minor, None) == text
     # A finding of an old run.
     old = {k: finding()[k] for k in ("path", "line", "title", "text", "blocking")}
-    assert posting.comment(old, None) == "**Lost**\n\nIt fails.\n\n<sub>Blocking</sub>"
+    assert posting.comment(old, None) == "**Lost**\n\nIt fails.\n\n<sub>Major</sub>"
 
 
 def test_a_finding_in_the_text_of_the_review():
@@ -385,7 +385,7 @@ def test_a_post_is_one_review_with_a_comment_for_each_finding_in_the_diff(db, hu
     [sent] = hub.sent
     assert (sent["event"], sent["commit_id"]) == ("COMMENT", hub.commits["head"])
     one, two = sent["comments"]
-    assert one.pop("body") == "Mine\n\n<sub>Blocking · High confidence</sub>"
+    assert one.pop("body") == "Mine\n\n<sub>Major · High confidence</sub>"
     assert one == {"path": "a.rs", "line": 2, "side": "RIGHT"}
     assert "```suggestion\nx\n```" in two.pop("body")
     assert two == {
@@ -395,11 +395,14 @@ def test_a_post_is_one_review_with_a_comment_for_each_finding_in_the_diff(db, hu
         "start_line": 1,
         "start_side": "RIGHT",
     }
-    first, *others, who = sent["body"].split(posting.SEPARATOR)
+    first, *others = sent["body"].split(posting.SEPARATOR)
     sha = hub.commits["head"]
+    assert first.startswith(
+        "**🤖 Beep boop, I'm the wgpu review bot! I found 6 major things.**\n\n"
+    )
     link = f"[Full review](https://triage.test/run/{run})"
-    assert first == f"AI review of {sha[:10]}: 6 findings. {link}"
-    assert who == "Edited and posted by eve."
+    who = f"\n\n<sub>AI review of {sha[:10]}, edited and posted by eve · {link}</sub>"
+    assert others[-1].endswith(who)
     places = [x.partition("\n")[0] for x in others]
     blob = f"https://github.com/{SLUG}/blob/{sha}"
     assert places == [
@@ -422,8 +425,45 @@ def test_an_automatic_post_names_no_person(db, hub):
     assigner.set_settings(db, {"auto_reviews": 1}, "eve")
     ended(db, review(db, finding(), **hub.commits))
     hub.push()
-    link = "[Turn it off](https://triage.test/contributor/alice)"
-    assert hub.sent[0]["body"].endswith(f"---\n\nPosted automatically. {link}")
+    link = "[turn it off](https://triage.test/contributor/alice)"
+    body = hub.sent[0]["body"]
+    assert f", posted automatically ({link}) · [Full review]" in body
+    assert "at most once every 24 hours. " in body and "post anything new I find here." in body
+
+
+def test_the_text_of_a_review():
+    def text(*blocking: bool, automatic: bool = False, again: bool = False) -> str:
+        after = posting.next_look(1, automatic, "https://e.x/pr", "https://e.x/me")
+        found = dict(enumerate(blocking))
+        run = {"id": 7, "head_sha": "0123456789abc"}
+        return posting.review_text(run, found, {}, "posted by eve", after, "https://e.x", again)[0]
+
+    last = "<sub>AI review of 0123456789, posted by eve · [Full review](https://e.x/run/7)</sub>"
+    assert text(True, False, False) == (
+        "**🤖 Beep boop, I'm the wgpu review bot! I found 3 things: 1 major, 2 minor.**\n\n"
+        "Fix the ones that make sense to you. If one's wrong or not worth it, just say so and move"
+        " on. A maintainer will still review this and has the final say.\n\n"
+        "After you push, I'll take another look, at most once every 1 hour. I'll hide the comments"
+        " you've fixed. Anything new I find goes on [the triage page](https://e.x/pr), and a person"
+        " decides if it gets posted here. If you'd rather have me post it right away, you can"
+        " [turn on automatic reviews](https://e.x/me).\n\n"
+        f"{last}"
+    )
+    one = text(True, automatic=True)
+    assert "I found 1 major thing.**\n\nFix it if it makes sense to you. If it's wrong or" in one
+    assert "turn on" not in one
+    hello = "**🤖 Beep boop, it's the wgpu review bot again! I found"
+    assert text(False, False, again=True) == f"{hello} 2 more minor things.**\n\n{last}"
+    assert text(False, True, again=True).startswith(f"{hello} 2 more things: 1 major, 1 minor.**")
+
+
+def test_a_second_review_is_short(db, hub):
+    run = review(db, finding("one"), finding("two", line=3), **hub.commits)
+    press(db, run, {0: None})
+    hub.push()
+    press(db, run, {1: None})
+    hub.push()
+    assert ["bot again! I found 1 more major thing" in x["body"] for x in hub.sent] == [False, True]
 
 
 def test_lines_that_github_refuses_go_in_the_text(db, hub, caplog):
@@ -542,8 +582,8 @@ def test_a_review_has_the_findings_that_fit(db, hub):
     [sent] = hub.sent
     count = sent["body"].count("**\n\nxxx")
     assert 25 < count < 40 and len(sent["body"]) <= 65_536
-    link = f"[Full review](https://triage.test/run/{run}) with {40 - count} more\n"
-    assert f": {count} findings. {link}" in sent["body"]
+    link = f"[Full review](https://triage.test/run/{run}) with {40 - count} more</sub>"
+    assert f"I found {count} major things." in sent["body"] and sent["body"].endswith(link)
     # The others can go out in another post.
     assert len(posted(db)) == count
     press(db, run, dict.fromkeys(range(count, 40)))

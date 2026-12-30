@@ -332,7 +332,12 @@ with its suggestion as a GitHub suggestion. With no suggestion, only the last li
 and the comment starts at the hunk. The others go in the text of the review, each with a link to its
 code. If GitHub refuses the review (422), all go in the text of a second try, which names no commit.
 Findings that do not fit in the text are left out: the review gives their count, and a later post can
-have them. The severity and the confidence are the footer of each finding.
+have them. The severity and the confidence are the footer of each finding. The severity is "Major" there, not
+"Blocking": only a maintainer decides what blocks a PR.
+
+The text of the first review says what the author can do with the findings, and what comes after a
+push: `retriage_hours`, and whether the bot posts new findings by itself. A later review has only the
+counts and the last line.
 
 Just before it sends a post, the push reads the PR again. If the post does not fit any more, an
 automatic one is deleted, so that the next run can post its findings, and one of a person fails. The

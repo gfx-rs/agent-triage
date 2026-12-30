@@ -50,7 +50,10 @@ to 1 under **Service**, then **Settings**.
   off or the default. With it, the bot posts the findings of each new review that are not on the PR
   yet, but not those of a review for the **Prompt backlog**. The default is **Automatic by default** in the settings of the tool: off at the start.
 - A comment is on the lines of the finding, with a suggested change if Claude has one. The end of it
-  says **Blocking** or **Minor**, and the confidence.
+  says **Major** or **Minor**, and the confidence. Major is **Blocking** on this site: on GitHub, no
+  finding of the bot blocks a PR.
+- The first review on a PR tells the author what to do with the findings, and when the next review by
+  Claude comes: after a push, at most once every 24 hours.
 - When a later review by Claude says that a finding is fixed or was wrong, the bot hides its comment
   as resolved.
 - A review of the bot never approves a PR or requests changes, and does not count as a review of a

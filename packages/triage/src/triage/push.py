@@ -134,11 +134,16 @@ def _post(db, cfg: Config, client: github.Client, writer: github.Writer, post: s
     texts = dict(tuple(r) for r in db.execute(query, (post["id"],)))
     findings, repos = store.loads(run["output"])["findings"], [r.slug for r in cfg.repos]
     base_url = cfg.web.base_url.rstrip("/")
+    choice = f"{base_url}/contributor/{quote(pr['author'])}"
     if post["actor"] is None:
-        who = f"Posted automatically. [Turn it off]({base_url}/contributor/{quote(pr['author'])})"
+        who = f"posted automatically ([turn it off]({choice}))"
     else:
         edited = any(text is not None for text in texts.values())
-        who = f"{'Edited and posted' if edited else 'Posted'} by {post['actor']}."
+        who = f"{'edited and posted' if edited else 'posted'} by {post['actor']}"
+    hours, on = assigner.settings(db)["retriage_hours"], posting.automatic(db, pr)
+    after = posting.next_look(hours, on, f"{base_url}/pr/{repo}/{number}", choice)
+    query = "SELECT 1 FROM post WHERE repo = ? AND number = ? AND status = 'posted'"
+    again = db.execute(query, (repo, number)).fetchone() is not None
     patches = _patches(cfg, repo, run["id"], db)
 
     def send(inline: dict[int, tuple[int, int]], head: str | None) -> tuple[dict | None, list[int]]:
@@ -153,7 +158,8 @@ def _post(db, cfg: Config, client: github.Client, writer: github.Writer, post: s
             for n, text in texts.items()
             if n not in inline
         }
-        body, left = posting.review_text(run, len(texts), others, who, base_url)
+        blocking = {n: findings[n]["blocking"] for n in texts}
+        body, left = posting.review_text(run, blocking, others, who, after, base_url, again)
         return writer.post_review(db, repo, number, head, body, comments), left
 
     def end(status: str, error: str | None = None) -> None:
