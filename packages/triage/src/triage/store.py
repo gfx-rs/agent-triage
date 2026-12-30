@@ -713,7 +713,8 @@ def run_state(
     ok = [r for r in runs if r["status"] == "ok"]
     if not ok:
         if any(r["status"] == "failed" for r in runs):
-            return "retry", f"the PR has no ok run, and {failed} failed runs on the current head"
+            tries = f", {count(failed, 'failed run')} on the current head" if failed else ""
+            return "retry", f"no review yet{tries}"
         return "first", "the PR has no run"
     # A `prompt` run does not delay the run of a new head.
     last = ([r for r in ok if r["trigger"] != "prompt"] or ok)[-1]

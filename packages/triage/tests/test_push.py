@@ -10,6 +10,7 @@ import pytest
 from conftest import HEAD, NOW, SLUG, add_pr, add_run, output_value
 from triage import activity, assigner, claude, github, push, store
 from triage.config import Reviewer
+from triage.web import views
 
 
 class Hub:
@@ -501,8 +502,11 @@ def add_review(db, number=1, **over) -> None:
 
 def test_a_check_run_follows_the_state_of_the_pr(cfg, db, clock, checks):
     add_pr(db)
-    # Each ready PR with no public result has this line, so it does not tell of a hidden one.
-    assert checks() == [(None, HEAD, "Not classified yet")]
+    queued = "AI review: position 1 in the queue, starts soon"
+    assert checks() == [(None, HEAD, queued)]
+    run = add_run(db, status="running")
+    assert checks() == [(1, HEAD, "AI review in progress")]
+    db.execute("DELETE FROM run WHERE id = ?", (run,))
     add_review(db)
     review = "AI review: no findings"
     assert checks() == [(1, HEAD, f"Waiting for a reviewer · {review}")]
@@ -515,10 +519,27 @@ def test_a_check_run_follows_the_state_of_the_pr(cfg, db, clock, checks):
     assert checks() == [(None, "new", line)]
     facts(db, draft=1)
     draft = "Draft: ready the PR to enter the review queue"
-    assert checks() == [(4, "new", draft)]
+    assert checks() == [(5, "new", draft)]
     facts(db, head_sha="newer")
     assert checks() == [(None, "newer", draft)]
     facts(db, draft=0, state="closed")
+    assert checks() == []
+
+
+def test_the_check_runs_follow_the_run_queue(db, checks):
+    assigner.set_settings(db, {"max_concurrent_runs": 1}, "eve")
+    for n in (1, 2, 3):
+        add_pr(db, n, ready_at=f"2026-12-0{n}T00:00:00Z")
+    line = "AI review: position {} in the queue, starts {}"
+    first = [line.format(1, "soon"), line.format(2, "in about 5 min")]
+    third = line.format(3, "in about 10 min")
+    assert sorted(x[2] for x in checks()) == [*first, third]
+    run = add_run(db, 1, status="running")
+    assert sorted(x[2] for x in checks()) == ["AI review in progress", *first]
+    # The end of a run changes no other line: the next start does.
+    db.execute("DELETE FROM run WHERE id = ?", (run,))
+    add_review(db, 1)
+    assert [x[2] for x in checks()] == ["Waiting for a reviewer · AI review: no findings"]
     assert checks() == []
 
 
@@ -527,7 +548,7 @@ def test_a_check_run_loses_its_text_with_the_public_result(db, checks):
     add_review(db)
     checks()
     add_review(db, injection={"verdict": True, "quote": "q"})
-    assert checks() == [(1, HEAD, "Not classified yet")]
+    assert checks() == [(1, HEAD, views.NO_REVIEW)]
 
 
 def test_an_error_of_a_check_run(cfg, db, checks, caplog):

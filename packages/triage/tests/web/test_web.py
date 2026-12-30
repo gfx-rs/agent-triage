@@ -580,6 +580,7 @@ def test_public_pr_is_an_allowlist(db, cfg):
         "reviewers",
         "phase",
         "classified",
+        "ai_queue",
         "type",
         "impact",
         "category",
@@ -1822,6 +1823,7 @@ def test_index_groups(client, github, db, cfg):
     add_pr(db, 7, state="closed", title="CLOSEDPR")
     add_pr(db, 8, title="ENHANCEMENT", size=0)
     add_run(db, 8, out=output(type={"value": "enhancement", "confidence": "high", "reason": "r"}))
+    assigner.set_settings(db, {"max_concurrent_runs": 1}, "alice")
     body = client.get("/").text
     top, bottom = body.split("<h2>Not classified</h2>")
     # By category, then by weight: 8 has the highest weight.
@@ -1852,15 +1854,18 @@ def test_index_groups(client, github, db, cfg):
     titles = re.findall(r"[A-Z]+PR\b", bottom)
     assert titles == ["DRAFTPR", "OTHERPR", "NEWPR", "FAILEDPR", "INJECTEDPR"]
     assert "(draft)" in bottom and "CLOSEDPR" not in body
-    assert bottom.count('data-label="State" class="nowrap">Not classified</td>') == 5
+    states = re.findall('data-label="State">(.*?)</td>', bottom)
+    # The draft and the PR with an injection verdict have no place.
+    place = "AI review: position {} in the queue, starts {}"
+    places = [(2, "in about 5 min"), (1, "soon"), (3, "in about 10 min")]
+    assert states == ["Not classified", *(place.format(*x) for x in places), "Not classified"]
     assert "run " not in bottom and "first line" not in bottom
     # A maintainer sees the reason and the run.
     log_in(client, github)
     bottom = client.get("/").text.split("<h2>Not classified</h2>")[1]
     for text in [
         "injection verdict",
-        "waiting for a first run",
-        "waiting for a retry",
+        "position 3 in the queue",
         'href="/run/4"',
         'href="/run/5"',
         "first line",
@@ -1930,7 +1935,8 @@ def test_security_flag_is_invisible_on_public_pages(client, db, findings):
 )
 def test_the_status_line_says_whose_turn_it_is(phase, reviewers, line):
     people = [{"login": x, "status": status} for x, status in reviewers]
-    view = {"draft": False, "classified": True, "phase": phase, "reviewers": people}
+    view = {"draft": False, "classified": True, "ai_queue": None, "phase": phase}
+    view["reviewers"] = people
     assert views.status_line(view | {"review": None}) == line
 
 
@@ -1948,7 +1954,33 @@ def test_the_status_line_has_the_result_of_the_review(db, cfg, blocking, minor, 
     add_pr(db, 1)
     found = [finding(blocking=True)] * blocking + [finding(blocking=False)] * minor
     add_run(db, 1, out=output(findings=found), head="old" if outdated else "h")
+    # The run of a new head is not due yet.
+    db.execute("UPDATE run SET started_at = '2026-12-17T00:00:00Z'")
     assert status_lines(db, cfg) == [f"Waiting for a reviewer · {text}"]
+
+
+@pytest.mark.parametrize(
+    ("place", "text"),
+    [
+        ({"running": True, "position": None, "minutes": None}, "AI review in progress"),
+        ({"position": 1, "minutes": 0}, "AI review: position 1 in the queue, starts soon"),
+        ({"minutes": 55}, "AI review: position 2 in the queue, starts in about 55 min"),
+        ({"minutes": 130}, "AI review: position 2 in the queue, starts in about 2 h"),
+        # The limits hold all runs.
+        ({"minutes": None}, "AI review: position 2 in the queue"),
+    ],
+)
+def test_the_status_line_has_the_place_in_the_run_queue(db, cfg, place, text):
+    add_pr(db, 1)
+    place = {"running": False, "position": 2, "trigger": MARK} | place
+    view = views.public_pr(views.find_pr(db, REPO, 1), None, None, cfg, place=place)
+    assert views.status_line(view) == text and MARK not in str(view)
+    classified = view | {"classified": True, "phase": "No reviewer", "review": None}
+    assert views.status_line(classified) == f"Waiting for a reviewer · New {text}"
+    draft = {"draft": 1} | {
+        k: v for k, v in dict(views.find_pr(db, REPO, 1)).items() if k != "draft"
+    }
+    assert views.public_pr(draft, None, None, cfg, place=place)["ai_queue"] is None
 
 
 def status_lines(db, cfg) -> list[str]:
@@ -1958,16 +1990,18 @@ def status_lines(db, cfg) -> list[str]:
 
 
 def test_the_status_line_has_only_public_values(db, cfg):
-    """A PR with an injection verdict has the line of one with no run."""
+    """A PR with an injection verdict has the line of one with too many failed runs."""
     for n in (1, 2, 3):
         add_pr(db, n, draft=int(n == 3))
         add_assignment(db, n, "alice")
     injection = {"verdict": True, "quote": MARK}
     add_run(db, 1, out=output(MARK, injection=injection))
+    for _ in range(cfg.max_failures):
+        add_run(db, 2, status="failed", text=MARK)
     add_run(db, 3, out=output(MARK))
     lines = [
-        "Not classified yet",
-        "Not classified yet",
+        views.NO_REVIEW,
+        views.NO_REVIEW,
         "Draft: ready the PR to enter the review queue",
     ]
     assert sorted(status_lines(db, cfg)) == sorted(lines)
@@ -2003,13 +2037,16 @@ def test_freshness(client, db, cfg):
 
 
 def test_reason_is_invisible_on_public_pages(client, github, db):
-    """PRs of the second group that differ only in private state give the same public pages."""
-    numbers = [101, 202, 303, 404, 505]
+    """PRs of the second group that differ only in private state give the same public pages: those
+    that wait for a run, less their position, and those with no public result."""
+    waiting, hidden = [101, 202, 505], [303, 404]
+    numbers = waiting + hidden
     for n in numbers:
         add_pr(db, n, title="Same title")
     add_run(db, 202, status="failed", text=MARK)
     add_run(db, 303, out=output(MARK, injection={"verdict": True, "quote": "q"}), text=MARK)
-    add_run(db, 404, status="running", text=MARK)
+    for _ in range(3):
+        add_run(db, 404, status="failed", text=MARK)
     db.execute("INSERT INTO request VALUES (?, 505, 'alice', '2026-12-17T00:00:00Z')", (REPO,))
     # A dispatch gave PR 303 before its injection verdict.
     add_assignment(db, 303, "Bob")
@@ -2017,16 +2054,18 @@ def test_reason_is_invisible_on_public_pages(client, github, db):
     def normal(body: str) -> str:
         for n in numbers:
             body = body.replace(str(n), "N")
-        return body
+        body = re.sub(r"position \d in the queue, starts (soon|in about \d+ min)", "place", body)
+        return re.sub(r'"position":\d,"minutes":\d+', "place", body)
 
     def check():
-        pages = {normal(client.get(f"/pr/{REPO}/{n}").text) for n in numbers}
-        assert len(pages) == 1 and MARK not in pages.pop()
-        answers = {normal(client.get(f"/api/pr/{REPO}/{n}").text) for n in numbers}
-        assert len(answers) == 1 and MARK not in answers.pop()
+        for group in (waiting, hidden):
+            pages = {normal(client.get(f"/pr/{REPO}/{n}").text) for n in group}
+            assert len(pages) == 1 and MARK not in pages.pop()
+            answers = {normal(client.get(f"/api/pr/{REPO}/{n}").text) for n in group}
+            assert len(answers) == 1 and MARK not in answers.pop()
         body = client.get("/").text
         rows = re.findall(r"<tr role=\"row\"[^>]*>\n<td.*?</tr>", body, re.S)
-        assert len(rows) == 5 and len({normal(r) for r in rows}) == 1
+        assert len(rows) == 5 and len({normal(r) for r in rows}) == 2
         assert MARK not in body
         # The version of a static file can contain the digits.
         body = re.sub(r"\?v=\w+", "", client.get("/queues").text)
@@ -2046,7 +2085,7 @@ def test_drafts_are_not_classified_on_public_pages(client, db):
     assert one.replace("101", "N") == two.replace("202", "N")
     assert "<h2>Priority" not in one
     body = client.get("/").text
-    assert body.count('data-label="State" class="nowrap">Not classified</td>') == 2
+    assert body.count('data-label="State">Not classified</td>') == 2
 
 
 def test_maintainer_pages(client, github, db):
@@ -3676,6 +3715,49 @@ def test_a_run_that_is_not_public_looks_like_an_unknown_one(client, github, db, 
     assert links == [[f"/run/{last}"], [], [], []]
     log_in(client, github)
     assert client.get(f"/run/{hidden[1]}").status_code == 200
+
+
+def test_the_runs_page_shows_the_run_queue(client, github, db, cfg):
+    log_in(client, github)
+    assert "No PR waits for a run." in client.get("/runs").text
+    assigner.set_settings(db, {"max_concurrent_runs": 1}, "alice")
+    for n in (1, 2, 3):
+        add_pr(db, n, ready_at=f"2026-12-0{n}T00:00:00Z")
+    add_run(db, 1, status="running")
+    assigner.request_run(db, cfg, REPO, 3, "alice", store.now())
+
+    def rows():
+        part = client.get("/runs").text.split('data-live="queue"')[1].split("</section>")[0]
+        found = re.findall(r'<tr role="row">\n(<td.*?)</tr>', part, re.S)
+        return [" ".join(re.sub("<[^>]+>|&nbsp;", " ", x).split()) for x in found]
+
+    assert rows() == [
+        f"1 {NAME}#3 PR 3 manual soon",
+        f"2 {NAME}#2 PR 2 first in about 5 min",
+    ]
+    assigner.set_settings(db, {"max_runs_per_day": 0}, "alice")
+    assert rows() == [f"1 {NAME}#3 PR 3 manual held", f"2 {NAME}#2 PR 2 first held"]
+    assert "Runs held" in client.get("/runs").text
+
+
+@pytest.mark.parametrize(
+    ("pr", "failed", "text"),
+    [
+        ({}, 0, "AI review: position 1 in the queue, starts soon"),
+        ({}, 1, "AI review: position 1 in the queue, starts soon"),
+        ({}, 3, "No AI review: 3 runs failed on the current head"),
+        ({"draft": 1}, 0, "No AI review while the PR is a draft"),
+        ({"state": "closed"}, 0, "No AI review"),
+    ],
+)
+def test_the_pr_page_says_why_there_is_no_review(client, github, db, pr, failed, text):
+    add_pr(db, 1, **pr)
+    for _ in range(failed):
+        add_run(db, 1, status="failed")
+    public = client.get(f"/pr/{REPO}/1").text
+    assert f'<p class="muted">{views.NO_REVIEW if failed == 3 else text}</p>' in public
+    log_in(client, github)
+    assert f'<p class="muted">{text}</p>' in client.get(f"/pr/{REPO}/1").text
 
 
 def test_runs_page(client, github, db):

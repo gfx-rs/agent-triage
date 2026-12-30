@@ -46,7 +46,7 @@ def test_pool_rules(db, cfg, add_pr, add_run, now):
     assert [reason(db, cfg, n, now) for n in range(1, 11)] == [
         "PR is merged",
         "PR is a draft",
-        "no ok run",
+        "no AI review",
         None,
         "reviewed assignment of alice",
         "waits on its author: changes requested by ALICE at 2026-12-12T00:00:00Z",

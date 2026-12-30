@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from conftest import SLUG, add_pr
+from conftest import SLUG, add_pr, add_run
 from triage import (
     activity,
     assigner,
@@ -328,6 +328,15 @@ def test_the_changes_of_a_maintainer_wake_the_loops(cfg, db, watch, monkeypatch)
     assigner.set_order(db, SLUG, "alice", [2, 1], "eve", store.now(), **who)
     assert db.execute("SELECT count(*) FROM audit WHERE kind = 'order'").fetchone()[0] == 1
     watch()
+
+
+def test_a_run_that_starts_or_ends_wakes_the_push(db, watch):
+    watch()
+    run = add_run(db, status="running")
+    watch("push")
+    watch()
+    db.execute("UPDATE run SET status = 'ok' WHERE id = ?", (run,))
+    watch("push")
 
 
 def test_an_error_of_the_database_does_not_end_the_watch(cfg, db, watch, monkeypatch, caplog):

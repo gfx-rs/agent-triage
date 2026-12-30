@@ -1,4 +1,4 @@
-"""The model runs that are due, in run order. See DESIGN.md, "Runs"."""
+"""The model runs that are due, in run order, and the place of each. See DESIGN.md, "Runs"."""
 
 import sqlite3
 from datetime import datetime
@@ -6,8 +6,11 @@ from datetime import datetime
 from . import assigner, store
 from .config import Config
 
-# The run order of the triggers. A `manual` run of the daemon comes from a `request` row.
-TRIGGER_RANK = {"manual": 0, "first": 1, "retry": 2, "head": 3, "prompt": 4}
+# The run order of the triggers. A `manual` run of the daemon comes from a `request` row. A `retry`
+# comes after the others, as a poll does not try a failed PR again.
+TRIGGER_RANK = {"manual": 0, "first": 1, "head": 2, "retry": 3, "prompt": 4}
+# The minutes of a run in the estimate of a start: about the mean of the runs on the server.
+RUN_MINUTES = 5
 
 
 def due(
@@ -38,3 +41,30 @@ def due(
         return [(assigner.first_for_prompt(db, cfg, old, now), "prompt")]
     out.sort(key=lambda d: (TRIGGER_RANK[d[1]], d[2], d[0]["repo"], d[0]["number"]))
     return [(pr, trigger) for pr, trigger, _ in out]
+
+
+def places(db: sqlite3.Connection, cfg: Config, now: datetime) -> dict[tuple[str, int], dict]:
+    """The place of each PR that has a `running` run or is `due`, by `(repo, number)`, in run order.
+
+    A `prompt` run has a place only while it runs. `position` starts at 1, and is None for a running
+    run. `minutes` is the time to the start if each run takes `RUN_MINUTES`, or None if the usage
+    limits or the runs a day hold the run. It has no part of the clock or of the runs in progress,
+    so it changes only with the position.
+    """
+    out = {
+        tuple(r): {"running": True, "position": None, "minutes": None}
+        for r in db.execute("SELECT repo, number FROM run WHERE status = 'running'")
+    }
+    at_once = int(assigner.settings(db)["max_concurrent_runs"])
+    day = store.day_runs(db, now)
+    left = 0 if store.usage_holds(db, now) else day["limit"] - day["count"]
+    todo = [x for x in due(db, cfg, now, prompt=False) if (x[0]["repo"], x[0]["number"]) not in out]
+    for i, (pr, trigger) in enumerate(todo):
+        out[pr["repo"], pr["number"]] = {
+            "running": False,
+            "position": i + 1,
+            "minutes": i // at_once * RUN_MINUTES if i < left else None,
+            "trigger": trigger,
+            "title": pr["title"],
+        }
+    return out

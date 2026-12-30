@@ -61,9 +61,9 @@
 {{ pr_cells(p.repo, p.number, p.title, p.author, p.author_class, x.size, x.added, x.removed, draft=p.draft) }}
 {% if maintainer %}{% set r = reasons[(p.repo, p.number)] %}
 <td role="cell" data-label="State">{{ r.text }}{% if r.run %} <span class="muted">({{ run_link(r.run.id) }})</span>{% if r.run.status == "failed" %}<div class="muted">{{ error_text(r.run.error) }}</div>{% endif %}{% endif %}{{ review_avatars(p) }}</td>
-<td role="cell" data-label="Run">{% if r.text != "running" %}{{ run_request(p.repo, p.number, requests.get((p.repo, p.number))) }}{% endif %}</td>
+<td role="cell" data-label="Run">{% if not r.running %}{{ run_request(p.repo, p.number, requests.get((p.repo, p.number))) }}{% endif %}</td>
 {% else %}
-<td role="cell" data-label="State" class="nowrap">Not classified{{ review_avatars(p) }}</td>
+<td role="cell" data-label="State">{{ queue_text(p.ai_queue) or "Not classified" }}{{ review_avatars(p) }}</td>
 {% endif %}
 </tr>
 {% endfor %}

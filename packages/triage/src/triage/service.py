@@ -156,12 +156,15 @@ def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) ->
 
     Publish the activity. Each change in the web UI has an `audit` row: set `wake_push` for a new
     row, but not for an order, which changes no assignment, and `wake` for a request of a run and
-    for a change of one of `RUN_SETTINGS` or of the pause of the prompt backlog.
+    for a change of one of `RUN_SETTINGS` or of the pause of the prompt backlog. The start or
+    the end of a run moves the run queue, which the check runs show: set `wake_push`.
     """
     with contextlib.closing(store.connect(store.path(cfg))) as db:
         last = db.execute("SELECT coalesce(max(id), 0) FROM audit").fetchone()[0]
         shown, wait = None, WATCH_SECONDS
         runs = (*RUN_SETTINGS, "prompt_paused")
+        state = "SELECT max(id), count(*) FILTER (WHERE status = 'running') FROM run"
+        known = tuple(db.execute(state).fetchone())
         while not claude.STOP.wait(wait):
             try:
                 shown = activity.publish(db, shown)
@@ -172,6 +175,9 @@ def run_watch(cfg: Config, wake: threading.Event, wake_push: threading.Event) ->
                         wake_push.set()
                     if row["kind"] == "request" or row["subject"] in runs:
                         wake.set()
+                if (seen := tuple(db.execute(state).fetchone())) != known:
+                    known = seen
+                    wake_push.set()
                 wait = WATCH_SECONDS
             except Exception:
                 log.exception("the watch of the database failed")

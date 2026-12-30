@@ -251,8 +251,12 @@ def test_classification_prefers_the_current_head(db):
         # The backlog is in scope: an old PR gets a first run too.
         ({"ready_at": "2020-01-01T00:00:00Z"}, [], ("first", "the PR has no run")),
         ({}, [], ("first", "the PR has no run")),
-        ({}, [{"status": "failed", "head": "o" * 40}], ("retry", "the PR has no ok run")),
-        ({}, [{"status": "failed"}] * 2, ("retry", "the PR has no ok run, and 2 failed")),
+        ({}, [{"status": "failed", "head": "o" * 40}], ("retry", "no review yet")),
+        (
+            {},
+            [{"status": "failed"}] * 2,
+            ("retry", "no review yet, 2 failed runs on the current head"),
+        ),
         ({}, [{"status": "failed"}] * 3, (None, "3 runs failed on the current head")),
         # Interrupted runs and failures of the CLI count for `FAILURE_HOURS` after their start.
         (
@@ -269,7 +273,7 @@ def test_classification_prefers_the_current_head(db):
                 ],
                 {"status": "failed", "error": "z", "started": NOW - timedelta(days=30)},
             ],
-            ("retry", "the PR has no ok run, and 1 failed"),
+            ("retry", "no review yet, 1 failed run on the current head"),
         ),
         ({}, [{"status": "running"}], (None, "run 1 is running")),
         ({}, [{}], (None, "run 1 classified the current head")),

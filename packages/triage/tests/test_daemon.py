@@ -89,12 +89,28 @@ def test_due_order(cfg, db):
     add_pr(db, 6, repo="o/other")
     add_run(db, 3, head="o" * 40, started=NOW - timedelta(days=2))
     add_run(db, 4, status="failed")
-    # By trigger, then by ready time: a retry waits for each first run, also of a newer PR. A
+    # By trigger, then by ready time: a retry waits for each other run, also of a newer PR. A
     # repository that is not in the config gets no run.
     due = [(pr["number"], trigger) for pr, trigger in run_queue.due(db, cfg, NOW)]
-    assert due == [(2, "first"), (1, "first"), (4, "retry"), (3, "head")]
+    assert due == [(2, "first"), (1, "first"), (3, "head"), (4, "retry")]
     assigner.set_settings(db, {"retriage_hours": 49}, "test")
     assert 3 not in [pr["number"] for pr, _ in run_queue.due(db, cfg, NOW)]
+
+
+def test_the_places_are_in_the_order_of_the_runs(cfg, db, fakes):
+    for n in (1, 2, 3):
+        add_pr(db, n, ready_at=f"2026-12-0{n}T00:00:00Z")
+    add_run(db, 2, head="old", started=NOW - timedelta(days=2))
+    # Each run fails. A poll does not try a PR again.
+    firsts = []
+
+    def hook(number):
+        with contextlib.closing(store.connect(store.path(cfg))) as other:
+            firsts.append(next(iter(run_queue.places(other, cfg, NOW)))[1])
+
+    fakes.hook = hook
+    daemon.make_runs(db, cfg, None, "t", OFF, None)
+    assert firsts == [n for n, _ in fakes.runs] == [1, 3, 2]
 
 
 def request(db, number, at):
@@ -924,24 +940,6 @@ def test_a_wake_ends_the_sleep(cfg, db, fakes):
     # The assigner sync wakes the push.
     assert wake_push.is_set()
     assert db.execute("SELECT step FROM daemon").fetchone()[0] == "stopped"
-
-
-def test_the_next_run_wakes_the_push_for_the_last_one(cfg, db, fakes):
-    for n in (1, 2):
-        add_pr(db, n)
-    wake_push, woken = threading.Event(), []
-
-    def hook(number):
-        woken.append(wake_push.is_set())
-        wake_push.clear()
-
-    class Wake(threading.Event):
-        def wait(self, timeout):
-            claude.STOP.set()
-
-    fakes.hook = hook
-    daemon.daemon(db, cfg, None, "t", OFF, Wake(), wake_push)
-    assert woken == [True, True]
 
 
 class Stop(Exception):

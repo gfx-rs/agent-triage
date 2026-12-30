@@ -16,6 +16,10 @@
 <div{{ live("summary") }}>
 {% if said %}<p class="summary">{{ said.summary }}</p>{% endif %}
 {% if review %}<p>{% if review.outdated %}<span class="badge">Outdated</span> {% endif %}<code>{{ review.head[:10] }}</code></p>{% endif %}
+{% set waits = queue_text(pr.ai_queue, said or pr.classified) %}
+{% if waits %}<p class="muted">{{ waits }}</p>
+{% elif not said and not pr.classified %}<p class="muted">{{ no_review(pr, private.run_reason if private) }}</p>
+{% endif %}
 </div>
 
 <div{{ live("reviewers") }}>
@@ -66,9 +70,6 @@
 {% endfor %}
 </ul>
 </div>
-{% endif %}
-{% if not said %}
-{% call empty() %}No ok run.{% endcall %}
 {% endif %}
 {% endif %}
 

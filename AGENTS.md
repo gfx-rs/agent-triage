@@ -10,10 +10,10 @@ changes it), and **settings** are the values in the database (the web UI changes
 audit log keeps each change). Use these words in docs, UI text and comments.
 
 The packages: `triage_mcp` (the MCP server of the model's tools) and `triage` (all other code). The
-parts of `triage`: `config`, `store` and `activity` (the progress and the log of the loops),
-`triage.assigner` (priority, pool, dispatches, assignments), `triage.web` (the web UI), and the
-overseer, which is the other modules (GitHub, the model, the CLI, the daemon loop, the push and the
-service). `triage serve` runs the web UI and the loops in one process; on a server, `triage web` and
+parts of `triage`: `config`, `store`, `activity` (the progress and the log of the loops),
+`run_queue` (the due runs and their places), `triage.assigner` (priority, pool, dispatches,
+assignments), `triage.web` (the web UI), and the overseer, which is the other modules (GitHub, the
+model, the CLI, the daemon loop, the push and the service). `triage serve` runs the web UI and the loops in one process; on a server, `triage web` and
 `triage work` are two (`deploy/`). The overseer uses the package `agent-docs` of the wgpu repository
 to fetch the specs.
 
@@ -49,7 +49,8 @@ Run these at the root of the repository.
 - `triage.web` starts no model run, reads no PR from GitHub and gets no GitHub token: it can only
   request a run, with a `request` row, a read of the PRs, with a `refresh_request` row, and a read
   of one PR, with a `pr_event` row. It meets the loops only in the database: `service.run_watch`
-  wakes them for each new `audit` row. It imports nothing of the overseer.
+  wakes them for each new `audit` row and for each run that starts or ends. It imports nothing of
+  the overseer.
 - Long work in a loop names its parts with `activity.step` and counts with `activity.advance`, so
   that the header shows its progress.
 - Public pages get PR data only through `triage.web.views.public_pr`, runs only through

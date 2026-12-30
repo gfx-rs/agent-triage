@@ -241,12 +241,12 @@ def test_dispatch_stores_the_excluded_prs(db, cfg, add_pr, add_run, now):
     assert [e["number"] for e in json.loads(d["pool"])] == [1]
     assert json.loads(d["excluded"]) == [
         {"repo": "o/r", "number": 2, "reason": "own PR"},
-        {"repo": "o/r", "number": 3, "reason": "no ok run"},
+        {"repo": "o/r", "number": 3, "reason": "no AI review"},
     ]
     other = row(db, assigner.dispatch(db, cfg, "Bob", "one_more", "Bob", now, seed=1))
     assert json.loads(other["excluded"]) == [
         {"repo": "o/r", "number": 1, "reason": "active assignment of alice"},
-        {"repo": "o/r", "number": 3, "reason": "no ok run"},
+        {"repo": "o/r", "number": 3, "reason": "no AI review"},
     ]
 
 

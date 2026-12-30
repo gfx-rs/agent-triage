@@ -44,7 +44,7 @@ from starlette.responses import (
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from .. import activity, assigner, config, store
+from .. import activity, assigner, config, run_queue, store
 from ..config import Config
 from . import auth, views
 from .limits import Window
@@ -392,6 +392,8 @@ def templates(cfg: Config) -> jinja2.Environment:
     env.filters["until"] = until
     env.globals["label_key"] = config.label_key
     env.globals["plural"] = views.plural
+    env.globals["queue_text"] = views.queue_text
+    env.globals["no_review"] = views.no_review
     env.globals["TABS"] = TABS
     env.globals["static"] = static
     links = env.get_template("links.html.jinja").module
@@ -559,7 +561,8 @@ def pr_views(page: Page, row, run, now: datetime) -> tuple[dict, dict | None]:
     entry = views.weigh(page.db, page.cfg, row, run, settings, now)
     held = assigner.open_assignments(page.db, row["repo"], row["number"])
     review = views.review(page.cfg, row, held, settings, now)
-    public = views.public_pr(row, run, entry, page.cfg, review)
+    place = run_queue.places(page.db, page.cfg, now).get((row["repo"], row["number"]))
+    public = views.public_pr(row, run, entry, page.cfg, review, place=place)
     private = None
     if page.maintainer:
         private = views.pr_private(page.db, page.cfg, row, run, entry, now)
@@ -1155,7 +1158,13 @@ def write_off(page: Page) -> Response:
 
 
 def runs(page: Page) -> Response:
-    return page.render("runs.html.jinja", runs=views.runs(page.db, searched_id(page)))
+    now = store.now()
+    return page.render(
+        "runs.html.jinja",
+        runs=views.runs(page.db, searched_id(page)),
+        waiting=views.waiting_runs(page.db, page.cfg, now),
+        backlog=views.prompt_backlog(page.db, views.system(page.db, page.cfg, now), now),
+    )
 
 
 def audit(page: Page) -> Response:

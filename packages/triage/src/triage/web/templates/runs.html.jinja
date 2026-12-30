@@ -1,12 +1,37 @@
 {% extends "service.html.jinja" %}
 {% from "macros.html.jinja" import empty %}
 {% block title %}Runs{% endblock %}
+{% block fresh %}<p class="fresh"><span id="updated"></span></p>{% endblock %}
 {% block service %}
+<section data-live="queue">
+<h2>Queue <span class="count">{{ waiting | length }}</span>{% if waiting and not waiting[0].start %} <a class="badge bad" href="/status">Runs held</a>{% endif %}</h2>
+{% if waiting %}
+<div class="scroll">
+<table class="cards" role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader" class="num">Position</th><th role="columnheader">PR</th><th role="columnheader">Trigger</th><th role="columnheader">Start</th></tr></thead>
+<tbody role="rowgroup">
+{% for r in waiting %}
+<tr role="row">
+<td role="cell" data-label="Position" class="num">{{ r.position }}</td>
+<td role="cell" class="head">{{ pr_link(r.repo, r.number, r.title) }}</td>
+<td role="cell" data-label="Trigger">{{ r.trigger }}</td>
+<td role="cell" data-label="Start" class="nowrap">{{ r.start or "held" }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% else %}
+{% call empty() %}No PR waits for a run.{% endcall %}
+{% endif %}
+{% if backlog.due %}<p class="meta"><a href="/status#prompt">Prompt backlog</a>: {{ plural(backlog.due, "PR") }}{% if backlog.reason %} · {{ backlog.reason }}{% endif %}</p>{% endif %}
+</section>
+<h2>Runs</h2>
 {% if runs %}
 <div class="scroll">
 <table class="cards" role="table" data-filter="runs">
 <thead role="rowgroup"><tr role="row"><th role="columnheader">Run</th><th role="columnheader">PR</th><th role="columnheader">State</th><th role="columnheader">Trigger</th><th role="columnheader">Model</th><th role="columnheader">Started</th><th role="columnheader" class="num">Time</th><th role="columnheader" class="num">Cost</th><th role="columnheader" class="num">Tokens</th><th role="columnheader">Error</th></tr></thead>
-<tbody role="rowgroup">
+<tbody role="rowgroup" data-rows="">
 {% for r in runs %}
 {{ run_row(r.id, r.repo, r.number, r.title, r.status, r.trigger, r.model, r.effort, r.started_at | when, r.seconds, r.cost_usd, r.tokens_in, r.tokens_out, r.error) }}
 {% endfor %}

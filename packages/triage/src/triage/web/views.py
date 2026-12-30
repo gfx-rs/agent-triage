@@ -19,7 +19,7 @@ from datetime import datetime, time, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from .. import assigner, store
+from .. import assigner, run_queue, store
 from ..config import DOCS_RETRY, RUN_SETTINGS, WRITE_SETTINGS, Config, Repo, label_key
 
 TYPES = ("bug", "enhancement")
@@ -516,16 +516,17 @@ def public_pr(
     cfg: Config,
     review: dict | None = None,
     detail: bool = True,
+    place: dict | None = None,
 ) -> dict:
     """The public view of a PR: GitHub facts, fixed values, `public_review`, `public_text` and
     `public_labels`, in a new dict. With no `detail`, it has the facts and the values only.
 
     `text` is None if the run is not `described`. `label_table` is for the PR page. `labels` are the
     free tags and the path labels of the config that the run holds, less the path labels that the
-    model dropped. `review` is the result of `review`: its `reviewers` and its `phase`. A draft gets
-    the facts and the `reviewers` only. A PR with no `ok` run, or whose run has an injection
-    verdict, gets the facts only: a dispatched PR had an `ok` run, so its reviewer would show which
-    of the two it is.
+    model dropped. `review` is the result of `review`: its `reviewers` and its `phase`. `place` is
+    that of `run_queue.places`, for `ai_queue`. A draft gets the facts and the `reviewers` only. A
+    PR with no `ok` run, or whose run has an injection verdict, gets the facts and `ai_queue` only:
+    a dispatched PR had an `ok` run, so its reviewer would show which of the two it is.
     """
     view = {
         "repo": str(pr["repo"]),
@@ -543,7 +544,10 @@ def public_pr(
         "reviewers": [],
         "phase": None,
         "classified": False,
+        "ai_queue": None,
     }
+    if place and not view["draft"]:
+        view["ai_queue"] = {k: place[k] for k in ("running", "position", "minutes")}
     no_run = entry is None or hidden(run)
     if view["draft"] or not no_run:
         view["reviewers"] = [
@@ -705,6 +709,7 @@ def index(
     prs = store.open_prs(db, cfg)
     runs, assignments = store.classifications(db), assigner.all_open(db)
     ranks = assigner.ranks(prs, assigner.orders(db))
+    places = run_queue.places(db, cfg, now)
     for pr in sorted(prs, key=lambda p: p["ready_at"], reverse=True):
         key = pr["repo"], pr["number"]
         if only is not None and key not in only:
@@ -712,7 +717,7 @@ def index(
         run = runs.get(key)
         entry = run and assigner.priority(pr, run, settings, now, ranks[key], cfg)
         reviews = review(cfg, pr, assignments[key], settings, now)
-        view = public_pr(pr, run, entry, cfg, reviews, detail)
+        view = public_pr(pr, run, entry, cfg, reviews, detail, places.get(key))
         if view["classified"]:
             classified.append(view)
         else:
@@ -723,15 +728,52 @@ def index(
     return classified, others, left
 
 
+def start_text(minutes: int | None) -> str:
+    """When a run starts, from the `minutes` of `run_queue.places`; empty if it is not known."""
+    if minutes is None:
+        return ""
+    if minutes == 0:
+        return "soon"
+    return f"in about {f'{minutes} min' if minutes < 60 else f'{minutes / 60:.0f} h'}"
+
+
+def queue_text(place: dict | None, again: bool = False) -> str | None:
+    """A place of `run_queue.places` in words, or None with no place. `again` is whether the page
+    shows an older review."""
+    if place is None:
+        return None
+    name = "New AI review" if again else "AI review"
+    if place["running"]:
+        return f"{name} in progress"
+    start = start_text(place["minutes"])
+    return f"{name}: position {place['position']} in the queue{start and f', starts {start}'}"
+
+
+# The text for a PR that is not a draft, with no public review and no place in the queue: after an
+# injection verdict or too many failed runs.
+NO_REVIEW = "AI review not available yet"
+
+
+def no_review(view: dict, reason: str | None = None) -> str:
+    """Why the page of a PR with no `queue_text` has no AI review. `reason` is that of
+    `store.run_state`, for a maintainer."""
+    if view["state"] != "open":
+        return "No AI review"
+    if view["draft"]:
+        return "No AI review while the PR is a draft"
+    return f"No AI review: {reason}" if reason else NO_REVIEW
+
+
 def status_line(view: dict) -> str:
-    """The line that a PR gets on GitHub: whose turn it is, and the result of the AI review.
+    """The line that a PR gets on GitHub: whose turn it is, and the result of the AI review or the
+    place of the PR in its queue.
 
     `view` is a `public_pr` with detail, so the line holds public values only.
     """
     if view["draft"]:
         return "Draft: ready the PR to enter the review queue"
     if not view["classified"]:
-        return "Not classified yet"
+        return queue_text(view["ai_queue"]) or NO_REVIEW
 
     def who(*statuses) -> str:
         found = [r["login"] for r in view["reviewers"] if r["status"] in statuses]
@@ -750,6 +792,8 @@ def status_line(view: dict) -> str:
         line = f"Approved by {who('Approved')}, needs a final approval"
     else:
         line = "Waiting for a reviewer"
+    if text := queue_text(view["ai_queue"], again=True):
+        return f"{line} · {text}"
     if (review := view["review"]) is None:
         return line
     blocking = sum(f["blocking"] for f in review["findings"])
@@ -888,23 +932,29 @@ def freshness(db, cfg: Config, now: datetime) -> list[dict]:
 def not_classified(db, cfg: Config, left: list[tuple], settings: dict, now: datetime) -> dict:
     """Why each PR of `left`, from `index`, has no public classification, by `(repo, number)`.
 
-    `text` is the reason, and `run` the run that it names, if any.
+    `text` is the reason and the place of the PR in the run queue, and `run` the run that it names,
+    if any.
     """
     all_runs = store.open_runs(db)
+    places = run_queue.places(db, cfg, now)
 
     def why(pr, run) -> dict:
-        runs = all_runs[pr["repo"], pr["number"]]
-        if running := [r for r in runs if r["status"] == "running"]:
-            return {"text": "running", "run": running[-1]}
+        key = pr["repo"], pr["number"]
+        place, runs = places.get(key), all_runs[key]
+        last = runs[-1] if runs else None
+        text = queue_text(place)
+        if place and place["running"]:
+            return {"text": text, "run": last, "running": True}
         if pr["draft"]:
-            return {"text": "draft", "run": None}
-        if run:
-            return {"text": "injection verdict", "run": run}
-        if not runs:
-            return {"text": "waiting for a first run", "run": None}
-        trigger, reason = store.run_state(pr, runs, cfg, settings["retriage_hours"], now)
-        text = "waiting for a retry" if trigger == "retry" else reason
-        return {"text": text, "run": runs[-1]}
+            reason, last = "draft", None
+        elif run:
+            reason, last = "injection verdict", run
+        elif place:
+            reason = None
+        else:
+            reason = store.run_state(pr, runs, cfg, settings["retriage_hours"], now)[1]
+        text = " · ".join(x for x in (reason, text) if x)
+        return {"text": text, "run": last, "running": False}
 
     return {(pr["repo"], pr["number"]): why(pr, run) for pr, run in left}
 
@@ -1879,6 +1929,15 @@ def github_limits(db, now: datetime) -> list[dict]:
             }
         )
     return out
+
+
+def waiting_runs(db, cfg: Config, now: datetime) -> list[dict]:
+    """The PRs that wait for a run, in run order: each place of `run_queue.places`, with `start`."""
+    return [
+        place | {"repo": repo, "number": number, "start": start_text(place["minutes"])}
+        for (repo, number), place in run_queue.places(db, cfg, now).items()
+        if not place["running"]
+    ]
 
 
 def runs(db, also: int | None = None) -> list[dict]:

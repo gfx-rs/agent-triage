@@ -100,7 +100,7 @@ def check(db, cfg, pr, run, assignments, rank: int, s: dict, now: datetime) -> t
     if pr["draft"]:
         return "PR is a draft", None
     if run is None:
-        return "no ok run", None
+        return "no AI review", None
     if assignments:
         return f"{assignments[0]['state']} assignment of {assignments[0]['reviewer']}", None
     for r, x in decisions(pr, cfg):

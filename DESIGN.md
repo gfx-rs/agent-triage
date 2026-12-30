@@ -21,7 +21,7 @@ server.
   write, and imports nothing of `triage`.
 - `packages/triage` (`triage`) is all other code. `triage.assigner` (priority, pool, dispatches,
   assignments) has the database only: no network, token or model. `triage.web` starts no model run
-  and holds no `Writer`. The other modules are the overseer: GitHub, the model, the CLI and the
+  and holds no `Writer`. `config`, `store`, `activity` and `run_queue` are for all. The other modules are the overseer: GitHub, the model, the CLI and the
   loops.
 - `var/` is not in git: `triage.sqlite`, `docs/`, `git/` (mirrors) and `lock`.
 - `agent-docs`, a package of the wgpu repository, has the list of the specs and fetches them.
@@ -154,7 +154,8 @@ A steered or wrong model:
 - A visitor can see that a PR had a run whose texts the page hides, because an assignee is public.
 - A missing run id shows that a run is not public, but not why: it failed or runs, its PR is a draft,
   or it has an injection verdict. Few runs fail, and the runs next to it are of PRs with near
-  numbers. So a visitor can often tell which PR has an injection verdict.
+  numbers. So a visitor can often tell which PR has an injection verdict. The place in the run queue
+  tells it too: a failure gives a retry, and a verdict does not.
 - A visitor who saved a run page sees it go when a later run of the PR gets an injection verdict. The
   public PR page and the check run of the head change in the same way. The check runs of older
   commits keep their text.
@@ -195,15 +196,16 @@ one poll or one run by hand. `serve`, `work`, `poll` and `run` take one lock, so
 runs.
 
 - The loops and the web UI meet only in the database. The watch reads the new `audit` rows twice a
-  second and wakes a loop when a maintainer changed something, and it publishes the activity and the
-  rate limits.
+  second and wakes a loop when a maintainer changed something, or the push when a run started or
+  ended. It publishes the activity and the rate limits.
 - **One poll**: refresh the PR facts; send the label writes that are on; make the due runs.
 - **The daemon loop**: refresh the docs if they are old, a poll with an assigner sync after the
   refresh, a second refresh (the runs can take hours), the sync and the scheduled dispatches, then a
   sleep until `poll_minutes` or a wake. The prompt backlog can skip the sleep. A failure is logged.
   After a failed refresh, the steps that need its facts wait for the next loop. A failure of the runs
   does not stop the dispatches.
-- The push loop runs after each sync and each change of a maintainer, so it does not wait for runs.
+- The push loop runs after each sync, each change of a maintainer, and each start and end of a run,
+  so it does not wait for runs.
 - The refresh loop answers "Refresh" with a read of the PR facts and a sync, and a webhook with a
   read of its one PR and a sync. It does not wait for runs either.
 - **A webhook**: GitHub sends the events of PRs and reviews to `POST /webhook`, which adds a
@@ -272,10 +274,11 @@ write. `on_github` rows tell what the bot added:
 After the assignments, the push writes a check run for each open PR whose `views.status_line` or
 head is another one than in its `pr_check` row. A new wake of the push ends this after a write, so
 the assignments do not wait for it. The line says whose turn it is and the result of the AI review,
-from `public_pr` only, and links to the page of the PR. The conclusion is always `neutral`. The line
-of a draft says only that it is a draft. Each other PR with no public classification has the line
-"Not classified yet". No line says that a run is in progress: a run that then shows no result would
-tell of an injection verdict. While the setting is off, the old lines stay as they are.
+or the place of the PR in the run queue. It comes from `public_pr` only, and links to the page of
+the PR. The conclusion is always `neutral`. The line of a draft says only that it is a draft. While
+the setting is off, the old lines stay as they are.
+
+The start or the end of a run wakes the push, so the lines of all PRs in the run queue follow it.
 
 ### GitHub tokens
 
@@ -304,9 +307,15 @@ failure), or if its newest `ok` run started at least `retriage_hours` ago (`head
 failed runs on a head stop the tries. "Triage now" writes a `request` row, which asks for one run in
 any state of an open PR (`manual`).
 
-The order is `manual`, `first`, `retry`, `head`, then the oldest. `prompt` runs come after all of
+The order is `manual`, `first`, `head`, `retry`, then the oldest. `prompt` runs come after all of
 them. A poll hands out one run at a time to at most `max_concurrent_runs` workers and reads the
 settings and the requests before each, so a change applies at the next run.
+
+`run_queue.places` gives the position of each due PR, and an estimate of its start: each run takes
+`RUN_MINUTES`. The estimate is not a time of day and does not count the runs in progress, so it
+changes only with the position: each change is a write to GitHub for each PR that waits. A run that a
+limit holds has no estimate. The `prompt` runs that wait have no place, as any other run goes before
+them.
 
 Invalid output gets one more `claude` process. A failed label write does not fail the run: a later
 poll sends the labels.
@@ -697,8 +706,10 @@ the reviewers with their status. The page of an author adds the order of the PRs
 count of merged PRs. No public page has `injection`, `security`, `serious_fix`, a text of a
 transcript, a dispatch or the usage of the subscription.
 
-A draft shows the facts and its reviewers. A PR with no `ok` run and one with an injection verdict
-look the same: the facts only, with no reviewer, as only a PR with an `ok` run is dispatched. A run
+A draft shows the facts and its reviewers. A PR in the run queue shows its place, but not the
+trigger. With no start in it, a visitor can tell that a limit holds the run, but not which one. A PR
+with no `ok` run and one with an injection verdict show the facts and the place only, with no
+reviewer, as only a PR with an `ok` run is dispatched. A run
 whose schema has no `authorship` shows its findings but no other text: its prompt told the model
 that they are private.
 

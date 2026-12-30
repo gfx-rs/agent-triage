@@ -43,7 +43,7 @@ color. #}
 
 {# The row of a run. `started` is an element, as `when` reads the time zone of the page. #}
 {% macro run_row(id, repo, number, title, status, trigger, model, effort, started, seconds, cost_usd, tokens_in, tokens_out, error) -%}
-<tr role="row" data-q-id="{{ id }}" data-q-state="{{ status }}" data-q-trigger="{{ trigger }}" data-q-model="{{ model }}"{{ pr_q(repo, number) }}>
+<tr role="row" data-key="{{ id }}" data-q-id="{{ id }}" data-q-state="{{ status }}" data-q-trigger="{{ trigger }}" data-q-model="{{ model }}"{{ pr_q(repo, number) }}>
 <td role="cell" class="head">{{ run_link(id) }}</td>
 <td role="cell" data-label="PR" class="title">{{ pr_link(repo, number, title) }}</td>
 <td role="cell" data-label="State">{{ status_badge(status) }}</td>

@@ -4,10 +4,11 @@ This tool helps the maintainers of [wgpu](https://github.com/gfx-rs/wgpu) and
 [wgpu-native](https://github.com/gfx-rs/wgpu-native) review PRs. When your PR is ready for review,
 Claude, an AI model, reviews the code and sorts the PR: bug or enhancement, WebGPU or native, and
 which labels fit. Later, the tool gives the PR to a maintainer, who does the real review on GitHub.
-The check "wgpu triage" on the PR says whose turn it is and what Claude found. It is always gray and
-never blocks a merge. When you have answered a review, re-request it on GitHub: that puts your PR
-back in the queue of the reviewer. If you have many open PRs, log in with GitHub and put them in the
-order in which you want their reviews: the first one gets the best chance, and a new PR goes to the
+The check "wgpu triage" on the PR says whose turn it is and what Claude found, or the position of
+the PR in the queue for Claude's review with a rough time to its start. It is always gray and never
+blocks a merge. When you have answered a review, re-request it on GitHub: that puts your PR back in
+the queue of the reviewer. If you have many open PRs, log in with GitHub and put them in the order
+in which you want their reviews: the first one gets the best chance, and a new PR goes to the
 bottom. Each PR has a public page with Claude's findings, the labels, the priority and the
 reviewers, and a link to the prompt and the input of the review. Claude can be wrong, and it cannot
 comment on, approve, close or merge a PR. A few results, such as a possible security problem, are
@@ -201,6 +202,7 @@ checks that are there stay.
 | Prompt, input, tool names, tokens and cost of a review             | What Claude thought, asked its tools and got from them in a review      |
 | The reviewers, their queues and limits, and who is paused          | **History**, the dispatches, the audit log and the settings pages       |
 | The order of the open PRs of each contributor, and who set it      |                                                                         |
+| The position of a PR in the queue for its review by Claude         |                                                                         |
 
 The public page of a draft has no review by Claude. To see the pages as a visitor does, press your
 name in the header, then **Enter public view**. **Exit public view**, in the header, ends it.
