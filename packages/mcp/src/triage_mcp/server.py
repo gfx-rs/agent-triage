@@ -393,23 +393,6 @@ def server(context: Context, client: github.ReadClient, trace: Path, limit: int)
         return call("list_doc", {"doc": doc, "path": path}, body)
 
     @tool
-    def outline_doc(doc: str, file: str, start_line: int = 1) -> str:
-        """List the headings of a file of a doc, each with its line number for `read_doc`.
-
-        At most 500 headings per call; for more, call again with `start_line`. A header file gives
-        its interfaces, protocols, enums and structs.
-        """
-
-        def body():
-            found = doc_store.outline(store, doc_of(doc), file.strip("/"), start_line)
-            if found is None:
-                raise ValueError(f"no file {file!r} in {doc}")
-            lines = [line[:LINE_CHARS] for line in found]
-            return _capped(lines, LIST_LIMIT) or "[no headings]", ()
-
-        return call("outline_doc", {"doc": doc, "file": file, "start_line": start_line}, body)
-
-    @tool
     def search_docs(pattern: str, doc: str | None = None, path: str = "", context: int = 0) -> str:
         """Search the docs for an RE2 regular expression, one line at a time. `(?i)` ignores case.
 

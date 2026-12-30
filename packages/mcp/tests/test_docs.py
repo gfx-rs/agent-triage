@@ -72,7 +72,7 @@ def test_a_read_stays_in_the_directory_of_the_doc(store, name):
     (store / "d2").mkdir()
     (store / "d2" / "x.txt").write_text("two")
     name = name.format(root=store)
-    assert docs.read(store, "d", name) is None and docs.outline(store, "d", name) is None
+    assert docs.read(store, "d", name) is None
     assert docs.grep(store, ["d"], name, "two", 9, 9) == [] and not docs.exists(store, "d", name)
     for path in ("..", "up", str(store)):
         assert docs.list_dir(store, "d", path) is None
@@ -109,23 +109,19 @@ word
 
 @pytest.fixture
 def spec(tmp_path):
-    header = "/*!\n @abstract word\n */\n@interface A : B\n@protocol C;\n"
-    pdf = "1.2 Types ......... 9\n1.2 Types . . . . 9\n1.2 Types\nword\n1.0 | X\n"
-    files = {"s.adoc": SPEC, "a.h": header, "p.txt": pdf, "x.json": "# word"}
-    return write(tmp_path, files)
+    header = "/*!\n @abstract word\n */\n@interface A : B\n"
+    return write(tmp_path, {"s.adoc": SPEC, "a.h": header})
 
 
-def test_outline(spec):
-    found = ["1\t= Title", "4\t== One [[one]]", "15\tTwo words"]
-    assert docs.outline(spec, "d", "s.adoc") == found
-    assert docs.outline(spec, "d", "s.adoc", 5) == found[2:]
-    assert docs.outline(spec, "d", "a.h") == ["4\t@interface A : B"]
-    assert docs.outline(spec, "d", "p.txt") == ["3\t1.2 Types"]
-    assert docs.outline(spec, "d", "x.json") == [] and docs.outline(spec, "d", "no") is None
+def test_headings_of_asciidoc():
+    found = [(1, "= Title"), (4, "== One [[one]]"), (15, "Two words")]
+    assert docs.headings("s.adoc", SPEC.splitlines()) == found
+    assert docs.headings("x.json", ["# word"]) == []
 
 
 def test_headings_of_a_pdf():
     text = "Chapter 21\nState Tables\nChapter 21 has\nA.1 Terms\nAppendix B\nMore"
+    text += "\n1.2 Types ......... 9\n1.2 Types . . . . 9\n1.0 Draft | X"
     assert docs.headings("p.txt", text.splitlines()) == [
         (1, "Chapter 21 State Tables"),
         (4, "A.1 Terms"),

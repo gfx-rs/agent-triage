@@ -340,7 +340,6 @@ def test_doc_tools(server):
     assert call("search_docs", pattern="nope", path="xml") == "[no matches]"
     text = call("search_docs", pattern="Barrier", doc="vk", path="chapters", context=99)
     assert text == "vk:chapters/sync.adoc\n1-= Sync\n2:A Barrier here."
-    assert call("outline_doc", doc="vk", file="xml/vk.xml") == "[no headings]"
     assert call("search_docs", pattern="(a+)+$") == "[no matches]"
     for name, args, error in [
         ("read_doc", {"doc": "hidden", "file": "x.txt"}, "no doc 'hidden'"),
@@ -349,8 +348,6 @@ def test_doc_tools(server):
         ("read_doc", {"doc": "vk", "file": "../hidden/x.txt"}, "no file"),
         ("list_doc", {"doc": "vk", "path": "../hidden"}, "no directory"),
         ("list_doc", {"doc": "vk", "path": "nope"}, "no directory 'nope' in vk"),
-        ("outline_doc", {"doc": "vk", "file": "nope"}, "no file 'nope' in vk"),
-        ("outline_doc", {"doc": "hidden", "file": "x.txt"}, "no doc 'hidden'"),
         ("search_docs", {"pattern": "x", "doc": "vk", "path": "xm"}, "no file .* 'xm' in vk"),
         ("search_docs", {"pattern": "x", "path": "xm"}, "no file or directory 'xm' in any doc"),
         ("search_docs", {"pattern": "("}, "bad pattern"),

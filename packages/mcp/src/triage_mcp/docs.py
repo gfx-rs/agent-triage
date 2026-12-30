@@ -13,15 +13,12 @@ import re2
 
 # The RE2 memory for one pattern. A pattern that needs more is an error.
 PATTERN_MEMORY = 8 * 1024 * 1024
-# The files that have headings, by suffix: markup, C headers and the text of PDFs.
+# The files that have headings, by suffix: markup and the text of PDFs.
 MARKUP = (".md", ".adoc", ".asciidoc", ".bs", ".htm", ".html")
 HEADING = re.compile(r"#{1,6}\s+\S|<h[1-6]\b", re.I)
 ASCIIDOC_HEADING = re.compile(r"[#=]{1,6}\s+\S")
 FENCE = re.compile(r"\s*```+([^`]*)$")
 UNDERLINE = re.compile(r"([=~^-])\1{3,}")
-HEADER = re.compile(
-    r"@(interface|protocol)\b(?!.*;)|typedef (NS_(ERROR_)?ENUM|NS_OPTIONS|struct)\b"
-)
 # A line of a table of contents has a row of dots.
 NUMBERED = re.compile(r"(\d+|[A-Z])(\.\d+)+ [A-Z](?!.*((\. ?){4}| \| ))")
 # The title of a chapter is on the next line.
@@ -70,8 +67,6 @@ def _files(store: Path, doc: str, name: str) -> Iterator[tuple[str, Path]]:
 
 def headings(name: str, lines: list[str]) -> list[tuple[int, str]]:
     """Return the line number and the text of each heading of the file `name`."""
-    if name.endswith(".h"):
-        return [(n, x) for n, x in enumerate(lines, 1) if HEADER.match(x)]
     if name.endswith(".txt"):
         return [
             (n, " ".join(lines[n - 1 : n + 1]) if CHAPTER.match(x) else x)
@@ -98,15 +93,6 @@ def headings(name: str, lines: list[str]) -> list[tuple[int, str]]:
             if near and title[:1].isalnum() and (not before.strip() or before.startswith("[[")):
                 out.append((n - 1, title))
     return out
-
-
-def outline(store: Path, doc: str, name: str, start: int = 1) -> list[str] | None:
-    """Return `line<tab>heading` for each heading of a file from the line `start`, or None if there
-    is no such file."""
-    text = read(store, doc, name)
-    if text is None:
-        return None
-    return [f"{n}\t{heading}" for n, heading in headings(name, text.splitlines()) if n >= start]
 
 
 def exists(store: Path, doc: str, name: str) -> bool:
@@ -185,8 +171,7 @@ def _file(name: str, data: bytes, regex, limit: int, chars: int, context: int):
     if not matches:
         return []
     lines = data.decode().splitlines()
-    # In a header, the comment of a declaration comes before it.
-    heads = [] if name.endswith(".h") else headings(name, lines)
+    heads = headings(name, lines)
     shown = {
         n for m in matches for n in range(max(1, m - context), min(len(lines), m + context) + 1)
     }
