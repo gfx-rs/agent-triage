@@ -59,6 +59,7 @@ DEFAULTS = {
     "retriage_hours": 24,
     "write_labels": 0,
     "write_label_descriptions": 0,
+    "write_checks": 0,
 }
 
 
@@ -1843,6 +1844,76 @@ def test_security_flag_is_invisible_on_public_pages(client, db, findings):
         add_assignment(db, n, "alice")
     slots = re.findall(r'<a class="slot.*?</a>', client.get("/queues").text)
     assert len(slots) == 2 and normal(slots[0]) == normal(slots[1])
+
+
+@pytest.mark.parametrize(
+    ("phase", "reviewers", "line"),
+    [
+        ("No reviewer", [], "Waiting for a reviewer"),
+        ("Review requested", [("a", "Review requested")], "Waiting for review by a"),
+        (
+            "Review requested",
+            [("a", "Review requested"), ("b", "Commented"), ("c", "Review requested")],
+            "Waiting for review by a and c",
+        ),
+        (
+            "Review requested",
+            [(x, "Review requested") for x in "abc"],
+            "Waiting for review by a and 2 others",
+        ),
+        (
+            "Waiting for author",
+            [("a", "Commented"), ("b", "Changes requested")],
+            "Waiting for author: re-request a and b when ready",
+        ),
+        (
+            "Waiting for author",
+            [("a", "Commented"), ("b", "Approved")],
+            "Waiting for author: re-request a when ready",
+        ),
+        ("Approved", [("a", "Approved"), ("b", "Commented")], "Approved by a"),
+        (views.FINAL, [("a", "Approved")], "Approved by a, needs a final approval"),
+    ],
+)
+def test_the_status_line_says_whose_turn_it_is(phase, reviewers, line):
+    people = [{"login": x, "status": status} for x, status in reviewers]
+    view = {"draft": False, "classified": True, "phase": phase, "reviewers": people}
+    assert views.status_line(view | {"review": None}) == line
+
+
+@pytest.mark.parametrize(
+    ("blocking", "minor", "outdated", "text"),
+    [
+        (0, 0, False, "AI review: no findings"),
+        (1, 0, False, "AI review: 1 possible problem"),
+        (0, 1, False, "AI review: 1 minor problem"),
+        (0, 3, False, "AI review: 3 minor problems"),
+        (2, 1, True, "AI review of an older commit: 2 possible problems, 1 minor"),
+    ],
+)
+def test_the_status_line_has_the_result_of_the_review(db, cfg, blocking, minor, outdated, text):
+    add_pr(db, 1)
+    found = [finding(blocking=True)] * blocking + [finding(blocking=False)] * minor
+    add_run(db, 1, out=output(findings=found), head="old" if outdated else "h")
+    assert status_lines(db, cfg) == [f"Waiting for a reviewer · {text}"]
+
+
+def status_lines(db, cfg) -> list[str]:
+    settings = assigner.settings(db)
+    found = views.index(db, cfg, settings, store.now(), detail=True)
+    return [views.status_line(v) for v in found[0] + found[1]]
+
+
+def test_the_status_line_has_only_public_values(db, cfg):
+    """A PR with an injection verdict has the line of one with no run."""
+    for n in (1, 2, 3):
+        add_pr(db, n, draft=int(n == 3))
+        add_assignment(db, n, "alice")
+    injection = {"verdict": True, "quote": MARK}
+    add_run(db, 1, out=output(MARK, injection=injection))
+    add_run(db, 3, out=output(MARK))
+    lines = ["Not classified yet", "Not classified yet", "Draft, not in the review queue"]
+    assert sorted(status_lines(db, cfg)) == sorted(lines)
 
 
 def test_the_names_of_the_repositories(client, db, cfg):

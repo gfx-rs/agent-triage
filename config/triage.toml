@@ -48,9 +48,10 @@ retriage_hours = 24 # a PR with a new head gets an automatic run at most once in
 # The GitHub writes, 0 (off) or 1 (on). They need a GitHub App.
 write_labels = 0 # add the labels of the runs to the PRs
 write_label_descriptions = 0 # set the descriptions of the labels of [[repo.tag]]
+write_checks = 1 # show the state of each PR as a check run
 
 [web]
-base_url = "https://triage.example.org"
+base_url = "https://triage.wgpu.rs"
 github_client_id = "..."
 session_hours = 12
 login_per_ip_per_minute = 10

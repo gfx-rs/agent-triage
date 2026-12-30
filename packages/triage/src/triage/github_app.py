@@ -25,8 +25,8 @@ READ = {
     "pull_requests": "read",
     "statuses": "read",
 }
-# The permissions of `github.Writer`: labels, assignees and review requests.
-WRITE = READ | {"issues": "write", "pull_requests": "write"}
+# The permissions of `github.Writer`: labels, assignees, review requests and check runs.
+WRITE = READ | {"checks": "write", "issues": "write", "pull_requests": "write"}
 # The least time that a returned token stays valid: the two attempts of a run, and some more.
 MARGIN = timedelta(minutes=35)
 

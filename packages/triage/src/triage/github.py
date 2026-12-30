@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 
 # The HTTP status codes of GitHub that stop a poll: they are not of one PR.
 STOP_STATUS = {401, 403, 429}
+# The name of the check run of a PR.
+CHECK_NAME = "wgpu triage"
 
 # The conversation of a PR, as `document.conversation` reads it.
 CONVERSATION = """
@@ -375,9 +377,40 @@ class Writer:
         there = login.lower() in {user["login"].lower() for user in resp.json()[found]}
         return there == change.add
 
-    def _run(self, db: sqlite3.Connection, setting: str, mutation: str, **variables) -> None:
+    def set_check(
+        self, db: sqlite3.Connection, slug: str, head: str, check: int | None, line: str, url: str
+    ) -> int:
+        """Show `line`, with a link to `url`, as a neutral check run of the commit `head`.
+
+        `check` is the ID of the check run to change, or None for a new one. Return the ID. The
+        setting is `write_checks`.
+        """
+        self._need(db, "write_checks")
+        body = {
+            "status": "completed",
+            "conclusion": "neutral",
+            "details_url": url,
+            "output": {
+                "title": line,
+                "summary": f"[See the full review and the queue state]({url}). This check never"
+                " fails and does not block a merge.",
+            },
+        }
+        path = f"{API}/repos/{slug}/check-runs"
+        if check is None:
+            method, body = "POST", body | {"name": CHECK_NAME, "head_sha": head}
+        else:
+            method, path = "PATCH", f"{path}/{check}"
+        resp = self.http.request(method, path, json=body, auth=_sign(self.token))
+        resp.raise_for_status()
+        return resp.json()["id"]
+
+    def _need(self, db: sqlite3.Connection, setting: str) -> None:
         if not self.on(db, setting):
             raise RuntimeError(f"{setting} is off")
+
+    def _run(self, db: sqlite3.Connection, setting: str, mutation: str, **variables) -> None:
+        self._need(db, setting)
         body = {"query": mutation, "variables": variables}
         # Do not try a mutation again: it can be done on GitHub.
         data(self.http.post(URL, json=body, auth=_sign(self.token)))

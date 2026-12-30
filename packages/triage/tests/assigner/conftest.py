@@ -37,6 +37,7 @@ DEFAULTS = {
     "retriage_hours": 24,
     "write_labels": 0,
     "write_label_descriptions": 0,
+    "write_checks": 0,
 }
 
 

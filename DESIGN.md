@@ -84,8 +84,9 @@ of `triage` is in parentheses. `agent-docs` and its tests are in the wgpu reposi
 | GitHub writes only through `github.Writer`, which asks for its token only while the setting of the write is on | `triage.github.Writer` | (triage) `test_moats::test_only_the_writer_sends_a_mutation`, `test_github::test_the_writer_makes_no_token_while_the_setting_is_off`, `test_daemon::test_apply_stored`, `test_daemon::test_describe_labels`, `test_classify::test_injection_withholds_model_labels_and_the_setting_off_writes_nothing` |
 | Assignees and review requests need the switch of the reviewer: while it is off, no write and no token | `triage.github.Writer`, `triage.assigner` | (triage) `test_moats::test_only_the_writer_sends_a_rest_write`, `test_github::test_the_writer_makes_no_token_while_the_switch_of_the_person_is_off`, `test_push::test_a_switch_that_is_off_writes_nothing`, `test_push::test_the_writer_reads_the_switch_just_before_each_write` |
 | The bot removes only an assignee or a review request that it added, or an assignee with "Inherit assignments" on who gave up the PR, and does not undo a removal by a person | `triage.assigner`, `triage.push` | `test_push::test_the_bot_removes_only_what_it_added`, `test_push::test_a_person_who_sets_it_again_owns_it`, `test_push::test_a_reviewer_who_gives_up_a_pr_is_no_longer_an_assignee`, `test_push::test_a_human_removal_is_not_undone`, `test_push::test_a_refusal_is_logged_once` |
+| The check run of a PR has only values of the public view, and is never a failure | `triage.web.views.status_line`, `triage.github.Writer.set_check` | `test_web::test_the_status_line_has_only_public_values`, `test_push::test_a_check_run_loses_its_text_with_the_public_result`, `test_github::test_set_check`, `test_push::test_a_check_run_needs_the_setting` |
 | A review request of the bot does not count as one of a person | `triage.facts.row`, `triage.assigner` | `test_facts::test_row`, `test_push::test_a_request_of_the_bot_brings_nothing_back`, `test_sync::test_rule_3_ignores_a_request_of_the_bot`, `test_pool::test_pool_rules` |
-| Each GitHub write is off at the start, also in an old database | `config/triage.toml`, `triage.assigner.init` | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off` |
+| Each GitHub write but the check run is off at the start, also in an old database | `config/triage.toml`, `triage.assigner.init` | `test_config::test_the_shipped_config_loads`, `test_tables::test_an_old_database_gets_the_github_writes_off` |
 | The label and the description write go on only when a maintainer types the text of the changes as they are at that moment, also for a direct request | `triage.web.app.write_on`, `settings_post`, `triage.web.views.write_changes` | `test_web::test_the_general_settings_do_not_turn_on_a_github_write`, `test_web::test_a_github_write_goes_on_only_for_the_changes_that_the_page_shows`, `test_web::test_the_page_of_a_github_write_shows_what_the_daemon_writes` |
 | No child process gets the login secrets or the key of the GitHub App in its environment, and only `claude` gets its login token | `triage.cli.main`, `triage.claude` | `test_cli::test_no_child_process_gets_a_secret`, `test_claude::test_the_model_process_gets_the_login_token`, `test_claude::test_login_ends` |
 | Runs a day, `max_concurrent_runs` and the usage limits | `triage.store.day_runs`, `triage.daemon`, `triage.store.usage_holds` | `test_daemon::test_the_runs_a_day_hold_each_run`, `test_daemon::test_a_pr_that_breaks_the_cli_waits_after_max_failures`, `test_daemon::test_the_runs_a_day_count_the_runs_in_flight`, `test_daemon::test_runs_are_made_with_max_concurrent_runs_at_once`, `test_daemon::test_usage_limits_hold_each_run`, `test_daemon::test_no_usage_read_holds_no_run`, `test_daemon::test_the_daemon_reads_the_usage_again_between_runs`, `test_cli::test_run` |
@@ -154,7 +155,10 @@ A steered or wrong model:
   or it has an injection verdict. Few runs fail, and the runs next to it are of PRs with near
   numbers. So a visitor can often tell which PR has an injection verdict.
 - A visitor who saved a run page sees it go when a later run of the PR gets an injection verdict. The
-  public PR page changes in the same way.
+  public PR page and the check run of the head change in the same way. The check runs of older
+  commits keep their text.
+- Two PRs with the same head commit share the check runs of that commit, so each can show the line
+  of the other.
 - A public run page keeps PR text that someone later edits, hides or deletes on GitHub.
 - The tools, times and tokens of a public run can hint at what the model looked at.
 - A rule that routes PRs by label must look at the origin of the label in `run.labels`.
@@ -229,12 +233,13 @@ runs.
 
 ### GitHub writes
 
-All writes are in `github.Writer`. Each is off at the start and needs a GitHub App:
+All writes are in `github.Writer` and need a GitHub App. All but `write_checks` are off at the start:
 
 | Setting or switch               | Write                                                                             |
 | ------------------------------- | --------------------------------------------------------------------------------- |
 | `write_labels`                  | Adds the labels of a run to its PR.                                               |
 | `write_label_descriptions`      | Sets the description of each `[[repo.tag]]` that is not virtual.                   |
+| `write_checks`                  | Makes or changes the check run "wgpu triage" of a PR.                             |
 | `apply_to_github` of a reviewer | Adds or removes the reviewer as an assignee, and makes or removes the review request. |
 
 There is no label removal, comment, close or approval. The `Writer` reads the setting just before
@@ -261,6 +266,14 @@ write. `on_github` rows tell what the bot added:
 - If a person removes a value of the bot, the bot does not add it again.
 - A push reads the PR from GitHub just before it writes. A refusal is logged once, with no other
   try, but the removal of an assignee that a person set is tried at each push.
+
+After the assignments, the push writes a check run for each open PR whose `views.status_line` or
+head is another one than in its `pr_check` row. A new wake of the push ends this after a write, so
+the assignments do not wait for it. The line says whose turn it is and the result of the AI review,
+from `public_pr` only, and links to the page of the PR. The conclusion is always `neutral`. A draft
+gets no new check run, but the one of its head changes. Each other PR with no public classification
+has the line "Not classified yet". No line says that a run is in progress: a run that then shows no
+result would tell of an injection verdict. While the setting is off, the old lines stay as they are.
 
 ### GitHub tokens
 

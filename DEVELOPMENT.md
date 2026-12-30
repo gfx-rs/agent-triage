@@ -35,8 +35,9 @@ runs.
 The page "Service" (`/status`) shows the state of the loops, and the limits of Claude and GitHub. Its
 tabs are the daemon log, the runs, the dispatches, the audit log, the reviewers and the settings.
 
-Without a [GitHub App](#github-app), the service writes nothing to GitHub. With one, you can turn on
-the writes: the labels and their descriptions at `/settings`, "GitHub writes", where you confirm the
+Without a [GitHub App](#github-app), the service writes nothing to GitHub. With one, it writes a
+check run on each open PR while the setting `write_checks` is 1, as in the config. You can turn on
+the other writes: the labels and their descriptions at `/settings`, "GitHub writes", where you confirm the
 list of the changes, and the assignees and review requests for each reviewer at `/me` or
 `/reviewers`.
 
@@ -198,7 +199,7 @@ the schema of the copy, see [Traps](#traps).
   `config/`. So each checkout has its own database, mirrors, docs and lock.
 - A copy of a database keeps its settings, including the GitHub writes that are on. If the
   environment has the key of the GitHub App, `serve`, `work`, `poll` and `run` on the copy can write
-  to GitHub, even with `--max-runs 0`.
+  to GitHub, even with `--max-runs 0`. On a new database, `serve` and `work` write the check runs.
 - `web` does not change the schema. To bring a copy to the schema of your code, run this, and never
   `serve` or `work`:
 
@@ -250,7 +251,7 @@ the Claude usage from it, even between the runs. Without it, the usage comes fro
 | `TRIAGE_OAUTH_CLIENT_SECRET` | `serve`, `web`: the client secret of the login app.                                                    |
 | `TRIAGE_OAUTH_CLIENT_ID`     | `serve`, `web`: replaces `web.github_client_id` of the config.                                         |
 | `TRIAGE_WEBHOOK_SECRET`      | `serve`, `web`: the secret of the webhook, 32 characters or more. Without it, no webhook is taken.     |
-| `TRIAGE_BASE_URL`            | `serve`, `web`: replaces `web.base_url` of the config.                                                 |
+| `TRIAGE_BASE_URL`            | `serve`, `web`: replaces `web.base_url` of the config, but not in the check runs.                      |
 
 With `--dev-login`, `serve` and `web` need no session secret and no client secret.
 
@@ -265,8 +266,9 @@ A GitHub App gives the service its tokens. The login of the web UI has [its own 
    - Webhook: active on a server, with the URL `<base url of the web UI>/webhook`, the secret
      `TRIAGE_WEBHOOK_SECRET`, and the events "Pull request" and "Pull request review". GitHub cannot
      reach a local service: there, the PRs change at each poll and with "Refresh".
-   - Repository permissions: Issues and Pull requests "Read and write"; Actions, Checks, Commit
-     statuses and Contents "Read-only". No other permissions.
+   - Repository permissions: Checks, Issues and Pull requests "Read and write"; Actions, Commit
+     statuses and Contents "Read-only". No other permissions. After a change of these, accept it on
+     the installation: until then, all writes fail.
 2. Generate a private key, and make the file readable only by the user of the service (`chmod 600`).
 3. Install the app on the repositories of `[[repo]]`. They must have one owner.
 4. Set `TRIAGE_APP_CLIENT_ID` and `TRIAGE_APP_KEY_FILE`.

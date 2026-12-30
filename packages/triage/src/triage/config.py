@@ -40,6 +40,7 @@ SETTINGS = (
     "retriage_hours",
     "write_labels",
     "write_label_descriptions",
+    "write_checks",
 )
 # The settings of the model runs. A change of one starts a poll.
 RUN_SETTINGS = (
@@ -50,7 +51,7 @@ RUN_SETTINGS = (
     "max_concurrent_runs",
     "retriage_hours",
 )
-# The settings of the GitHub writes. Each goes on only after a look at its changes.
+# The settings of the GitHub writes that go on only after a look at their changes.
 WRITE_SETTINGS = ("write_labels", "write_label_descriptions")
 # The highest value of the `max_concurrent_runs` setting: the size of the pool of run threads.
 MAX_CONCURRENT_RUNS = 16

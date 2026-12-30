@@ -102,6 +102,16 @@ CREATE TABLE IF NOT EXISTS pr_event (
   UNIQUE (repo, number)
 );
 
+CREATE TABLE IF NOT EXISTS pr_check (
+  -- The newest check run of a PR that the push made.
+  repo TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  head_sha TEXT NOT NULL,          -- its commit
+  id INTEGER NOT NULL,             -- its ID on GitHub
+  line TEXT NOT NULL,              -- its title
+  PRIMARY KEY (repo, number)
+);
+
 CREATE TABLE IF NOT EXISTS request (
   repo TEXT NOT NULL,
   number INTEGER NOT NULL,
@@ -392,6 +402,10 @@ def _step_11(db: sqlite3.Connection) -> None:
         db.execute(index)
 
 
+def _step_12(db: sqlite3.Connection) -> None:
+    """`SCHEMA` makes the new table `pr_check`."""
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
 STEPS = [
@@ -406,6 +420,7 @@ STEPS = [
     _step_9,
     _step_10,
     _step_11,
+    _step_12,
 ]
 
 

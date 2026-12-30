@@ -495,8 +495,8 @@ def daemon(
     """Loop: the docs if `docs.stale`, the Claude usage, refresh, the assigner sync, the label
     writes, the due runs, the usage again, refresh, the assigner steps, then sleep until `wake` is
     set or `poll_minutes` are over. If `can_go_on`, there is no sleep.
-    Set `wake_push` after the sync and after the assigner steps. When `claude.STOP` is set, return
-    or raise `claude.Stopped`.
+    Set `wake_push` after the sync, before each run and after the assigner steps. When `claude.STOP`
+    is set, return or raise `claude.Stopped`.
 
     After a failed refresh of the docs, the next one is after `config.DOCS_RETRY`.
 
@@ -528,6 +528,8 @@ def daemon(
 
     def before_run(force: bool) -> None:
         check_in("runs", failed)
+        # The check run of the PR of the last run.
+        wake_push.set()
         read_usage(force)
 
     try:

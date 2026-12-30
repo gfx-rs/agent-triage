@@ -290,7 +290,7 @@ def build_diff(repo: Repo, git_dir: Path, base: str, head: str) -> dict:
 
 
 def checks(pr: dict) -> list[dict]:
-    """Return `{name, state, job}` of each check of the PR head.
+    """Return `{name, state, job}` of each check of the PR head, less the check run of this tool.
 
     `state` is `passed`, `failed`, `pending` or `other`. `job` is the id of the GitHub Actions
     job, or None. A name that repeats gets ` (2)`, ` (3)` and so on, so that each name is unique.
@@ -300,8 +300,12 @@ def checks(pr: dict) -> list[dict]:
     for c in rollup["contexts"]["nodes"] if rollup else []:
         if c["__typename"] == "CheckRun":
             name, job = c["name"], None
+            app = (c["checkSuite"]["app"] or {}).get("slug")
+            # A PR can give this name to a job of GitHub Actions.
+            if name == github.CHECK_NAME and app != "github-actions":
+                continue
             state = "pending" if c["status"] != "COMPLETED" else _state(c["conclusion"])
-            if (c["checkSuite"]["app"] or {}).get("slug") == "github-actions":
+            if app == "github-actions":
                 job = c["databaseId"]
         else:
             name, job = c["context"], None
@@ -327,7 +331,7 @@ def ci_facts(pr: dict, checks: list[dict]) -> dict:
     failed = [c["name"] for c in checks if c["state"] == "failed"]
     counts = {s: sum(c["state"] == s for c in checks) for s in ("passed", "pending", "other")}
     return {
-        "state": rollup["state"] if rollup else None,
+        "state": rollup["state"] if rollup and checks else None,
         "failed": failed[:CHECK_LIMIT],
         "failed_count": len(failed),
         **counts,

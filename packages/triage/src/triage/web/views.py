@@ -61,6 +61,7 @@ SETTING_GROUPS = {
         "new_commits_days",
     ),
     "Model runs": RUN_SETTINGS,
+    "Check run on GitHub": ("write_checks",),
 }
 
 
@@ -91,6 +92,7 @@ LABELS = {
     "retriage_hours": "Hours between automatic runs of a PR",
     "write_labels": "Labels of PRs",
     "write_label_descriptions": "Descriptions of labels",
+    "write_checks": "Show the state on each PR (1: on)",
     "timezone": "Time zone",
     "paused": "Paused",
     "theme": "Theme",
@@ -673,10 +675,15 @@ def find_pr(db, repo: str, number: int) -> sqlite3.Row | None:
 
 
 def index(
-    db, cfg: Config, settings: dict, now: datetime, only: Container | None = None
+    db,
+    cfg: Config,
+    settings: dict,
+    now: datetime,
+    only: Container | None = None,
+    detail: bool = False,
 ) -> tuple[list[dict], list[dict], list[tuple]]:
-    """The public view with no detail of each open PR of the config, in two groups. With `only`, of
-    the PRs of these `(repo, number)`.
+    """The public view of each open PR of the config, in two groups. With `only`, of the PRs of
+    these `(repo, number)`. `detail` is that of `public_pr`.
 
     The first group holds each PR that `public_pr` classifies, by category in the order of
     `CATEGORIES`, then highest weight first. The second group holds each other open PR, newest
@@ -694,7 +701,7 @@ def index(
         run = runs.get(key)
         entry = run and assigner.priority(pr, run, settings, now, ranks[key], cfg)
         reviews = review(cfg, pr, assignments[key], settings, now)
-        view = public_pr(pr, run, entry, cfg, reviews, detail=False)
+        view = public_pr(pr, run, entry, cfg, reviews, detail)
         if view["classified"]:
             classified.append(view)
         else:
@@ -703,6 +710,44 @@ def index(
     order = list(CATEGORIES.values())
     classified.sort(key=lambda v: (order.index(v["category"]), -v["weight"]))
     return classified, others, left
+
+
+def status_line(view: dict) -> str:
+    """The line that a PR gets on GitHub: whose turn it is, and the result of the AI review.
+
+    `view` is a `public_pr` with detail, so the line holds public values only.
+    """
+    if view["draft"]:
+        return "Draft, not in the review queue"
+    if not view["classified"]:
+        return "Not classified yet"
+
+    def who(*statuses) -> str:
+        found = [r["login"] for r in view["reviewers"] if r["status"] in statuses]
+        first, *rest = found or ["a reviewer"]
+        return f"{first} and {len(rest)} others" if len(rest) > 1 else " and ".join([first, *rest])
+
+    phase = view["phase"]
+    if phase == PHASES[0]:
+        line = f"Waiting for review by {who(PHASES[0])}"
+    elif phase == PHASES[1]:
+        reviewed = who("Changes requested", "Commented", "Review dismissed")
+        line = f"Waiting for author: re-request {reviewed} when ready"
+    elif phase == "Approved":
+        line = f"Approved by {who('Approved')}"
+    elif phase == FINAL:
+        line = f"Approved by {who('Approved')}, needs a final approval"
+    else:
+        line = "Waiting for a reviewer"
+    if (review := view["review"]) is None:
+        return line
+    blocking = sum(f["blocking"] for f in review["findings"])
+    minor = len(review["findings"]) - blocking
+    found = [plural(blocking, "possible problem")] if blocking else []
+    if minor:
+        found.append(f"{minor} minor" if blocking else plural(minor, "minor problem"))
+    old = " of an older commit" if review["outdated"] else ""
+    return f"{line} · AI review{old}: {', '.join(found) or 'no findings'}"
 
 
 def qualifiers(view: dict) -> tuple[tuple[str, str], ...]:

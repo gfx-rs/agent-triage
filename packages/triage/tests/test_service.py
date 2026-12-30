@@ -151,7 +151,7 @@ def test_the_stop_ends_the_workers_of_a_doc_build(app):
 def test_an_error_of_a_push_ends_neither_the_push_loop_nor_the_server(
     cfg, app, monkeypatch, caplog
 ):
-    wake, pushes = threading.Event(), []
+    wake, pushes, checks = threading.Event(), [], []
 
     def fail(db, cfg, client, writer):
         pushes.append((client, writer, db.execute("SELECT 1").fetchone()[0]))
@@ -159,17 +159,23 @@ def test_an_error_of_a_push_ends_neither_the_push_loop_nor_the_server(
             # The wake comes before the sleep: the loop goes on at once.
             wake.set()
             raise RuntimeError("boom")
+        if len(pushes) == 2:
+            wake.set()
+            return
         # A stop in a push ends the loop.
         stop(app)
         assert claude.STOP.wait(WAIT)
         raise claude.Stopped
 
     monkeypatch.setattr(push, "push", fail)
+    monkeypatch.setattr(push, "push_checks", lambda db, *args: checks.append(args))
+    monkeypatch.setattr(service, "WATCH_RETRY", 0)
     loop = functools.partial(service.run_push, cfg, "client", "writer", wake)
     wake.set()
     service.serve(app, "127.0.0.1", 0, [wake], {"push": loop})
-    assert pushes == [("client", "writer", 1)] * 2
-    assert "the push of the assignments stopped" in caplog.text and "boom" in caplog.text
+    assert pushes == [("client", "writer", 1)] * 3
+    assert checks == [(cfg, "writer", wake)]
+    assert "the push stopped" in caplog.text and "boom" in caplog.text
 
 
 def test_the_push_loop_makes_no_push_before_a_wake(cfg, app, monkeypatch):

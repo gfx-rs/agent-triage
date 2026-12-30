@@ -147,6 +147,7 @@ LIMITS = {
     "retriage_hours": Limit(1, 8760, integer=True),
     "write_labels": Limit(0, 1, integer=True),
     "write_label_descriptions": Limit(0, 1, integer=True),
+    "write_checks": Limit(0, 1, integer=True),
 }
 
 

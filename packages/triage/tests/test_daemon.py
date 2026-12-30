@@ -880,6 +880,24 @@ def test_a_wake_ends_the_sleep(cfg, db, fakes):
     assert db.execute("SELECT step FROM daemon").fetchone()[0] == "stopped"
 
 
+def test_the_next_run_wakes_the_push_for_the_last_one(cfg, db, fakes):
+    for n in (1, 2):
+        add_pr(db, n)
+    wake_push, woken = threading.Event(), []
+
+    def hook(number):
+        woken.append(wake_push.is_set())
+        wake_push.clear()
+
+    class Wake(threading.Event):
+        def wait(self, timeout):
+            claude.STOP.set()
+
+    fakes.hook = hook
+    daemon.daemon(db, cfg, None, "t", OFF, Wake(), wake_push)
+    assert woken == [True, True]
+
+
 class Stop(Exception):
     pass
 

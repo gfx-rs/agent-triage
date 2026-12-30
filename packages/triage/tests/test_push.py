@@ -1,12 +1,13 @@
 """Tests of the push: the assignments of the database against a fake GitHub."""
 
 import json
+import threading
 from datetime import timedelta
 
 import httpx
 import pytest
 
-from conftest import NOW, SLUG, add_pr
+from conftest import HEAD, NOW, SLUG, add_pr, add_run, output_value
 from triage import activity, assigner, claude, github, push, store
 from triage.config import Reviewer
 
@@ -453,3 +454,122 @@ def test_the_stop_ends_a_push(cfg, db, hub, assign):
     with pytest.raises(claude.Stopped):
         push.push(db, cfg, github.Client(lambda: "read-token"), hub.writer)
     assert hub.sent == []
+
+
+class Checks:
+    """The check runs on GitHub: `sent` has each write as (ID, or None for a new one; commit; line).
+    A write of a PR of `broken` fails with that status."""
+
+    def __init__(self):
+        self.sent, self.broken = [], {}
+
+    def on(self, db, setting):
+        return assigner.settings(db)[setting] == 1
+
+    def set_check(self, db, slug, head, check, line, url):
+        number = int(url.removeprefix(f"https://triage.test/pr/{SLUG}/"))
+        if status := self.broken.get(number):
+            request = httpx.Request("POST", github.API)
+            httpx.Response(status, request=request).raise_for_status()
+        self.sent.append((check, head, line))
+        return check or len(self.sent)
+
+
+@pytest.fixture
+def checks(cfg, db, monkeypatch):
+    """Push the check runs, and return the writes of this push. `checks.hub` is the GitHub."""
+    monkeypatch.setattr(push, "CHECK_PAUSE", 0)
+    assigner.init(db, cfg)
+    assigner.set_settings(db, {"write_checks": 1}, "eve")
+    hub = Checks()
+
+    def checks(wake=False):
+        before, event = len(hub.sent), threading.Event()
+        if wake:
+            event.set()
+        push.push_checks(db, cfg, hub, event)
+        return hub.sent[before:]
+
+    checks.hub = hub
+    return checks
+
+
+def add_review(db, number=1, **over) -> None:
+    """Add a run whose findings are public, if `over` has no injection verdict."""
+    add_run(db, number, schema='{"blocking": 0}', output=json.dumps(output_value(**over)))
+
+
+def test_a_check_run_follows_the_state_of_the_pr(cfg, db, clock, checks):
+    add_pr(db)
+    # Each ready PR with no public result has this line, so it does not tell of a hidden one.
+    assert checks() == [(None, HEAD, "Not classified yet")]
+    add_review(db)
+    review = "AI review: no findings"
+    assert checks() == [(1, HEAD, f"Waiting for a reviewer · {review}")]
+    assert checks() == []
+    assigner.assign(db, cfg, SLUG, 1, "eve", "eve", clock())
+    assert checks() == [(1, HEAD, f"Waiting for review by eve · {review}")]
+    # A new commit needs a new check run, also for the same line.
+    facts(db, head_sha="new")
+    line = "Waiting for review by eve · AI review of an older commit: no findings"
+    assert checks() == [(None, "new", line)]
+    facts(db, draft=1)
+    assert checks() == [(4, "new", "Draft, not in the review queue")]
+    # A draft gets no new one.
+    facts(db, head_sha="newer")
+    assert checks() == []
+    facts(db, draft=0, state="closed")
+    assert checks() == []
+
+
+def test_a_check_run_loses_its_text_with_the_public_result(db, checks):
+    add_pr(db)
+    add_review(db)
+    checks()
+    add_review(db, injection={"verdict": True, "quote": "q"})
+    assert checks() == [(1, HEAD, "Not classified yet")]
+
+
+def test_an_error_of_a_check_run(cfg, db, checks, caplog):
+    for n in (1, 2):
+        add_pr(db, n)
+        add_review(db, n)
+    checks.hub.broken = {1: 422}
+    assert len(checks()) == 1 and "#1: check run write failed" in caplog.text
+    checks.hub.broken = {}
+    assert len(checks()) == 1
+    # After an error of a change, the next push makes a new check run.
+    assigner.assign(db, cfg, SLUG, 2, "eve", "eve", store.now())
+    checks.hub.broken = {2: 404}
+    assert checks() == []
+    checks.hub.broken = {}
+    [(check, _, _)] = checks()
+    assert check is None
+    # A limit of GitHub ends the push.
+    facts(db, 1, head_sha="new")
+    checks.hub.broken = {1: 403}
+    with pytest.raises(httpx.HTTPStatusError):
+        checks()
+
+
+def test_a_check_run_needs_the_setting(db, checks):
+    add_pr(db)
+    add_review(db)
+    assigner.set_settings(db, {"write_checks": 0}, "eve")
+    assert checks() == []
+
+
+def test_a_wake_ends_the_push_of_the_check_runs_after_a_write(db, checks):
+    for n in (1, 2):
+        add_pr(db, n)
+    assert [len(checks(wake=True)) for _ in range(3)] == [1, 1, 0]
+
+
+def test_a_stop_ends_the_push_of_the_check_runs(db, checks):
+    for n in (1, 2):
+        add_pr(db, n)
+        add_review(db, n)
+    claude.STOP.set()
+    with pytest.raises(claude.Stopped):
+        checks()
+    assert len(checks.hub.sent) == 1

@@ -1,12 +1,17 @@
-"""The push of the assignments to GitHub. See DESIGN.md, "GitHub writes"."""
+"""The push of the assignments and the check runs to GitHub. See DESIGN.md, "GitHub writes"."""
 
 import logging
 import sqlite3
+import threading
 
-from . import activity, assigner, github, store
+from . import activity, assigner, claude, github, store
 from .config import Config
+from .web import views
 
 log = logging.getLogger(__name__)
+
+# The seconds after each write of a check run. GitHub allows 80 such writes a minute.
+CHECK_PAUSE = 1
 
 
 def push(db: sqlite3.Connection, cfg: Config, client: github.Client, writer: github.Writer) -> None:
@@ -47,3 +52,42 @@ def push(db: sqlite3.Connection, cfg: Config, client: github.Client, writer: git
                     else:
                         log.warning("%s#%d: GitHub refused to %s %s %s", *text)
                 assigner.store_change(db, c, done)
+
+
+def push_checks(
+    db: sqlite3.Connection, cfg: Config, writer: github.Writer, wake: threading.Event
+) -> None:
+    """Write the `views.status_line` of each open PR whose check run is of another commit or has
+    another line, and store it. Return after a write if `wake` is set: there is newer data to push.
+
+    A draft gets no new check run, but one of its head is changed. An error of one PR is as in
+    `push`. After an error, the next push makes a new check run in place of a change.
+    """
+    if not writer.on(db, "write_checks"):
+        return
+    old = {(r["repo"], r["number"]): r for r in db.execute("SELECT * FROM pr_check")}
+    heads = {(p["repo"], p["number"]): p["head_sha"] for p in store.open_prs(db, cfg)}
+    classified, others, _ = views.index(
+        db, cfg, assigner.settings(db), store.now(), only=heads, detail=True
+    )
+    activity.step("Write the check runs", len(heads))
+    for view in classified + others:
+        activity.advance()
+        repo, number, line = view["repo"], view["number"], views.status_line(view)
+        head, last = heads[repo, number], old.get((repo, number))
+        if last is not None and last["head_sha"] != head:
+            last = None
+        if last["line"] == line if last else view["draft"]:
+            continue
+        url = f"{cfg.web.base_url.rstrip('/')}/pr/{repo}/{number}"
+        with github.of_one_pr(repo, number, "check run write"):
+            db.execute("DELETE FROM pr_check WHERE repo = ? AND number = ?", (repo, number))
+            check = writer.set_check(db, repo, head, last and last["id"], line, url)
+            db.execute(
+                "INSERT INTO pr_check (repo, number, head_sha, id, line) VALUES (?, ?, ?, ?, ?)",
+                (repo, number, head, check, line),
+            )
+        if claude.STOP.wait(CHECK_PAUSE):
+            raise claude.Stopped
+        if wake.is_set():
+            return

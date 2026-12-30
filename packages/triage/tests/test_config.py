@@ -28,6 +28,7 @@ def test_the_shipped_config_loads():
     assert (cfg.defaults["prompt_runs_per_day"], cfg.defaults["prompt_paused"]) == (50, 0)
     assert (cfg.defaults["expire_days"], cfg.defaults["new_commits_days"]) == (21, 14)
     assert cfg.defaults["write_labels"] == cfg.defaults["write_label_descriptions"] == 0
+    assert cfg.defaults["write_checks"] == 1 and cfg.web.base_url == "https://triage.wgpu.rs"
     assert [r.login for r in cfg.reviewers if not r.write] == ["inner-daemons"]
     assert cfg.reviewer("WUMPF").login == "Wumpf" and not cfg.is_reviewer("someone")
     for r in cfg.repos:

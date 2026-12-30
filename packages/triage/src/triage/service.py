@@ -22,7 +22,8 @@ from .config import RUN_SETTINGS, Config
 
 log = logging.getLogger(__name__)
 
-# The seconds between two looks of `run_refresh` or `run_watch` at the database, and after an error.
+# The seconds between two looks of `run_refresh` or `run_watch` at the database, and after an error
+# of these or of `run_push`.
 WATCH_SECONDS = 0.5
 WATCH_RETRY = 60
 
@@ -78,10 +79,13 @@ def run_push(
                 return
             try:
                 push.push(db, cfg, client, writer)
+                push.push_checks(db, cfg, writer, wake)
             except claude.Stopped:
                 return
             except Exception:
-                log.exception("the push of the assignments stopped")
+                log.exception("the push stopped")
+                # GitHub asks for a wait of a minute after a rate limit.
+                claude.STOP.wait(WATCH_RETRY)
 
 
 def run_refresh(cfg: Config, client: github.Client, wake_push: threading.Event) -> None:

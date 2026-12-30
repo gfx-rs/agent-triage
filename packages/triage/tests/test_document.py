@@ -4,7 +4,7 @@ import subprocess
 import pytest
 
 from conftest import commit, connection, git, make_repo, pr_node
-from triage import document
+from triage import document, github
 from triage_mcp import git as mcp_git
 
 
@@ -302,6 +302,15 @@ def with_checks(*contexts, state="FAILURE"):
     rollup = {"state": state, "contexts": {"nodes": list(contexts)}}
     commit = {"oid": "h" * 40, "statusCheckRollup": rollup}
     return pr_node(commits=connection([{"commit": commit}]))
+
+
+def test_the_check_run_of_this_tool_is_not_ci():
+    own = run(github.CHECK_NAME, "NEUTRAL", app="triage-bot", job=1)
+    pr = with_checks(own)
+    assert document.checks(pr) == [] and document.ci_facts(pr, [])["state"] is None
+    job = run(github.CHECK_NAME, "FAILURE", job=2)
+    checks = document.checks(with_checks(own, job))
+    assert [(c["name"], c["state"]) for c in checks] == [(github.CHECK_NAME, "failed")]
 
 
 def test_checks_and_ci_facts(monkeypatch):

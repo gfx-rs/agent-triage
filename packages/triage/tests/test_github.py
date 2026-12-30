@@ -182,6 +182,34 @@ def test_the_writer_makes_no_token_while_the_setting_is_off(cfg, db):
     assert sent == []
 
 
+def test_set_check(cfg, db):
+    assigner.init(db, cfg)
+    asked, sent = [], []
+    hub = github.Writer(lambda: asked.append("token") or "write-token")
+
+    def answer(request):
+        sent.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"id": 7})
+
+    hub.http = httpx.Client(transport=httpx.MockTransport(answer))
+    url = "https://triage.test/pr/o/r/1"
+    assigner.set_settings(db, {"write_checks": 0}, "eve")
+    with pytest.raises(RuntimeError, match="write_checks is off"):
+        hub.set_check(db, "o/r", "abc", None, "Line", url)
+    assert asked == sent == []
+    assigner.set_settings(db, {"write_checks": 1}, "eve")
+    assert hub.set_check(db, "o/r", "abc", None, "Line", url) == 7
+    assert hub.set_check(db, "o/r", "abc", 7, "Other", url) == 7
+    (new, path, body), (change, changed_path, other) = sent
+    assert (new, path) == ("POST", "/repos/o/r/check-runs")
+    assert (change, changed_path) == ("PATCH", "/repos/o/r/check-runs/7")
+    assert (body.pop("name"), body.pop("head_sha")) == ("wgpu triage", "abc")
+    # It is never red, yellow or green.
+    for x, line in ((body, "Line"), (other, "Other")):
+        assert (x["status"], x["conclusion"], x["details_url"]) == ("completed", "neutral", url)
+        assert x["output"]["title"] == line and url in x["output"]["summary"]
+
+
 def test_the_writer_makes_no_token_while_the_switch_of_the_person_is_off(cfg, db):
     set_writes(db, cfg, *WRITES)
     # The settings and the switch of another person do not turn the write on.

@@ -97,7 +97,11 @@ def test_one_token_can_write(pem, tmp_path, monkeypatch):
     monkeypatch.setenv("TRIAGE_APP_KEY_FILE", str(path))
     read, write = github_app.tokens(["o/r"], "")
     assert set(read.permissions.values()) == {"read"}
-    assert {k for k, v in write.permissions.items() if v == "write"} == {"issues", "pull_requests"}
+    assert {k for k, v in write.permissions.items() if v == "write"} == {
+        "checks",
+        "issues",
+        "pull_requests",
+    }
     # A token is made at the first call.
     assert (read.token, write.token) == ("", "")
     with pytest.raises(SystemExit, match="one owner"):

@@ -4,12 +4,14 @@ This tool helps the maintainers of [wgpu](https://github.com/gfx-rs/wgpu) and
 [wgpu-native](https://github.com/gfx-rs/wgpu-native) review PRs. When your PR is ready for review,
 Claude, an AI model, reviews the code and sorts the PR: bug or enhancement, WebGPU or native, and
 which labels fit. Later, the tool gives the PR to a maintainer, who does the real review on GitHub.
-When you have answered a review, re-request it on GitHub: that puts your PR back in the queue of the
-reviewer. If you have many open PRs, log in with GitHub and put them in the order in which you want
-their reviews: the first one gets the best chance, and a new PR goes to the bottom. Each PR has a
-public page with Claude's findings, the labels, the priority and the reviewers, and a link to the
-prompt and the input of the review. Claude can be wrong, and it cannot comment on, approve, close or
-merge a PR. A few results, such as a possible security problem, are only for maintainers.
+The check "wgpu triage" on the PR says whose turn it is and what Claude found. It is always gray and
+never blocks a merge. When you have answered a review, re-request it on GitHub: that puts your PR
+back in the queue of the reviewer. If you have many open PRs, log in with GitHub and put them in the
+order in which you want their reviews: the first one gets the best chance, and a new PR goes to the
+bottom. Each PR has a public page with Claude's findings, the labels, the priority and the
+reviewers, and a link to the prompt and the input of the review. Claude can be wrong, and it cannot
+comment on, approve, close or merge a PR. A few results, such as a possible security problem, are
+only for maintainers.
 
 The rest of this page is for the maintainers. The tool calls you a reviewer. To start, log in with
 GitHub, press your name in the header and uncheck **Paused**. To run or change the tool, see
@@ -170,10 +172,11 @@ The text of a PR can try to steer Claude, so check a finding before you rely on 
 such an attempt, its review is not public, but the PR can still enter the pool. **Needs a look**
 lists these PRs, and those that Claude failed to review.
 
-The tool writes to GitHub as a bot, never in your name. It can add labels, set their descriptions,
-and add assignees and review requests. It removes only assignees and requests that it added, and the
-assignees with **Inherit assignments** on who gave up the PR. All of this is off until a maintainer
-turns it on.
+The tool writes to GitHub as a bot, never in your name. It shows the state of each PR as a check. It
+can also add labels, set their descriptions, and add assignees and review requests. It removes only
+assignees and requests that it added, and the assignees with **Inherit assignments** on who gave up
+the PR. All but the check is off until a maintainer turns it on. To stop the check, set **Show the
+state on each PR** to 0 under **Service**, then **Settings**. The checks that are there stay.
 
 ## What is public
 
