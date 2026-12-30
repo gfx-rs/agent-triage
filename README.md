@@ -70,9 +70,12 @@ the 21 days are defaults: "Days before new commits count" and "Days to take back
 - PRs under **Waiting for author**, **Approved** and **Draft** use no slot, but they stay yours
   until they close. If you are done with one, press **Return**. It enters the pool only when it
   needs a reviewer again.
+- Without write access, your approval takes the PR out of your queue. It goes to **Needs final
+  approval** on the **Queues** page. A re-request brings it back to you.
 - **Unblock**, on the PR page, ends the block of **Return and block**.
 - If you approved the PR or requested changes before you get it with **Assign**, **Reassign** or on
-  GitHub, that review counts: the PR is under **Approved** or **Waiting for author**.
+  GitHub, that review counts: the PR is under **Approved** or **Waiting for author**. Without write
+  access, you do not get a PR that you approved.
 - An earlier comment counts only if you assign the PR to yourself and it has no newer commits.
 
 If another maintainer with write access reviews a PR in your queue before you do, it is in both
@@ -106,8 +109,9 @@ of that category at random. The chance of a PR is its **weight**, which is highe
 - the PR is high in the order of its author, by default the oldest first;
 - the PR has been ready for review for a long time.
 
-A PR that a reviewer without write access approved is picked before all others, for a reviewer with
-write access.
+A PR that a reviewer without write access approved has no reviewer until someone with write access
+gets it. It waits under **Needs final approval** on the **Queues** page. Press **Take** there, or let
+the next refill of a reviewer with write access pick it: it goes before all others.
 
 The PR page shows the weight under **Priority**. The link next to your name shows the **dispatch**:
 the picks that the tool made for you, and the whole pool at that time. If you do not know why a PR

@@ -11,6 +11,7 @@ import pytest
 
 from conftest import NOW, SLUG, add_pr, add_run, add_usage
 from triage import assigner, store
+from triage.assigner.tables import insert_assignment
 
 FAILED = {"status": "failed", "trigger": "prompt"}
 
@@ -111,6 +112,30 @@ def test_step_10_keeps_each_run_and_what_refers_to_it(db):
         add_run(db, trigger="other")
     names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert {"run_pr", "run_started"} <= names
+
+
+def test_step_11_keeps_each_assignment(cfg, db):
+    assigner.init(db, cfg)
+    add_pr(db)
+    query = "SELECT sql FROM sqlite_master WHERE tbl_name = 'assignment' ORDER BY type"
+    new = [r["sql"] for r in db.execute(query)]
+    [table] = [x for x in new if x and x.startswith("CREATE TABLE")]
+    old = table.replace("'given_back',\n     'approved')", "'given_back')")
+    assert old != table
+    db.execute("DROP TABLE assignment")
+    db.execute(old)
+    db.execute(next(x for x in new if x and "INDEX" in x))
+    pr = {"repo": SLUG, "number": 1}
+    ids = [insert_assignment(db, pr, x, "dispatch", "2026", weight=1.5) for x in ("a", "b")]
+    before = [dict(r) for r in db.execute("SELECT * FROM assignment")]
+    db.execute("PRAGMA user_version = 10")
+    store.init(db)
+    assert [dict(r) for r in db.execute("SELECT * FROM assignment")] == before
+    db.execute("UPDATE assignment SET end_reason = 'approved' WHERE id = ?", (ids[0],))
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        db.execute("UPDATE assignment SET end_reason = 'other'")
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        insert_assignment(db, pr, "a", "dispatch", "2026")
 
 
 def test_the_long_texts_are_compressed(db):

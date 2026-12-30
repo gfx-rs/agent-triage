@@ -1545,17 +1545,39 @@ def boards(db, cfg: Config, now: datetime) -> list[dict]:
     return [board(db, cfg, r, now, hour) for r in assigner.reviewers(db, cfg)]
 
 
+def final_approvals(db, cfg: Config, now: datetime) -> list[dict]:
+    """The PRs with no reviewer that a reviewer with no write access approved, the oldest approval
+    first. Not each of them is in the pool. The public queues show all of these fields.
+
+    `by` has the logins of these reviewers, and `at` the time of the oldest approval.
+    """
+    held, settings, out = assigner.all_open(db), assigner.settings(db), []
+    for pr in store.open_prs(db, cfg):
+        found = assigner.approvals(pr, cfg)
+        if pr["draft"] or held[pr["repo"], pr["number"]] or not found:
+            continue
+        if review(cfg, pr, [], settings, now)["phase"] != "No reviewer":
+            continue
+        by = [r.login for r in cfg.reviewers if r.login.lower() in found]
+        item = {k: pr[k] for k in ("repo", "number", "title", "author")}
+        out.append(item | {"by": by, "at": min(found.values())})
+    return sorted(out, key=lambda x: x["at"])
+
+
 # The fields of a reviewer and of an assignment on the public queues.
 PUBLIC_REVIEWER = ("login", "write", "paused", "queue_limit")
 PUBLIC_ASSIGNMENT = ("repo", "number", "title", "over")
 
 
-def public_boards(db, cfg: Config, now: datetime) -> list[dict]:
-    """The `fill_slots` of each reviewer of the config, with public fields only.
+def public_boards(db, cfg: Config, now: datetime) -> tuple[list[dict], list[dict]]:
+    """The `fill_slots` of each reviewer of the config, with public fields only, and the
+    `final_approvals`.
 
     A PR whose `public_pr` names no reviewer is not in them, and no count includes it.
     """
-    classified, others, _ = index(db, cfg, assigner.settings(db), now, only=assigner.all_open(db))
+    waiting = final_approvals(db, cfg, now)
+    only = assigner.all_open(db).keys() | {(x["repo"], x["number"]) for x in waiting}
+    classified, others, _ = index(db, cfg, assigner.settings(db), now, only=only)
     shown = {(v["repo"], v["number"]) for v in classified + others if v["reviewers"]}
     out = []
     for r in assigner.reviewers(db, cfg):
@@ -1570,7 +1592,7 @@ def public_boards(db, cfg: Config, now: datetime) -> list[dict]:
             | {k: filled[k] for k in ("active", "empty")}
             | {"groups": groups, "slots": {name: groups[name] for name in IN_SLOTS}}
         )
-    return out
+    return out, [x for x in waiting if (x["repo"], x["number"]) in shown]
 
 
 def system(db, cfg: Config, now: datetime) -> dict:

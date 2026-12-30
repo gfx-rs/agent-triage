@@ -2336,6 +2336,50 @@ def test_the_queue_of_another_maintainer(client, github, db, cfg):
         assert "/queue/" not in client.get(path).text and '"/queue"' not in client.get(path).text
 
 
+def test_the_prs_that_need_a_final_approval(client, github, db):
+    approved = {"by": "dan", "at": "2026-12-17T00:00:00Z", "state": "APPROVED", "head": "h"}
+    for n, at in (
+        (1, "2026-12-17T00:00:00Z"),
+        (2, "2026-12-16T00:00:00Z"),
+        (3, "2026-12-15T00:00:00Z"),
+    ):
+        add_pr(db, n, reviews=[approved | {"at": at}])
+        # The public view does not show that PR 3 has a review: it has an injection verdict.
+        add_run(db, n, out=output(injection={"verdict": n == 3, "quote": "q" if n == 3 else None}))
+
+    def listed():
+        page = client.get("/queues").text
+        if "Needs final approval" not in page:
+            return [], page
+        part = page.split("Needs final approval")[1].split("</ul>")[0]
+        assert part.count("approved by dan") == part.count("<li>")
+        return re.findall(r'class="slot ok" href="/pr/o/r/(\d)"', part), part
+
+    numbers, part = listed()
+    assert numbers == ["2", "1"] and "<button" not in part
+    log_in(client, github, "dan")
+    numbers, part = listed()
+    assert numbers == ["3", "2", "1"] and "<button" not in part
+    log_in(client, github)
+    numbers, part = listed()
+    assert numbers == ["3", "2", "1"]
+    url = f"/pr/{REPO}/2/assign"
+    assert f'data-act="{url}" data-reviewer="alice">Take<' in part
+    assert post(client, url, {"reviewer": "alice"}).json()["ok"]
+    assert listed()[0] == ["3", "1"]
+    # A PR with no run is not in the pool, but it is on the list. No "Take" on an own PR.
+    add_pr(db, 4, author="alice", reviews=[approved | {"at": "2026-12-18T00:00:00Z"}])
+    numbers, part = listed()
+    assert numbers == ["3", "1", "4"] and part.count(">Take<") == 2
+    again = {"by": "carol", "reviewer": "dan", "at": "2026-12-18T00:00:00Z"}
+    db.execute("UPDATE pr SET requests = ? WHERE number = 1", (json.dumps([again]),))
+    both = json.dumps([approved, approved | {"by": "alice"}])
+    db.execute("UPDATE pr SET reviews = ? WHERE number = 3", (both,))
+    assert listed()[0] == ["4"]
+    db.execute("UPDATE pr SET state = 'merged'")
+    assert listed()[0] == []
+
+
 def test_public_queues(client, github, db):
     approved = {"by": "alice", "at": "2026-12-17T00:00:00Z", "state": "APPROVED", "head": "h"}
     for n in range(1, 7):

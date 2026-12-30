@@ -507,8 +507,7 @@ order: it goes after the others, by `ready_at`. A reset deletes the row.
 An open PR that is not a draft is in the pool if:
 
 - It has an `ok` run, and the share of its category is above 0.
-- It has no open assignment. A `reviewed` one of a reviewer with no write access does not count
-  while that reviewer approves.
+- It has no open assignment.
 - No reviewer with write access approves it.
 - It does not wait on its author: no reviewer requests changes. A later review request of a person
   for that reviewer ends the wait. So do new commits, when they and the review are at least
@@ -520,6 +519,11 @@ An open PR that is not a draft is in the pool if:
 assignee alone does not keep a PR out, but the `human` assignment of "Inherit assignments" does.
 Failing CI, merge conflicts and an injection verdict do not. The "needs a human look" list has the
 PRs with an injection verdict and those with `max_failures` failed runs.
+
+"Needs final approval" on the queues page has the PRs with no assignment that a reviewer with no
+write access approves, if they do not wait on their author and no write reviewer approves them. A
+later review request of a person for that reviewer sets the approval aside. The list also has PRs
+that are not in the pool, for example with no `ok` run: "Take" works for these too.
 
 ## Assignment
 
@@ -534,6 +538,9 @@ PRs with an injection verdict and those with `max_failures` failed runs.
   `given_back`, which blocks the reviewer from the PR until a maintainer clears the block or assigns
   it again, or the reviewer reviews it as in rule 4. "Leave" replaces both while another write
   reviewer has the PR too, and does not block.
+- An approval of a reviewer with no write access ends the assignment (`approved`), as only a write
+  reviewer can approve the merge. While that approval counts, "Assign" and "Reassign" refuse the
+  reviewer, and rule 6 skips them.
 - "Assign", "Reassign" and rule 6 make a `reviewed` assignment if an earlier review of the reviewer
   counts. An approval or a request for changes counts, unless it is dismissed, a person requested a
   review after it, or new commits as in "Pool" follow a request for changes. A comment counts only
@@ -564,9 +571,11 @@ queues. None of these writes to GitHub; the push does. A `human` assignment chan
 reviewer or a repository that is not in the config ends its assignments first.
 
 1. The PR is closed or merged: end it.
-2. `active`, and the reviewer has a review after `active_since`: `reviewed`.
+2. `active`, and the reviewer has a review after `active_since`: `reviewed`. If the reviewer
+   approves and has no write access: end it (`approved`).
 3. `reviewed`, and a person requests a new review, or the reviewer requested changes and there are
-   new commits as in "Pool": `active` again, also over the limit.
+   new commits as in "Pool": `active` again, also over the limit. For an `approved` one, a request
+   makes a new assignment of the same source.
 4. `active`: each write reviewer who reviewed the PR, did not write it and has no open assignment of
    it gets a `manual` one. The one with the newest review becomes the `other_reviewer`. A review
    counts if it is after `active_since`, after the newest request of a person for the assigned
@@ -579,9 +588,10 @@ reviewer or a repository that is not in the config ends its assignments first.
 7. A `human` assignment ends when the assignee goes or the option goes off.
 
 Rules 4 and 5 leave out `human` assignments, and rule 5 also `manual` ones. Sync never brings back
-an ended assignment. When an assignment stays `active` without its `other_reviewer`, its days start
-again: `active_since` becomes the time of that request, or of the PR facts (`seen_at`, which each
-poll renews). Thus a review that the facts do not have yet still counts.
+an assignment that ended for another reason than `approved`. When an assignment stays `active`
+without its `other_reviewer`, its days start again: `active_since` becomes the time of that request,
+or of the PR facts (`seen_at`, which each poll renews). Thus a review that the facts do not have yet
+still counts.
 
 ## Web
 

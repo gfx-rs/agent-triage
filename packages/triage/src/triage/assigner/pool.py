@@ -48,12 +48,21 @@ def decisions(pr, cfg) -> list[tuple]:
     return [(r, newest[r.login.lower()]) for r in cfg.reviewers if r.login.lower() in newest]
 
 
+def _asked(pr) -> dict[str, str]:
+    """The time of the newest request of a person for each reviewer, by login in lower case."""
+    return {q["reviewer"].lower(): q["at"] for q in human_requests(pr)}
+
+
 def approvals(pr, cfg) -> dict[str, str]:
-    """The time of the approval of each reviewer with no write access, by login in lower case."""
+    """The time of the approval of each reviewer with no write access, by login in lower case.
+
+    An approval does not count if a later request of a person asks that reviewer again.
+    """
+    asked = _asked(pr)
     return {
         r.login.lower(): x["at"]
         for r, x in decisions(pr, cfg)
-        if not r.write and x["state"] == "APPROVED"
+        if not r.write and x["state"] == "APPROVED" and asked.get(r.login.lower(), "") <= x["at"]
     }
 
 
@@ -72,7 +81,7 @@ def waits_on_author(pr, cfg, s: dict, now: datetime) -> str | None:
     It waits if one of the `decisions` requests changes, no later request of a person asks that
     reviewer again, and the PR has no `new_commits` after it.
     """
-    asked = {q["reviewer"].lower(): q["at"] for q in human_requests(pr)}
+    asked = _asked(pr)
     for r, x in decisions(pr, cfg):
         if x["state"] != "CHANGES_REQUESTED" or asked.get(r.login.lower(), "") > x["at"]:
             continue
@@ -92,12 +101,8 @@ def check(db, cfg, pr, run, assignments, rank: int, s: dict, now: datetime) -> t
         return "PR is a draft", None
     if run is None:
         return "no ok run", None
-    approved = approvals(pr, cfg)
-    held = [
-        a for a in assignments if a["state"] != "reviewed" or a["reviewer"].lower() not in approved
-    ]
-    if held:
-        return f"{held[0]['state']} assignment of {held[0]['reviewer']}", None
+    if assignments:
+        return f"{assignments[0]['state']} assignment of {assignments[0]['reviewer']}", None
     for r, x in decisions(pr, cfg):
         if r.write and x["state"] == "APPROVED":
             return f"approved by {r.login} at {x['at']}", None
@@ -112,7 +117,7 @@ def check(db, cfg, pr, run, assignments, rank: int, s: dict, now: datetime) -> t
     entry = priority(pr, run, s, now, rank, cfg)
     if s[f"share_{entry['category']}"] <= 0:
         return "the share of its category is 0", None
-    if approved:
+    if approved := approvals(pr, cfg):
         entry["approved_at"] = min(approved.values())
     return None, entry
 

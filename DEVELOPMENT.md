@@ -157,9 +157,9 @@ row, or `insert_assignment` with `audit`.
 `ALL`, add it to `test_the_routes_for_all` too.
 
 **A new badge or button.** `/queue` is `queue.html.jinja` with the data of `views.queue`. For a
-visitor, `/queues` gets only the fields of `views.PUBLIC_REVIEWER` and `views.PUBLIC_ASSIGNMENT`. A
-template shows a missing key as nothing, with no error, so test the HTML. Only the `data-live`
-regions of a page update by themselves.
+visitor, `/queues` gets only the fields of `views.PUBLIC_REVIEWER`, `views.PUBLIC_ASSIGNMENT` and
+`views.final_approvals`. A template shows a missing key as nothing, with no error, so test the HTML.
+Only the `data-live` regions of a page update by themselves.
 
 **A new output field.** Change `output.py` and `config/prompt.md`. To make it public, add it to
 `views.public_pr`. To keep it private, also name it with the private fields at the start of the

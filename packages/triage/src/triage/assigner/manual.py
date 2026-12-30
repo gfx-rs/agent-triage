@@ -10,6 +10,7 @@ import sqlite3
 from datetime import datetime
 
 from .. import store
+from .pool import approvals
 from .sync import alone, clear_block, end, shared_with, still_counts
 from .tables import (
     assignment,
@@ -172,7 +173,7 @@ def request_run(
 
 def _give(db, cfg, pr, login: str, source: str, reason: str, actor: str, now, **cols) -> int:
     """Insert an assignment of `pr` for `login` and return its id. It is `reviewed` if an earlier
-    review of `login` `still_counts`.
+    review of `login` `still_counts`, and refused if that is an approval with no write access.
 
     `active_since` is the time of the PR facts, so a review that they do not have yet counts too.
     """
@@ -180,6 +181,8 @@ def _give(db, cfg, pr, login: str, source: str, reason: str, actor: str, now, **
     known = [pr["seen_at"], *(x["at"] for x in store.loads(pr["reviews"]))]
     cols["active_since"] = min(at, max(known))
     if still_counts(pr, cfg, login, actor, settings(db), now):
+        if login.lower() in approvals(pr, cfg):
+            raise ValueError(f"{login} approved the PR already, and has no write access")
         cols["state"] = "reviewed"
         reason += f"; the review of {login} counts"
     new_id = insert_assignment(db, pr, login, source, at, **cols)

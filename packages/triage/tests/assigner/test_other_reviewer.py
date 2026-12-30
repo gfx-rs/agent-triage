@@ -290,7 +290,7 @@ def test_a_reviewer_with_no_write_access_does_not_take_the_place(db, cfg, add_pr
     assigner.sync(db, cfg, now)
     [bob] = db.execute("SELECT id FROM assignment WHERE reviewer = 'Bob'").fetchone()
     assigner.leave(db, cfg, bob, "Bob", now)
-    assert open_rows(db) == [("alice", "active", None), ("dan", "reviewed", None)]
+    assert open_rows(db) == [("alice", "active", None)]
     with pytest.raises(ValueError, match="nobody else"):
         assigner.leave(db, cfg, a, "alice", now)
 

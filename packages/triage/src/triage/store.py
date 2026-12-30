@@ -374,9 +374,39 @@ def _step_10(db: sqlite3.Connection) -> None:
         db.execute(index)
 
 
+def _step_11(db: sqlite3.Connection) -> None:
+    """Let `assignment.end_reason` be 'approved'. Only a new table can have another CHECK."""
+    query = "SELECT sql FROM sqlite_master WHERE tbl_name = 'assignment' AND sql NOT NULL ORDER BY"
+    sql = [r["sql"] for r in db.execute(f"{query} type DESC").fetchall()]
+    # A new database has no assigner table here.
+    if not sql or "'approved'" in sql[0]:
+        return
+    # As in step 10: an old table refers to itself.
+    db.execute("PRAGMA defer_foreign_keys = ON")
+    db.execute("CREATE TEMP TABLE old_assignment AS SELECT * FROM assignment")
+    db.execute("DROP TABLE assignment")
+    db.execute(sql[0].replace("'given_back')", "'given_back', 'approved')"))
+    db.execute("INSERT INTO assignment SELECT * FROM old_assignment")
+    db.execute("DROP TABLE old_assignment")
+    for index in sql[1:]:
+        db.execute(index)
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
-STEPS = [_step_1, _step_2, _step_3, _step_4, _step_5, _step_6, _step_7, _step_8, _step_9, _step_10]
+STEPS = [
+    _step_1,
+    _step_2,
+    _step_3,
+    _step_4,
+    _step_5,
+    _step_6,
+    _step_7,
+    _step_8,
+    _step_9,
+    _step_10,
+    _step_11,
+]
 
 
 def version(db: sqlite3.Connection) -> int:

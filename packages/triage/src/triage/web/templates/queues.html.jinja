@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import board, freshness with context %}
+{% from "macros.html.jinja" import ago, board, freshness, slot with context %}
 {% block title %}Queues{% endblock %}
 {% block fresh %}<p class="fresh">{% if maintainer %}<span id="updated"></span>{% else %}{% for f in fresh %}{{ freshness(f) }}{% endfor %}{% endif %}</p>{% endblock %}
 {% block main %}
@@ -13,6 +13,23 @@
 <dialog class="dispatch"></dialog>
 {% endif %}
 <div class="boards"{% if maintainer %} data-live="boards"{% endif %}>
+{% if waiting %}
+<div class="board final">
+<div class="who"><b>Needs final approval</b></div>
+<div class="row">
+<div class="slots">{% for a in waiting %}{{ slot(a, " ok") }}{% endfor %}</div>
+<details class="change">
+<summary class="btn small">Details</summary>
+<ul class="waiting">
+{% for a in waiting %}
+<li>{{ slot(a) }} <span class="text">{{ a.title }} <span class="muted">approved by {{ a.by | join(", ") }} {{ ago(a.at) }}</span></span>
+{% if can_take and a.author | lower != maintainer | lower %}<span class="act"><button type="button" class="btn small" data-act="/pr/{{ a.repo }}/{{ a.number }}/assign" data-reviewer="{{ maintainer }}">Take</button><span class="act-error" role="alert"></span></span>{% endif %}</li>
+{% endfor %}
+</ul>
+</details>
+</div>
+</div>
+{% endif %}
 {% for r in reviewers %}{{ board(r) }}{% endfor %}
 </div>
 {% endblock %}

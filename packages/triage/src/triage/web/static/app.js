@@ -938,7 +938,7 @@ function showToken(token) {
   dialog.showModal();
 }
 
-/** Closes each open "Reassign" box when a click or the focus goes outside it, and on Escape. */
+/** Closes each open `details.change` box when a click or the focus goes outside it, and on Escape. */
 function closeBoxes() {
   const close = (keep) => {
     for (const box of document.querySelectorAll("details.change[open]")) {

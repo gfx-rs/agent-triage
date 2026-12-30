@@ -99,6 +99,22 @@ def test_an_earlier_review_counts(db, cfg, add_pr, now, how, state, over, starts
         assigner.sync(db, cfg, now)
 
 
+def test_an_approval_with_no_write_access_refuses_an_assignment(db, cfg, add_pr, now):
+    review = {"by": "dan", "at": REVIEWED, "state": "APPROVED", "head": "h"}
+    add_pr(1, reviews=[review], seen_at=SEEN)
+    with pytest.raises(ValueError, match="dan approved the PR already"):
+        assigner.assign(db, cfg, "o/r", 1, "dan", "alice", now)
+    a = assigner.assign(db, cfg, "o/r", 1, "alice", "alice", now)
+    with pytest.raises(ValueError, match="dan approved the PR already"):
+        assigner.move(db, cfg, a, "dan", "alice", now)
+    assert rows(db) == [(1, "alice", "manual", "active", None)]
+    # A person asks for another review.
+    ask = {"by": "carol", "reviewer": "dan", "at": SEEN}
+    add_pr(1, reviews=[review], seen_at=SEEN, requests=[ask])
+    assigner.move(db, cfg, a, "dan", "alice", now)
+    assert rows(db)[1] == (1, "dan", "manual", "active", None)
+
+
 def test_a_comment_counts_only_for_ones_own_assign(db, cfg, add_pr, now):
     add_pr(1, reviews=[{"by": "Bob", "at": REVIEWED, "state": "COMMENTED", "head": "h"}])
     assigner.assign(db, cfg, "o/r", 1, "Bob", "alice", now)

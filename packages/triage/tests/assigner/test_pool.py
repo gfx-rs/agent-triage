@@ -68,15 +68,9 @@ def test_an_approval_with_no_write_access(db, cfg, add_pr, add_run, now):
     approved = {"by": "dan", "at": "2026-12-12T00:00:00Z", "state": "APPROVED"}
     comment = {"by": "alice", "at": "2026-12-13T00:00:00Z", "state": "COMMENTED"}
     add_run(add_pr(1)["number"])
-    db.execute(
-        "INSERT INTO assignment (repo, number, reviewer, source, state, created_at, active_since)"
-        " VALUES ('o/r', 1, 'dan', 'dispatch', 'reviewed', 'x', 'x')"
-    )
-    held = "reviewed assignment of dan"
     for over, want in (
         ({"reviews": [approved]}, None),
         ({"reviews": [approved, comment | {"by": "dan"}]}, None),
-        ({"reviews": [approved | {"state": "COMMENTED"}]}, held),
         ({"reviews": [approved, comment]}, None),
     ):
         add_pr(1, **over)

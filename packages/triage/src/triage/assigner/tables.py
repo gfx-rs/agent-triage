@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS assignment (
   active_since TEXT NOT NULL,      -- creation or GitHub assign event, or the last re-request
   ended_at TEXT,
   end_reason TEXT CHECK (end_reason IN
-    ('closed', 'merged', 'draft', 'expired', 'returned', 'unassigned', 'removed', 'given_back')),
+    ('closed', 'merged', 'draft', 'expired', 'returned', 'unassigned', 'removed', 'given_back',
+     'approved')),
   weight REAL,                     -- the weight at the dispatch; NULL for human and manual
   other_reviewer TEXT              -- a write reviewer who has the PR too and reviewed it
                                    -- while this one did not; active only

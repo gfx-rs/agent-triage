@@ -145,8 +145,10 @@ def test_an_approval_with_no_write_access_goes_first(db, cfg, add_pr, add_run, n
     prs(add_pr, add_run, [6], reviews=[APPROVED | {"at": "2026-12-12T00:00:00Z"}])
     # dan has PR 5 from the tool, and approved PR 6 on GitHub only.
     assigner.set_reviewer(db, cfg, "dan", queue_limit=4, actor="a")
-    dans = insert_assignment(db, {"repo": "o/r", "number": 5}, "dan", "dispatch", APPROVED["at"])
-    db.execute("UPDATE assignment SET state = 'reviewed' WHERE id = ?", (dans,))
+    dans = insert_assignment(
+        db, {"repo": "o/r", "number": 5}, "dan", "dispatch", "2026-12-12T00:00:00Z"
+    )
+    assigner.sync(db, cfg, now)
     # Another reviewer with no write access gets neither.
     cfg.reviewers.append(Reviewer("eve", 4, write=False))
     assigner.init(db, cfg)
@@ -159,9 +161,8 @@ def test_an_approval_with_no_write_access_goes_first(db, cfg, add_pr, add_run, n
     picks = json.loads(d["picks"])
     assert [p["number"] for p in picks[:2]] == [6, 5] and len(picks) == 3
     assert assigner.replay(d) == picks
-    assert db.execute("SELECT state FROM assignment WHERE id = ?", (dans,)).fetchone()[0] == (
-        "reviewed"
-    )
+    end = db.execute("SELECT end_reason FROM assignment WHERE id = ?", (dans,)).fetchone()[0]
+    assert end == "approved"
     reasons = [r[0] for r in db.execute("SELECT reason FROM audit WHERE kind = 'assignment'")]
     assert reasons[-3].endswith("; approved with no write access at 2026-12-12T00:00:00Z")
 

@@ -196,8 +196,8 @@ class Reviewer:
     """The GitHub account ID, which the config must give. It decides the access to the web UI: after
     a rename, another user can take the old login."""
     write: bool = True
-    """Whether the reviewer has write access. Without it, an approval puts the PR first in the next
-    dispatch of a reviewer with write access."""
+    """Whether the reviewer has write access. Without it, an approval ends the assignment, and
+    the PR needs a final approval of a reviewer with write access."""
     timezone: str = "America/New_York"
     """The time zone that the assigner gives the reviewer when it creates the reviewer's row."""
 

@@ -67,6 +67,85 @@ def test_rule_2_review_after_active_since(db, cfg, add_pr, now):
     )
 
 
+def by_dan(at="2026-12-13T00:00:00Z", state="APPROVED"):
+    return {"by": "Dan", "at": at, "state": state, "head": "h"}
+
+
+def test_rule_2_ends_an_approval_with_no_write_access(db, cfg, add_pr, now):
+    for n, state in enumerate(("APPROVED", "CHANGES_REQUESTED", "COMMENTED"), 1):
+        add_pr(n, reviews=[by_dan(state=state)])
+    add_pr(4, reviews=[by_dan(), by_dan("2026-12-14T00:00:00Z", "COMMENTED")])
+    # The approval of the same PR by alice, who has write access, does not end hers.
+    add_pr(5, reviews=[by_dan(), by_dan() | {"by": "alice"}])
+    ids = [assign(db, n, "dan") for n in range(1, 6)] + [assign(db, 5)]
+    assigner.sync(db, cfg, now)
+    assert [get(db, i)["end_reason"] or get(db, i)["state"] for i in ids] == [
+        *["approved", "reviewed", "reviewed", "approved", "approved", "reviewed"]
+    ]
+    assert reason(db, ids[0]) == [
+        "rule 2: review of dan at 2026-12-13T00:00:00Z",
+        "rule 2: approval of dan, who has no write access",
+    ]
+
+
+@pytest.mark.parametrize("source", ["dispatch", "manual", "human"])
+def test_rule_3_a_request_after_an_approval_with_no_write_access(db, cfg, add_pr, now, source):
+    if source == "human":
+        inherit(db, cfg, "dan")
+    facts = {"reviews": [by_dan()], "assignees": [human("dan")]}
+    add_pr(1, **facts)
+    old = assign(db, 1, "dan", source=source)
+
+    def rows():
+        query = "SELECT id, source, state, active_since FROM assignment WHERE id != ?"
+        return [tuple(r)[1:] for r in db.execute(query, (old,))]
+
+    for _ in range(2):
+        assigner.sync(db, cfg, now)
+        assert get(db, old)["end_reason"] == "approved" and rows() == []
+    ask = {"by": "carol", "reviewer": "dan", "at": "2026-12-14T00:00:00Z"}
+    add_pr(1, **facts, requests=[ask])
+    since = human("dan")["at"] if source == "human" else ask["at"]
+    for _ in range(2):
+        assigner.sync(db, cfg, now)
+        assert rows() == [(source, "active", since)]
+    if source == "human":
+        return
+    # A return is the end of it.
+    assigner.return_pr(db, cfg, old + 1, "dan", now)
+    assigner.sync(db, cfg, now)
+    assert rows() == [(source, "ended", since)]
+
+
+def test_a_comment_after_a_new_request_does_not_renew_the_approval(db, cfg, add_pr, now):
+    reviews = [by_dan(), by_dan("2026-12-15T00:00:00Z", "COMMENTED")]
+    ask = {"by": "carol", "reviewer": "dan", "at": "2026-12-14T00:00:00Z"}
+    add_pr(1, reviews=reviews, requests=[ask])
+    a = assign(db, 1, "dan")
+    for _ in range(2):
+        assigner.sync(db, cfg, now)
+        assert get(db, a)["state"] == "reviewed"
+    add_pr(1, reviews=[*reviews, by_dan("2026-12-16T00:00:00Z")], requests=[ask])
+    assigner.sync(db, cfg, now)
+    assert get(db, a)["end_reason"] == "approved"
+
+
+def test_rule_3_makes_no_assignment_that_would_end(db, cfg, add_pr, now):
+    ask = {"by": "carol", "reviewer": "dan", "at": "2026-12-14T00:00:00Z"}
+    for n in (1, 2, 3):
+        add_pr(n, reviews=[by_dan()])
+        assign(db, n, "dan")
+    db.execute("UPDATE assignment SET weight = 2.5 WHERE number = 1")
+    assigner.sync(db, cfg, now)
+    db.execute("UPDATE assignment SET reviewer = 'gone' WHERE number = 3")
+    for n in (1, 2, 3):
+        asks = [ask | {"reviewer": "gone"}] if n == 3 else [ask]
+        add_pr(n, reviews=[by_dan()], requests=asks, state="merged" if n == 2 else "open")
+    assigner.sync(db, cfg, now)
+    new = db.execute("SELECT number, weight FROM assignment WHERE end_reason IS NULL").fetchall()
+    assert [tuple(r) for r in new] == [(1, 2.5)]
+
+
 def test_rule_3_ignores_a_request_of_the_bot(db, cfg, add_pr, now):
     review = {"by": "alice", "at": "2026-12-13T00:00:00Z", "state": "COMMENTED"}
     ask = {"by": "bot", "reviewer": "alice", "at": "2026-12-14T00:00:00Z", "human": False}

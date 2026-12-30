@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from .. import store
-from .pool import decisions, human_requests, new_commits
+from .pool import approvals, decisions, human_requests, new_commits
 from .tables import (
     assignment,
     audit,
@@ -31,6 +31,7 @@ def sync(db: sqlite3.Connection, cfg, now: datetime) -> None:
         query = "SELECT repo, number FROM assignment WHERE state != 'ended' GROUP BY 1, 2"
         for repo, number in db.execute(query).fetchall():
             _apply_rules(db, cfg, repo, number, s, now, at)
+        _asked_again(db, cfg, at)
         _human_assignees(db, cfg, s, now, at)
         _unassigned(db, cfg, at)
 
@@ -93,6 +94,34 @@ def _review_rules(db, cfg, pr, a: dict, s: dict, now: datetime, at: str) -> None
             since = max(pr["seen_at"], after)
             reason = f"rule 3: new commits after the review of {a['reviewer']} at {after}"
             change(db, a, {"state": "active", "active_since": since}, reason, at)
+    if a["state"] == "reviewed" and me in approvals(pr, cfg):
+        reason = f"rule 2: approval of {a['reviewer']}, who has no write access"
+        end(db, cfg, a, "approved", reason, at)
+
+
+def _asked_again(db, cfg, at: str) -> None:
+    """Rule 3 for the assignments that ended as `approved`: a new one of the same source, if a
+    person requests a review after the newest one. Rule 6 does it for the `human` ones."""
+    rows = db.execute(
+        "SELECT *, max(id) FROM assignment GROUP BY repo, number, reviewer"
+        " HAVING end_reason = 'approved' AND source != 'human' ORDER BY id"
+    ).fetchall()
+    repos = {r.slug for r in cfg.repos}
+    for a in rows:
+        pr = find_pr_row(db, a["repo"], a["number"])
+        if pr is None or pr["state"] != "open":
+            continue
+        if a["repo"] not in repos or cfg.reviewer(a["reviewer"]) is None:
+            continue
+        ask_at, review_at = _asked_at(pr, a["reviewer"]), _newest_review_at(pr, a["reviewer"])
+        if ask_at <= review_at:
+            continue
+        reason = (
+            f"rule 3: review request for {a['reviewer']} at {ask_at} after review at {review_at}"
+        )
+        cols = {"active_since": ask_at, "dispatch_id": a["dispatch_id"], "weight": a["weight"]}
+        new_id = insert_assignment(db, pr, a["reviewer"], a["source"], at, **cols)
+        audit(db, at, ACTOR, "assignment", new_id, None, assignment(db, new_id), reason)
 
 
 def _newest_review_at(pr, login: str) -> str:
@@ -257,7 +286,8 @@ def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
     """Rule 6: a `human` assignment for each human assignee that is a reviewer of the config and
     inherits assignments.
 
-    The author of the PR gets none. The rules apply again to all assignments of the PR.
+    The author of the PR gets none, nor does a reviewer with no write access who approves it. The
+    rules apply again to all assignments of the PR.
     """
     inherit = {r["login"].lower() for r in reviewers(db, cfg) if r["inherit_assignments"]}
     for pr in (p for p in store.open_prs(db, cfg) if not p["draft"]):
@@ -271,6 +301,8 @@ def _human_assignees(db, cfg, s: dict, now: datetime, at: str) -> None:
             state = (
                 "reviewed" if still_counts(pr, cfg, r.login, x["by"] or "", s, now) else "active"
             )
+            if state == "reviewed" and r.login.lower() in approvals(pr, cfg):
+                continue
             cols = {"active_since": x["at"] or at, "state": state}
             new_id = insert_assignment(db, pr, r.login, "human", at, **cols)
             if x["at"]:
