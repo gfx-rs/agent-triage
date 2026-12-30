@@ -272,10 +272,10 @@ write. `on_github` rows tell what the bot added:
 After the assignments, the push writes a check run for each open PR whose `views.status_line` or
 head is another one than in its `pr_check` row. A new wake of the push ends this after a write, so
 the assignments do not wait for it. The line says whose turn it is and the result of the AI review,
-from `public_pr` only, and links to the page of the PR. The conclusion is always `neutral`. A draft
-gets no new check run, but the one of its head changes. Each other PR with no public classification
-has the line "Not classified yet". No line says that a run is in progress: a run that then shows no
-result would tell of an injection verdict. While the setting is off, the old lines stay as they are.
+from `public_pr` only, and links to the page of the PR. The conclusion is always `neutral`. The line
+of a draft says only that it is a draft. Each other PR with no public classification has the line
+"Not classified yet". No line says that a run is in progress: a run that then shows no result would
+tell of an injection verdict. While the setting is off, the old lines stay as they are.
 
 ### GitHub tokens
 

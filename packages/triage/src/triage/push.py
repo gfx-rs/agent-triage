@@ -60,8 +60,8 @@ def push_checks(
     """Write the `views.status_line` of each open PR whose check run is of another commit or has
     another line, and store it. Return after a write if `wake` is set: there is newer data to push.
 
-    A draft gets no new check run, but one of its head is changed. An error of one PR is as in
-    `push`. After an error, the next push makes a new check run in place of a change.
+    An error of one PR is as in `push`. After an error, the next push makes a new check run in place
+    of a change.
     """
     if not writer.on(db, "write_checks"):
         return
@@ -77,7 +77,7 @@ def push_checks(
         head, last = heads[repo, number], old.get((repo, number))
         if last is not None and last["head_sha"] != head:
             last = None
-        if last["line"] == line if last else view["draft"]:
+        if last and last["line"] == line:
             continue
         url = f"{cfg.web.base_url.rstrip('/')}/pr/{repo}/{number}"
         with github.of_one_pr(repo, number, "check run write"):

@@ -514,10 +514,10 @@ def test_a_check_run_follows_the_state_of_the_pr(cfg, db, clock, checks):
     line = "Waiting for review by eve · AI review of an older commit: no findings"
     assert checks() == [(None, "new", line)]
     facts(db, draft=1)
-    assert checks() == [(4, "new", "Draft, not in the review queue")]
-    # A draft gets no new one.
+    draft = "Draft: ready the PR to enter the review queue"
+    assert checks() == [(4, "new", draft)]
     facts(db, head_sha="newer")
-    assert checks() == []
+    assert checks() == [(None, "newer", draft)]
     facts(db, draft=0, state="closed")
     assert checks() == []
 

@@ -729,7 +729,7 @@ def status_line(view: dict) -> str:
     `view` is a `public_pr` with detail, so the line holds public values only.
     """
     if view["draft"]:
-        return "Draft, not in the review queue"
+        return "Draft: ready the PR to enter the review queue"
     if not view["classified"]:
         return "Not classified yet"
 

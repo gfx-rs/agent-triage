@@ -1965,7 +1965,11 @@ def test_the_status_line_has_only_public_values(db, cfg):
     injection = {"verdict": True, "quote": MARK}
     add_run(db, 1, out=output(MARK, injection=injection))
     add_run(db, 3, out=output(MARK))
-    lines = ["Not classified yet", "Not classified yet", "Draft, not in the review queue"]
+    lines = [
+        "Not classified yet",
+        "Not classified yet",
+        "Draft: ready the PR to enter the review queue",
+    ]
     assert sorted(status_lines(db, cfg)) == sorted(lines)
 
 
