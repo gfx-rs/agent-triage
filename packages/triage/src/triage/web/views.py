@@ -1011,24 +1011,6 @@ def pr_private(db, cfg: Config, pr, run, entry: dict | None, now: datetime) -> d
     }
 
 
-# The columns of a run in the API, with its `seconds`.
-RUN_KEYS = (
-    *("id", "trigger", "status", "started_at", "finished_at", "seconds", "model", "effort"),
-    *("head_sha", "base_sha", "cost_usd", "error"),
-)
-
-
-def api_private(private: dict, run) -> dict:
-    """The `private` part of the API answer, from `pr_private` and the classification `run`."""
-    left_out = ("said", "entry", "audit", "can_assign")
-    return {k: v for k, v in private.items() if k not in left_out} | {
-        "priority": private["entry"],
-        "run_id": run and run["id"],
-        "output": run and json.loads(run["output"]),
-        "runs": [{k: r[k] for k in RUN_KEYS} for r in private["runs"]],
-    }
-
-
 # How long before its end the end of an assignment shows.
 EXPIRES_SOON = timedelta(days=7)
 

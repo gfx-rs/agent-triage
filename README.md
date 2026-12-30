@@ -170,6 +170,9 @@ With **Inherit assignments** on, an assignment on GitHub is the same as **Assign
 reviewers. With **Apply assignments to GitHub** on too, the tool removes you as an assignee when you
 give up the PR, also if a person made you one. To get the PR again, assign it again.
 
+For a front end of your own, make an **API token** there. It can read and do what you can. The link
+**API** at the end of each page has the documentation.
+
 The name of an author goes to the page of their PRs, where you can change their order too. The order
 has no effect on the PRs of maintainers and bots.
 

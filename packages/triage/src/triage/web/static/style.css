@@ -361,6 +361,11 @@ nav a[aria-current] {
   padding: 1.5rem 1rem 3rem;
 }
 
+footer.wrap {
+  padding-block: 0 1.5rem;
+  font-size: 0.875rem;
+}
+
 /* A page of text, such as a PR. */
 .wrap.narrow {
   max-width: 62rem;
@@ -1015,6 +1020,17 @@ details.block[open] > summary {
 
 details.block > :not(summary) {
   margin: 0.75rem;
+}
+
+/* The routes and the shapes of the API. */
+
+.shape-fields {
+  padding-left: 1.25rem;
+}
+
+.shape-fields li {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
 }
 
 /* Forms */

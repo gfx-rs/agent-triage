@@ -65,7 +65,19 @@ IMMUTABLE = b"max-age=31536000, immutable"
 OAUTH_PATHS = ("/login", "/auth/callback")
 # The routes that answer JSON, also for an error, and that take an API token.
 API = "/api/"
+# Each origin can read the answers of the API, but only without cookies. See `Headers`.
+CORS = (b"access-control-allow-origin", b"*")
+PREFLIGHT = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Max-Age": "86400",
+}
 MAX_BODY_BYTES = 16 * 1024
+BAD_REQUEST = (
+    "The request needs `Content-Type: application/json` and a JSON object with text values,"
+    f" at most {MAX_BODY_BYTES // 1024} KiB."
+)
 # The events of the GitHub App that change the PR facts, and the largest payload. The text of a PR
 # has at most 65,536 characters, and an edit has it two times.
 WEBHOOK_EVENTS = ("pull_request", "pull_request_review")
@@ -163,7 +175,9 @@ class Page:
             self.request, template, status, self.login, self.maintainer, zone=zone, **data
         )
 
-    def error(self, status: int, message: str) -> HTMLResponse:
+    def error(self, status: int, message: str) -> Response:
+        if self.request.url.path.startswith(API):
+            return error(self.request, status, message)
         return self.render("error.html.jinja", status, code=status, message=message)
 
 
@@ -473,7 +487,8 @@ def guard(handler, who: str):
 
     A user that is not a maintainer gets 404 for a maintainer route, and a visitor for a `USER`
     route. `USER_LIMITS` holds the other users on such a route. An `API` route with an
-    `Authorization` header takes the user from it only: a token that is not valid gets 401.
+    `Authorization` header takes the user from it only: a token that is not valid gets 401. Such a
+    request needs no CSRF token, as a browser never adds this header by itself.
     """
 
     async def endpoint(request: Request) -> Response:
@@ -506,9 +521,13 @@ def guard(handler, who: str):
         body = {}
         if request.method == "POST":
             token = request.headers.get("x-csrf-token")
-            body = await read_body(request) if auth.csrf_ok(request.session, token) else None
+            may = by_token or auth.csrf_ok(request.session, token)
+            body = await read_body(request) if may else None
             if body is None:
-                return JSONResponse({"errors": {"request": "Load the page again."}}, 403)
+                text = "Load the page again."
+                if by_token:
+                    text = BAD_REQUEST
+                return JSONResponse({"errors": {"request": text}}, 403)
 
         def call() -> Response:
             with contextlib.closing(store.connect(state.db_path)) as db:
@@ -586,25 +605,6 @@ def pr(page: Page) -> Response:
         settings=assigner.settings(page.db),
         colors=colors,
         reviewers=assigner.reviewers(page.db, page.cfg),
-    )
-
-
-def api_pr(page: Page) -> Response:
-    if (row := pr_row(page)) is None:
-        return error(page.request, 404, "Not found.")
-    now = store.now()
-    run = store.classification(page.db, row["repo"], row["number"])
-    public, private = pr_views(page, row, run, now)
-    fresh = next(f for f in views.freshness(page.db, page.cfg, now) if f["repo"] == row["repo"])
-    return JSONResponse(
-        {
-            "url": views.github_url(row["repo"], row["number"]),
-            "head_sha": row["head_sha"],
-            "refreshed_at": fresh["at"],
-            "stale": fresh["stale"],
-        }
-        | public
-        | {"private": private and views.api_private(private, run)}
     )
 
 
@@ -1032,10 +1032,14 @@ def keep_event(state, repo: str, number: int, updated_at: str, is_open: bool) ->
 
 def activity_state(page: Page) -> Response:
     """The parts of a page that show the activity, with the log lines after the id `after`."""
-    after = page.request.query_params.get("after", "")
-    after = int(after) if after.isdecimal() and len(after) < 19 else 0
-    lines = activity.stored_lines(page.db, after)
+    lines = activity.stored_lines(page.db, after_id(page))
     return page.render("activity.html.jinja", lines=lines)
+
+
+def after_id(page: Page) -> int:
+    """The id `?after=` of a log line, or 0."""
+    after = page.request.query_params.get("after", "")
+    return int(after) if after.isdecimal() and len(after) < 19 else 0
 
 
 def log_page(page: Page) -> Response:
@@ -1066,9 +1070,12 @@ def me_token_delete(page: Page) -> Response:
 
 
 def me_post(page: Page) -> Response:
-    """Save the fields of the body. A field that is not in the body keeps its value."""
-    body = {k: v for k, v in page.body.items() if k in (*REVIEWER_FIELDS, "theme")}
-    return answer(save_reviewer(page, page.maintainer, body))
+    """Save the fields of the body, or none if one is not valid. A field that is not in the body
+    keeps its value.
+    """
+    unknown = page.body.keys() - {*REVIEWER_FIELDS, "theme"}
+    errors = {key: f"{key} is not a field" for key in unknown}
+    return answer(errors or save_reviewer(page, page.maintainer, page.body))
 
 
 def settings(page: Page) -> Response:
@@ -1242,11 +1249,10 @@ def redirect_uri(base_url: str) -> str:
 
 
 # Each route with its access. `guard` enforces the access column. `/static` serves the CSS and
-# the script to all.
+# the script to all. `api.TABLE` has the JSON twin of each page and of each write.
 ROUTES = [
     ("GET", "/", index, ALL),
     ("GET", "/pr/{owner}/{name}/{number:int}", pr, ALL),
-    ("GET", API + "pr/{owner}/{name}/{number:int}", api_pr, ALL),
     ("GET", "/contributor/{login}", contributor, ALL),
     ("POST", "/contributor/{login}/{owner}/{name}/order", order(reset=False), USER),
     ("POST", "/contributor/{login}/{owner}/{name}/reset", order(reset=True), USER),
@@ -1302,6 +1308,8 @@ ROUTES = [
 class Headers:
     """ASGI wrapper that adds `HEADERS` to each response, also errors and static files.
 
+    A page of another origin can read an `API` route, but the browser sends it no cookie: without a
+    token it is a visitor. With dev login, a visitor is a maintainer, so there it needs a token.
     A browser keeps a file of `static` for a year, and a file with no version, such as an image of
     the CSS, for a day.
     """
@@ -1313,12 +1321,17 @@ class Headers:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         file = scope["path"].startswith("/static/")
+        api = scope["path"].startswith(API)
+        if api and scope["method"] == "OPTIONS":
+            return await Response(status_code=204, headers=PREFLIGHT)(scope, receive, send)
+        names = {name for name, _ in scope["headers"]}
+        cors = api and (not self.app.state.dev_login or b"authorization" in names)
         keep = IMMUTABLE if scope["query_string"].startswith(b"v=") else b"max-age=86400"
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
                 cache = [(b"cache-control", keep)] if file and message["status"] < 400 else []
-                added = HEADERS + cache
+                added = HEADERS + cache + ([CORS] if cors else [])
                 names = {name for name, _ in added}
                 kept = [h for h in message.get("headers", []) if h[0].lower() not in names]
                 message["headers"] = kept + added
@@ -1362,9 +1375,12 @@ def create_app(
     if webhook_secret and len(webhook_secret) < 32:
         raise SystemExit("TRIAGE_WEBHOOK_SECRET must have at least 32 characters")
 
+    # `api` imports this module.
+    from . import api
+
     routes = [
         Route(path, guard(h, who), methods=[method])
-        for method, path, h, who in ROUTES
+        for method, path, h, who in ROUTES + api.ROUTES
         if dev_login is None or path not in OAUTH_PATHS
     ]
     routes.append(Route("/webhook", webhook, methods=["POST"]))

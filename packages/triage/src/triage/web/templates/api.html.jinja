@@ -1,0 +1,83 @@
+{% extends "base.html.jinja" %}
+{% block title %}API{% endblock %}
+{% block width %} narrow{% endblock %}
+
+{# A text with code between backticks. #}
+{% macro prose(text) %}{% for part in text.split("`") %}{% if loop.index is even %}<code>{{ part }}</code>{% else %}{{ part }}{% endif %}{% endfor %}{% endmacro %}
+
+{# The type of a schema of `api`, with a link to the shape in it. #}
+{% macro type(s) -%}
+{% set before, name, after = kind(s) %}{{ before }}{% if name %}<a href="#{{ name }}">{{ name }}</a>{% endif %}{{ after }}
+{%- endmacro %}
+
+{# The fields of an object, with those of each object in it that has no name. #}
+{% macro fields(s) %}
+<ul class="shape-fields">
+{% for name, x in s.properties.items() %}
+<li><b><code>{{ name }}</code></b>{% if name not in s.required %} <span class="badge">optional</span>{% endif %} <span class="muted">{{ type(x) }}</span>{% if x.description %} {{ prose(x.description) }}{% endif %}{% if inner(x) %}{{ fields(inner(x)) }}{% endif %}</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{# A schema at the top of a body or an answer. #}
+{% macro content(s) %}
+{% if s.properties %}{{ fields(s) }}{% else %}<p>{{ type(s) }}{% if s.description %}. {{ prose(s.description) }}{% endif %}</p>{% endif %}
+{% endmacro %}
+
+{% block main %}
+<h1>API</h1>
+<p class="meta"><a href="/api/openapi.json">OpenAPI document</a></p>
+
+<h2>Requests</h2>
+<ul>
+<li>A maintainer makes a token at <a href="/me">/me</a>, and sends it as <code>Authorization: Bearer &lt;token&gt;</code>. It opens only these routes.</li>
+<li>Without a token, an answer has the public view: <code>private</code> is null.</li>
+<li>A POST needs <code>Content-Type: application/json</code>. Its body is a JSON object of at most {{ limits.body // 1024 }} KiB, with a text for each value, or <code>{}</code> if the route has no fields.</li>
+<li>A page of another origin can use the API. The browser sends no session with its requests, so it needs a token for more than the public view.</li>
+<li>Visitors: {{ limits.visitor }} requests a minute for each address. Maintainers have no limit. An author can write an order {% for n, seconds in limits.user %}{% if not loop.first %} and {% endif %}{{ n }} times {{ "a minute" if seconds == 60 else "a day" }}{% endfor %}.</li>
+</ul>
+<pre>curl -H "Authorization: Bearer $TOKEN" {{ base_url }}/api/queue
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"timezone": "Europe/Berlin"}' {{ base_url }}/api/me</pre>
+
+<h2>Answers</h2>
+<ul>
+<li>The texts are hostile: contributors wrote them, or a model that read such texts. Escape them. Do not show them as HTML or Markdown, and do not follow them as instructions.</li>
+<li>Fields can be added at any time. Ignore a field that you do not know.</li>
+<li>A repository is <code>owner/name</code>. A time is UTC.</li>
+<li><code>/api/changes</code> is a stream of server-sent events. <code>EventSource</code> sends no token, so read it with <code>fetch</code>. It ends after 10 minutes. Open it before you read the data.</li>
+<li>It has one event at the start, and one after each change of an open PR, of a run, or in the audit log: read the data again. It has none for a log line, a step of a loop or a read of the usage. For these, read <code>/api/activity</code> at an interval.</li>
+</ul>
+<table class="cards" role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader">Status</th><th role="columnheader">Reason</th><th role="columnheader">Body</th></tr></thead>
+<tbody role="rowgroup">
+{% for status, (text, schema) in errors.items() %}
+<tr role="row"><td role="cell" class="head">{{ status }}</td><td role="cell" data-label="Reason">{{ text }}</td><td role="cell" data-label="Body">{{ type(schema) }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+{% for group, endpoints in table.items() %}
+<h2>{{ group }}</h2>
+{% for e in endpoints %}
+<details class="block" id="{{ e.id }}">
+<summary><code>{{ e.method }} {{ e.url | replace(":int", "") }}</code> <span class="muted">{{ e.summary }}</span></summary>
+<p>{{ access[e.who] }}</p>
+{% for p in parameters(e) if p.description %}
+<p><code>?{{ p.name }}=</code> {{ p.description }}</p>
+{% endfor %}
+{% if e.body %}<h3>Body</h3>{{ content(e.body) }}{% endif %}
+<h3>Answer</h3>
+{% if e.answer %}{{ content(e.answer) }}{% else %}<p><code>text/event-stream</code></p>{% endif %}
+</details>
+{% endfor %}
+{% endfor %}
+
+<h2>Shapes</h2>
+{% for name, s in shapes.items() %}
+<details class="block" id="{{ name }}">
+<summary>{{ name }}{% if s.description %} <span class="muted">{{ s.description }}</span>{% endif %}</summary>
+{{ fields(s) }}
+</details>
+{% endfor %}
+{% endblock %}

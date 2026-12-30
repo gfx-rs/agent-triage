@@ -10,11 +10,13 @@ import logging
 import os
 import re
 import threading
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import jsonschema
 import pytest
 from markupsafe import Markup
 from starlette.testclient import TestClient
@@ -23,8 +25,8 @@ from conftest import WRITES
 from triage import activity, assigner, claude, daemon, facts, service, store
 from triage import github as github_api
 from triage.config import Config, PathLabel, Repo, Reviewer, Tag, Web
+from triage.web import api, auth, views
 from triage.web import app as web
-from triage.web import auth, views
 
 REPO = "o/r"
 # Its name on the pages.
@@ -391,7 +393,6 @@ def test_the_routes_for_all():
     assert {(m, p) for m, p, _, who in web.ROUTES if who == web.ALL} == {
         ("GET", "/"),
         ("GET", "/pr/{owner}/{name}/{number:int}"),
-        ("GET", "/api/pr/{owner}/{name}/{number:int}"),
         ("GET", "/run/{id:int}"),
         ("GET", "/contributor/{login}"),
         ("GET", "/queues"),
@@ -401,6 +402,37 @@ def test_the_routes_for_all():
         ("POST", "/logout"),
         ("POST", "/public-view/stop"),
     }
+    assert {(m, p) for m, p, _, who in api.ROUTES if who == web.ALL} == {
+        ("GET", "/api"),
+        ("GET", "/api/openapi.json"),
+        ("GET", "/api/prs"),
+        ("GET", "/api/pr/{owner}/{name}/{number:int}"),
+        ("GET", "/api/run/{id:int}"),
+        ("GET", "/api/contributor/{login}"),
+        ("GET", "/api/queues"),
+    }
+
+
+# The routes that need a browser, make a token, or have another path in the API.
+NOT_IN_THE_API = {
+    ("GET", "/"): "/api/prs",
+    ("GET", "/healthz"): None,
+    ("GET", "/login"): None,
+    ("GET", "/auth/callback"): None,
+    ("POST", "/logout"): None,
+    ("POST", "/me/token"): None,
+    ("POST", "/me/token/delete"): None,
+    ("POST", "/public-view/start"): None,
+    ("POST", "/public-view/stop"): None,
+}
+
+
+def test_each_route_is_in_the_api_with_the_same_access():
+    found = {(m, p): who for m, p, _, who in api.ROUTES}
+    for method, path, _, who in web.ROUTES:
+        twin = NOT_IN_THE_API.get((method, path), f"/api{path}")
+        assert twin is None or found.pop((method, twin)) == who, (method, path)
+    assert set(found) == {("GET", "/api"), ("GET", "/api/openapi.json")}
 
 
 def test_the_routes_for_each_account():
@@ -413,7 +445,7 @@ def test_the_routes_for_each_account():
 def paths():
     """A path for each route, with the ids of the seed."""
     out = []
-    for method, path, _, who in web.ROUTES:
+    for method, path, _, who in web.ROUTES + api.ROUTES:
         path = (
             path.replace("{owner}/{name}/{number:int}", f"{REPO}/1")
             .replace("{owner}/{name}", REPO)
@@ -493,7 +525,8 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
     cfg.repos[0].path_labels.append(PathLabel("area: ci", ["ci/**"]))
     seed_private(db)
     public = ["/", "/queues", f"/pr/{REPO}/1", f"/pr/{REPO}/2", f"/pr/{REPO}/3"]
-    public += ["/contributor/carol", f"/api/pr/{REPO}/2", f"/api/pr/{REPO}/3", "/static/style.css"]
+    public += [f"/api{path}" for path in public if path != "/"]
+    public += ["/contributor/carol", "/api/contributor/carol", "/static/style.css"]
     every = public + ["/login", "/auth/callback?code=x&state=y", "/nope"]
     every += [p for m, p, _ in paths() if m == "GET"]
 
@@ -507,8 +540,8 @@ def test_public_pages_hold_only_the_public_view(client, github, db, cfg):
             body = client.get(path, follow_redirects=False).text
             assert MARK not in body, path
             assert "assignment of" not in body, path
-            shows = ("/", "/queues", "/contributor/carol", f"/pr/{REPO}/1", f"/api/pr/{REPO}/1")
-            assert ("Bob" in body) == (path in shows), path
+            shows = ("/", "/queues", "/contributor/carol", f"/pr/{REPO}/1", "/prs")
+            assert ("Bob" in body) == (path.removeprefix("/api") in shows), path
 
     check()
     log_in(client, github, "mallory")
@@ -1581,6 +1614,7 @@ def test_me_validation(client, github, db, cfg):
         ({"queue_limit": "3.5", "timezone": "UTC"}, "Queue limit must be an integer"),
         ({"queue_limit": "3", "timezone": "Mars/Base"}, "Mars/Base is not an IANA time zone"),
         ({"queue_limit": "3", "timezone": "UTC", "paused": "yes"}, "Paused must be 0 or 1"),
+        ({"queue_limit": "3", "nope": "1"}, "nope is not a field"),
     ]
     for body, message in bad:
         r = post(client, "/me", body, token)
@@ -1895,6 +1929,8 @@ def test_security_flag_is_invisible_on_public_pages(client, db, findings):
     assert normal(one) == normal(two)
     one, two = (client.get(f"/api/pr/{REPO}/{n}").text for n in (101, 202))
     assert "Same title" in one and normal(one) == normal(two)
+    one, two = (json.dumps(x) for x in client.get("/api/prs").json()["prs"])
+    assert "Same title" in one and normal(one) == normal(two)
     rows = re.findall(r"<tr role=\"row\"[^>]*>\n<td.*?</tr>", client.get("/").text, re.S)
     assert len(rows) == 2 and rows[0] != rows[1]
     assert normal(rows[0]) == normal(rows[1])
@@ -1902,6 +1938,8 @@ def test_security_flag_is_invisible_on_public_pages(client, db, findings):
         add_assignment(db, n, "alice")
     slots = re.findall(r'<a class="slot.*?</a>', client.get("/queues").text)
     assert len(slots) == 2 and normal(slots[0]) == normal(slots[1])
+    slots = client.get("/api/queues").json()["reviewers"][0]["groups"]["First review"]
+    assert len(slots) == 2 and normal(json.dumps(slots[0])) == normal(json.dumps(slots[1]))
 
 
 @pytest.mark.parametrize(
@@ -2067,6 +2105,12 @@ def test_reason_is_invisible_on_public_pages(client, github, db):
         rows = re.findall(r"<tr role=\"row\"[^>]*>\n<td.*?</tr>", body, re.S)
         assert len(rows) == 5 and len({normal(r) for r in rows}) == 2
         assert MARK not in body
+        found = client.get("/api/prs").json()["prs"]
+        assert len(found) == 5
+        found = {re.sub(r'"minutes": \d+', "", normal(json.dumps(x))) for x in found}
+        assert len({re.sub(r'"position": \d', "", x) for x in found}) == 2
+        body = client.get("/api/queues").text
+        assert "303" not in body and '"active":0' in body and '"active":1' not in body
         # The version of a static file can contain the digits.
         body = re.sub(r"\?v=\w+", "", client.get("/queues").text)
         assert "303" not in body and "<b>0</b>/3" in body and "<b>1</b>" not in body
@@ -2153,9 +2197,11 @@ def test_the_queries_of_a_page_do_not_grow_with_the_prs(client, github, db, monk
         return len(queries)
 
     def counts() -> list[int]:
-        public = [count(p) for p in ("/", "/queues", "/contributor/carol")]
+        pages = ("/", "/queues", "/contributor/carol", "/api/prs", "/api/queues")
+        public = [count(p) for p in pages]
         log_in(client, github)
         pages = ("/", "/status", "/security", "/needs-look", "/activity")
+        pages += ("/api/prs", "/api/queues", "/api/status", "/api/security", "/api/needs-look")
         private = [count(p) for p in pages]
         client.cookies.clear()
         return public + private
@@ -2281,11 +2327,17 @@ def test_the_api_gives_the_private_part_to_a_maintainer_only(client, github, db,
     assert (status, value | {"private": None}) == (200, public)
     assert private["output"]["security"]["verdict"] is True and private["priority"]
     assert private["runs"][0]["id"] == private["run_id"] and "input" not in private["runs"][0]
+    # PR 2 has no public text.
+    _, other = get(token, f"/api/pr/{REPO}/2")
+    [related] = other["private"]["related"]
+    assert "text" not in other and related["href"] == f"https://github.com/{REPO}/issues/9"
     # A wrong token does not become a visitor.
     invalid = (401, {"error": "The token is not valid."})
     assert get(old) == get("x") == invalid
     # The token opens no other route.
-    assert client.get("/runs", headers={"Authorization": f"Bearer {token}"}).status_code == 404
+    header = {"Authorization": f"Bearer {token}"}
+    assert client.get("/runs", headers=header).status_code == 404
+    assert client.post("/queue/fill", json={}, headers=header).status_code == 404
     assert get(path=f"/api/pr/{REPO}/99") == get(path="/api/x") == (404, {"error": "Not found."})
     # The session of a maintainer also gives it, but not that of another user.
     log_in(client, github, "mallory")
@@ -2327,6 +2379,277 @@ def test_a_reviewer_makes_and_deletes_an_api_token(client, github, db, cfg):
         ("alice", "alice", f'{{"api_token": "{change}"}}') for change in ("new", "new", "deleted")
     ]
     assert token not in "".join(db.iterdump())
+
+
+def strict(schema):
+    """The schema with no other field allowed in each object with named fields."""
+    if isinstance(schema, list):
+        return [strict(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: strict(v) for k, v in schema.items()}
+    return out | {"additionalProperties": False} if "required" in schema else out
+
+
+def bearer(db, cfg) -> dict:
+    """The header with a new token of alice."""
+    token = auth.new_api_token(db, cfg.reviewer("alice"))
+    return {"Authorization": f"Bearer {token}"}
+
+
+def check_schema(document: dict, method: str, template: str, answer) -> None:
+    """Check the body of `answer` against the schema of its status in the OpenAPI document."""
+    operation = document["paths"][template.replace(":int", "")][method.lower()]
+    content = operation["responses"][str(answer.status_code)]["content"]
+    schema = strict({"allOf": [content["application/json"]["schema"]]})
+    schema["components"] = strict(document["components"])
+    errors = jsonschema.Draft202012Validator(schema).iter_errors(answer.json())
+    assert not [f"{template} {e.json_path}: {e.message}" for e in errors]
+
+
+def seed_service(db, cfg):
+    """`seed_private`, and rows for the other parts of the answers."""
+    cfg.repos[0].path_labels.append(PathLabel("area: ci", ["ci/**"]))
+    seed_private(db)
+    add_pr(db, 4, draft=1)
+    add_pr(db, 5, assignees=[{"login": "x", "by": "x", "at": "2026-12-16T00:00:00Z", "human": 1}])
+    review = {"by": "dan", "at": "2026-12-17T00:00:00Z", "state": "APPROVED", "head": "h"}
+    add_pr(db, 6, reviews=[review])
+    add_run(db, 6)
+    add_pr(db, 7)
+    add_run(db, 7, status="running")
+    add_assignment(db, 6, "alice")
+    end = (
+        "UPDATE assignment SET state = 'ended', end_reason = 'given_back', ended_at = active_since"
+    )
+    db.execute(f"{end} WHERE id = ?", (add_assignment(db, 5, "alice"),))
+    db.execute("INSERT INTO request VALUES (?, 5, 'alice', '2026-12-17T00:00:00Z')", (REPO,))
+    db.execute(
+        "INSERT INTO pr_order VALUES (?, 'carol', '[7, 6, 5, 3, 2, 1]', 'carol', ?)",
+        (REPO, "2026-12-16T00:00:00Z"),
+    )
+    db.execute("INSERT INTO label VALUES (?, 'crash', 'd73a4a', 'Old.')", (REPO,))
+    db.execute("INSERT INTO refresh VALUES (?, '2026-12-17T11:59:00Z')", (REPO,))
+    db.execute("INSERT INTO github_limit VALUES ('core', 5000, 4000, '2026-12-17T13:00:00Z')")
+    add_daemon(db, "2026-12-17T11:59:00Z", due="2026-12-17T12:10:00Z")
+    assigner.dispatch(db, cfg, "alice", "one_more", "alice", store.now())
+    assigner.set_settings(db, {"size_half": 300}, "alice")
+    loop = activity.Loop("Runs", (REPO, 7), "review", since=1_797_000_000.5)
+    db.execute("INSERT INTO activity VALUES (1, ?)", (json.dumps([vars(loop)]),))
+    line = {"id": 7, "at": 1_797_000_000.5, "level": "INFO", "loop": "", "text": "x", "trace": ""}
+    db.execute("INSERT INTO log VALUES (7, ?)", (json.dumps(line),))
+
+
+# The fields of the data of the pages that `api.pick` leaves out, by their place in the answer. The
+# pages do not show them, they only format a page, or an answer has them in another form or place.
+DAEMON = "docs_bytes git_bytes id login"
+RUN_ROW = "cuts docs input labels output prompt_sha prompt_version schema system_prompt trees"
+BOARD = "apply_to_github free inherit_assignments local resumed_at schedule slots theme"
+TOKENS = "cache_creation_input_tokens cache_read_input_tokens input_tokens output_tokens"
+LEFT_OUT = {
+    "/prs categories": "x",
+    "/pr/{owner}/{name}/{number:int} private": "entry said",
+    "/pr/{owner}/{name}/{number:int} private runs": f"{RUN_ROW} number repo",
+    "/contributor/{login} repos order": "author numbers repo",
+    "/needs-look prs": "url",
+    "/queues reviewers": "slots",
+    "/queues private reviewers": BOARD,
+    "/queue queue": BOARD,
+    "/queue/{login} queue": BOARD,
+    "/dispatches/{id:int}": "skips write_free",
+    "/runs runs": f"{TOKENS} thinking_tokens",
+    "/runs waiting": "running start",
+    "/run/{id:int}": "cuts error input labels output trigger",
+    "/run/{id:int} attempts": "errors raw_output run_id tool_calls transcript turns unmatched"
+    " usage",
+    "/run/{id:int} findings": "anchor",
+    "/run/{id:int} sections": "id short",
+    "/run/{id:int} text": "at findings model",
+    "/run/{id:int} usage": "cached read_in",
+    "/run/{id:int} private": "run said seconds sections usage",
+    "/run/{id:int} private attempts": "cost_usd duration_ms failed run_id tokens turns unmatched"
+    " usage",
+    "/status": "prompt",
+    "/status daemon": DAEMON,
+    "/status subscription": "updated_at",
+    "/activity daemon": DAEMON,
+    "/activity subscription": "updated_at",
+    "/me": "free resumed_at",
+    "/reviewers reviewers": "free resumed_at theme",
+    "/settings categories": "x",
+}
+
+
+def left_out(schema: dict, value, at: str) -> dict[str, set[str]]:
+    """The fields of `value` that `api.pick` leaves out, by their place in the answer `at`."""
+    schema, out = api.resolve(schema), defaultdict(set)
+    if value is None:
+        return out
+    found = []
+    if fields := schema.get("properties"):
+        out[at] = value.keys() - fields.keys()
+        found = [(fields[k], value[k], f"{at} {k}") for k in fields.keys() & value.keys()]
+    elif s := schema.get("additionalProperties"):
+        found = [(s, v, at) for v in value.values()]
+    elif s := schema.get("items"):
+        found = [(s, v, at) for v in value]
+    for args in found:
+        for place, names in left_out(*args).items():
+            out[place] |= names
+    return out
+
+
+def test_each_answer_of_the_api_has_its_schema(client, github, db, cfg, monkeypatch):
+    seed_service(db, cfg)
+    document = client.get("/api/openapi.json").json()
+    found = defaultdict(set)
+    pick = api.pick
+
+    def spy(schema, value):
+        # `pick` calls itself for the parts of an answer.
+        if schema is e.answer:
+            for place, names in left_out(schema, value, e.path).items():
+                found[place] |= names
+        return pick(schema, value)
+
+    monkeypatch.setattr(api, "pick", spy)
+    token = bearer(db, cfg)
+    ids = {"/api/run/{id:int}": range(1, 9), "/api/dispatches/{id:int}": (1, 2)}
+    for e in api.ENDPOINTS:
+        if e.method != "GET" or e.answer is None:
+            continue
+        paths = [
+            e.url.replace("{owner}/{name}/{number:int}", f"{REPO}/{n}")
+            .replace("{login}", "carol" if "contributor" in e.path else "bob")
+            .replace("{id:int}", str(n))
+            .replace("{key}", key)
+            for n in ids.get(e.url, range(1, 8))
+            for key in ("write_labels", "write_label_descriptions")
+        ]
+        for path in dict.fromkeys(paths):
+            public, full = client.get(path), client.get(path, headers=token)
+            assert full.status_code == 200, path
+            assert public.status_code == 200 or e.who == web.MAINTAINER or "/run/" in path, path
+            for answer in (public, full):
+                check_schema(document, "GET", e.url, answer)
+            if public.status_code == 200 and "private" in public.json():
+                # A maintainer gets the public view and the private part.
+                assert public.json() == full.json() | {"private": None}, path
+                assert full.json()["private"], path
+                # The input of a run is public.
+                inputs = {"system_prompt", "schema", "sections", "trees", "docs"}
+                shown = {k: v for k, v in public.json().items() if k not in inputs}
+                assert MARK not in json.dumps(shown), path
+    assert {k: v for k, v in found.items() if v} == {k: set(v.split()) for k, v in LEFT_OUT.items()}
+
+
+def test_a_post_with_a_token(client, github, db, cfg, monkeypatch):
+    monkeypatch.setattr(web, "REFRESH_SECONDS", 0)
+    seed_service(db, cfg)
+    document = client.get("/api/openapi.json").json()
+    token = bearer(db, cfg)
+
+    def send(path, body=None, headers=token):
+        return client.post(f"/api{path}", json=body or {}, headers=headers)
+
+    # Each write reaches its handler with no CSRF token.
+    for e in api.ENDPOINTS:
+        if e.method == "POST":
+            path = e.path.replace("{owner}/{name}/{number:int}", f"{REPO}/1")
+            path = path.replace("{owner}/{name}", REPO).replace("{login}", "carol")
+            path = path.replace("{id:int}", "1").replace("{key}", "write_labels")
+            assert send(path, headers={}).status_code == 404, path
+            assert send(path, headers={"Authorization": "Bearer x"}).status_code == 401, path
+            answer = send(path)
+            assert answer.status_code in (200, 422), path
+            check_schema(document, "POST", e.url, answer)
+    assert send("/me", {"timezone": "Asia/Tokyo"}).json() == {"ok": True}
+    assert client.get("/api/me", headers=token).json()["timezone"] == "Asia/Tokyo"
+    answer = send("/settings", {"size_half": "5"})
+    check_schema(document, "POST", "/api/settings", answer)
+    assert answer.json() == {"ok": True, "changed": ["size_half"]}
+    assert send("/settings", {"size_half": "x"}).status_code == 422
+    row = db.execute("SELECT actor, subject FROM audit ORDER BY id DESC").fetchone()
+    assert tuple(row) == ("alice", "size_half")
+    # The body must be JSON with text values, and not too large.
+    refused = [send("/settings", {"size_half": 5}), send("/me", {"timezone": "x" * 17_000})]
+    text = token | {"Content-Type": "text/plain"}
+    refused.append(client.post("/api/settings", content=b"{}", headers=text))
+    for answer in refused:
+        assert (answer.status_code, answer.json()) == (
+            403,
+            {"errors": {"request": web.BAD_REQUEST}},
+        )
+    # A wrong path has a JSON error.
+    answer = send("/contributor/carol/x/y/reset")
+    assert (answer.status_code, answer.json()) == (404, {"error": "Not found."})
+
+
+def test_a_post_of_a_session_to_the_api(client, github, db):
+    owned(db)
+    url = f"/api/contributor/carol/{REPO}/order"
+    log_in(client, github, "carol")
+    assert client.post(url, json={"order": "3 1 2"}).status_code == 403
+    assert post(client, url, {"order": "3 1 2"}).json() == {"ok": True}
+    [repo] = client.get("/api/contributor/carol").json()["repos"]
+    assert [p["number"] for p in repo["prs"]] == [3, 1, 2] and repo["can_order"]
+    assert repo["order"] == {"actor": "carol", "at": "2026-12-17T12:00:00Z"}
+    assert post(client, "/api/queue/fill").status_code == 404
+    # Another account gets what the page gives it.
+    github.ids["mallory"] = 7
+    log_in(client, github, "mallory")
+    assert post(client, url, {"order": "1 2 3"}).status_code == 404
+    assert not client.get("/api/contributor/carol").json()["repos"][0]["can_order"]
+    log_in(client, github)
+    assert client.post("/api/queue/fill", json={}).status_code == 403
+    assert post(client, "/api/queue/fill").json()["ok"]
+    post(client, "/public-view/start")
+    assert client.get("/api/me").status_code == 404
+
+
+def test_other_origins_read_the_api_only(cfg, client, github, db):
+    add_pr(db, 1)
+    origin = {"Origin": "https://example.com"}
+
+    def allowed(c, path, headers=()) -> dict:
+        found = c.get(path, headers=origin | dict(headers)).headers
+        return {k: v for k, v in found.items() if k.startswith("access-control-")}
+
+    every = {"access-control-allow-origin": "*"}
+    paths = ("/api/prs", f"/api/pr/{REPO}/1", "/api/queue", "/api/nope", "/api/openapi.json")
+    for path in paths:
+        assert allowed(client, path) == every, path
+    assert allowed(client, "/api/prs", {"Authorization": "Bearer x"}) == every
+    for path in ("/", "/queues", "/changes", "/me", "/static/app.js"):
+        assert not allowed(client, path), path
+    answer = client.options("/api/queue/fill", headers=origin)
+    assert answer.status_code == 204
+    assert answer.headers["access-control-allow-headers"] == "Authorization, Content-Type"
+    assert answer.headers["access-control-allow-methods"] == "GET, POST"
+    assert "access-control-allow-credentials" not in answer.headers
+    assert "access-control-allow-origin" not in client.options("/queue/fill").headers
+    # With dev login, each request is of a maintainer, so another origin needs a token.
+    with dev_client(cfg) as dev:
+        assert dev.get("/api/me").status_code == 200 and not allowed(dev, "/api/me")
+        assert allowed(dev, "/api/me", bearer(db, cfg)) == every
+
+
+def test_the_document_of_the_api(client):
+    document = client.get("/api/openapi.json").json()
+    shapes = document["components"]["schemas"]
+    refs = set(re.findall(r'"#/components/schemas/(\w+)"', json.dumps(document)))
+    assert refs == set(shapes)
+    for name, schema in shapes.items():
+        jsonschema.Draft202012Validator.check_schema(schema)
+        assert schema["properties"], name
+    operations = [o for path in document["paths"].values() for o in path.values()]
+    assert len({o["operationId"] for o in operations}) == len(operations) == len(api.ENDPOINTS)
+    page = client.get("/api").text
+    for e in api.ENDPOINTS:
+        assert f"<code>{e.method} {e.url.replace(':int', '')}</code>" in page
+    links = set(re.findall(r'href="#(\w+)"', page))
+    assert links <= set(re.findall(r'id="(\w+)"', page)) and "PR" in links
+    assert '<a href="/api">API</a>' in client.get("/").text
 
 
 @pytest.mark.parametrize("dev", [False, True])
@@ -3677,13 +4000,15 @@ def test_public_run_is_an_allowlist(db, cfg):
 
 
 def test_a_flag_is_invisible_on_a_public_run_page(client, db):
-    pages = []
+    pages, answers = [], []
     for n, flag in ((101, True), (303, False)):
         add_pr(db, n)
         run_id = seed_public_run(db, n, flag)
         page = client.get(f"/run/{run_id}").text.replace(str(n), "N")
         pages.append(re.sub(rf"(/run/|[Rr]un ){run_id}\b", r"\1N", page))
+        answers.append(client.get(f"/api/run/{run_id}").json() | {"id": 0, "number": 0})
     assert "Finding title" in pages[0] and pages[0] == pages[1]
+    assert answers[0]["findings"] and answers[0] == answers[1]
 
 
 def test_a_run_that_is_not_public_looks_like_an_unknown_one(client, github, db, cfg):
@@ -3702,11 +4027,14 @@ def test_a_run_that_is_not_public_looks_like_an_unknown_one(client, github, db, 
     hidden += [add_run(db, 2), add_run(db, 2, out=hostile), add_run(db, 3, status="failed")]
     hidden += [add_run(db, 4), add_run(db, 5, repo="x/y")]
     db.execute("UPDATE run SET trigger = 'retry' WHERE id = ?", (last,))
-    unknown = client.get("/run/99")
-    assert unknown.status_code == 404
-    for run_id in hidden:
-        r = client.get(f"/run/{run_id}")
-        assert (r.status_code, r.text) == (404, unknown.text), run_id
+    for path in ("/run", "/api/run"):
+        unknown = client.get(f"{path}/99")
+        assert unknown.status_code == 404
+        for run_id in hidden:
+            r = client.get(f"{path}/{run_id}")
+            assert (r.status_code, r.text) == (404, unknown.text), (path, run_id)
+    found = [client.get(f"/api/run/{x}").json() for x in (first, last)]
+    assert [(x["before"], x["after"]) for x in found] == [(None, last), (first, None)]
     pages = [client.get(f"/run/{x}").text for x in (first, last)]
     # The links go past the hidden runs, and no trigger tells of one.
     assert [re.findall(r'href="/run/(\d+)"', p) for p in pages] == [[str(last)], [str(first)]]

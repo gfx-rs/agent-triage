@@ -125,6 +125,7 @@ Paths are in `packages/triage/src/triage/`, unless they start with `packages/`.
 | Return, Block, Keep, Leave, Reassign, Assign      | `assigner/manual.py`                                                          |
 | The writes to GitHub                              | `github.Writer`, `push.py`, `assigner/github_changes.py`                      |
 | A page                                            | `web/app.py` (routes), `web/views.py` (data), `web/templates/`, `web/static/` |
+| A route of the API                                | `web/api.py`                                                                  |
 | The tables                                        | `store.SCHEMA`, `assigner/tables.py`                                          |
 
 The tests of a module are in `packages/*/tests/`, mostly in the file of the same name. The tests of
@@ -155,7 +156,13 @@ see `test_an_old_assignment_table_gets_the_later_column`.
 row, or `insert_assignment` with `audit`.
 
 **A new route.** Add it to `ROUTES` in `web/app.py` with its access, `ALL` or `MAINTAINER`. For
-`ALL`, add it to `test_the_routes_for_all` too.
+`ALL`, add it to `test_the_routes_for_all` too. Then add its twin to `TABLE` in `web/api.py`: `post`
+with its body and answer, or `get` with a reader and a schema. A route that has no use in the API goes
+into `NOT_IN_THE_API` of `test_web.py`.
+
+**A new field on a page.** Add it to the schema in `web/api.py`, or the API leaves it out.
+`test_each_answer_of_the_api_has_its_schema` fails for a field that is neither in the schema nor in
+`LEFT_OUT`, if its test data has the field.
 
 **A new badge or button.** `/queue` is `queue.html.jinja` with the data of `views.queue`. For a
 visitor, `/queues` gets only the fields of `views.PUBLIC_REVIEWER`, `views.PUBLIC_ASSIGNMENT` and
@@ -234,8 +241,10 @@ in a fork of wgpu. To use a local copy, run `uv run --with-editable <wgpu>/agent
 If the [CodexBar](https://github.com/steipete/CodexBar) CLI `codexbar` is on `PATH`, `triage` reads
 the Claude usage from it, even between the runs. Without it, the usage comes from the model runs.
 
-`GET /api/pr/gfx-rs/wgpu/1234` gives a PR as JSON. With `Authorization: Bearer <token>` or
-`--dev-login`, it also has the private part. A reviewer makes the token at `/me`.
+The API gives the data and the writes of the pages as JSON. `/api` has its documentation, and
+`/api/openapi.json` its OpenAPI document. `GET /api/pr/gfx-rs/wgpu/1234` gives a PR. With
+`Authorization: Bearer <token>` or `--dev-login`, it also has the private part. A reviewer makes the
+token at `/me`. With `--dev-login`, a front end on another origin also needs a token.
 
 ### Environment variables
 
