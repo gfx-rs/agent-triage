@@ -659,6 +659,18 @@ def test_a_stop_error_lets_the_runs_in_flight_finish(cfg, db, fakes, monkeypatch
     assert "another error while the runs stopped: RateLimited('x')" in caplog.text
 
 
+@pytest.fixture
+def sigint():
+    """Set the handler of SIGINT that Python has by default.
+
+    A shell starts a job with `&` so that it ignores SIGINT, and Python keeps that.
+    """
+    old = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, old)
+
+
+@pytest.mark.usefixtures("sigint")
 @pytest.mark.parametrize("prs", [2, 3])
 def test_ctrl_c_stops_the_runs_in_flight_at_once(cfg, db, monkeypatch, caplog, prs):
     """Ctrl-C sets `claude.STOP`, and the runs in flight stop as `claude.run` does.
@@ -682,7 +694,7 @@ def test_ctrl_c_stops_the_runs_in_flight_at_once(cfg, db, monkeypatch, caplog, p
     start = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         daemon.make_runs(db, cfg, None, "t", OFF, None)
-    assert time.monotonic() - start < 1
+    assert time.monotonic() - start < WAIT
     rows = db.execute("SELECT number, status FROM run ORDER BY number")
     assert [tuple(r) for r in rows] == [
         (1, "running"),
