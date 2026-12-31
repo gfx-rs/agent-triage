@@ -13,8 +13,12 @@
 {% set lim = f.limit %}
 <div class="field">
 <label for="s-{{ f.key }}">{{ f.label }}</label>
+{% if lim.switch %}
+<span class="control"><input id="s-{{ f.key }}" name="{{ f.key }}" type="checkbox" value="1"{% if settings[f.key] %} checked{% endif %}></span>
+{% else %}
 <span class="control"><input id="s-{{ f.key }}" name="{{ f.key }}" type="number" value="{{ f.value }}" min="{{ lim.low }}"{% if lim.high is not none %} max="{{ lim.high }}"{% endif %} step="{{ 1 if lim.integer else 'any' }}" required></span>
 <p class="help">{% if lim.integer %}Integer, {{ lim.low | num }}{% if lim.high is not none %} to {{ lim.high | num }}{% else %} or more{% endif %}{% else %}{{ "Above" if lim.above else "At least" }} {{ lim.low | num }}{% if lim.high is not none %}, at most {{ lim.high | num }}{% endif %}{% endif %}</p>
+{% endif %}
 </div>
 {% endfor %}
 </div>

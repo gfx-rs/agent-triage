@@ -177,6 +177,13 @@ def test_validate_cuts_texts_and_lists():
     ]
 
 
+def test_the_text_of_a_finding_keeps_its_lines():
+    text = "\nIt fails:\r\n\n```rust\n\tx();\x07\n```\n"
+    value = validate(output_value(findings=[finding(title="a\nb", text=text)]))[0]
+    found = value["findings"][0]
+    assert (found["title"], found["text"]) == ("a b", "It fails:\n\n```rust\n\tx(); \n```")
+
+
 def test_security_has_a_reach_only_if_true():
     def reach(verdict):
         security = {"verdict": verdict, "reach": "web", "confidence": "high", "reason": "r"}

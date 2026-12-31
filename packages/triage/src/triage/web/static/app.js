@@ -1,7 +1,8 @@
 // The script of each page. Public pages show their content without it; each write needs it.
 //
 // Text goes into the page only as text (`textContent`), never as HTML. The one exception is a
-// region of `live` or `activity`, which comes from a fetch of the same site, parsed by `DOMParser`.
+// region of `live` or `activity`, or the text of `showReview`, which comes from a fetch of the same
+// site, parsed by `DOMParser`.
 
 // The time between two fetches of a page with live regions.
 const LIVE_EVERY = 30000;
@@ -73,7 +74,12 @@ async function load(url) {
     error.status = answer.status;
     throw error;
   }
-  return new DOMParser().parseFromString(await answer.text(), "text/html");
+  return inert(await answer.text());
+}
+
+/** Gives the document of the HTML of an answer of this site. */
+function inert(html) {
+  return new DOMParser().parseFromString(html, "text/html");
 }
 
 /** The error text of a 422 answer: the message of each field, one on each line. */
@@ -824,29 +830,114 @@ async function change(button, error, url, body) {
 }
 
 /**
- * Makes each `[data-open]` button open the dialog with that id, and the form of a `dialog.post` send
- * the findings that are checked, with each text that is not the one of the page. The listeners are
- * on the document, as in `changeButtons`.
+ * Makes each `[data-open]` button open the dialog with that id. The form of a `dialog.post` shows the
+ * text of the review for the findings that are checked, and sends them, with each text that is not
+ * the one of the page. The listeners are on the document, as in `changeButtons`.
  */
 function postForm() {
+  let timer = 0;
   document.addEventListener("click", (event) => {
     const button = event.target.closest?.("[data-open]");
-    if (button) document.getElementById(button.dataset.open).showModal();
+    if (!button) return;
+    const dialog = document.getElementById(button.dataset.open);
+    dialog.showModal();
+    showReview(dialog.querySelector("form"));
+  });
+  document.addEventListener("input", (event) => {
+    const form = event.target.closest("dialog.post form");
+    if (!form) return;
+    clearTimeout(timer);
+    timer = setTimeout(showReview, 300, form);
   });
   document.addEventListener("submit", async (event) => {
     const form = event.target;
     const button = event.submitter ?? form.querySelector("button");
     if (!form.matches("dialog.post form") || button.formMethod === "dialog") return;
     event.preventDefault();
-    const findings = [...form.querySelectorAll("[name=finding]:checked")].map((x) => x.value);
-    const body = { run: form.dataset.run, findings: findings.join(" ") };
-    for (const n of findings) {
-      const text = form.elements[`text-${n}`];
-      if (text && text.value !== text.defaultValue) body[text.name] = text.value;
-    }
+    const body = chosenFindings(form);
     const error = form.querySelector(".act-error");
-    if (await change(button, error, form.action, body)) location.reload();
+    lockForm(form, true);
+    if (await change(button, error, form.action, body)) {
+      await showPost(form, button, Number(body.findings.split(" ")[0]));
+    } else {
+      lockForm(form, false);
+    }
   });
+}
+
+/** The body of a post of the findings that are checked in `form`. */
+function chosenFindings(form) {
+  const findings = [...form.querySelectorAll("[name=finding]:checked")].map((x) => x.value);
+  const body = { run: form.dataset.run, findings: findings.join(" ") };
+  for (const n of findings) {
+    const text = form.elements[`text-${n}`];
+    if (text && text.value !== text.defaultValue) body[text.name] = text.value;
+  }
+  return body;
+}
+
+/** Lets the user change nothing in `form` while its post is on the way. */
+function lockForm(form, on) {
+  for (const x of form.querySelectorAll("input, textarea")) x.disabled = on;
+  if (!on) showReview(form);
+}
+
+/** Shows the text of the review that `form` posts, or why there is none. */
+async function showReview(form) {
+  const locked = () => form.querySelector("[name=finding]:disabled") !== null;
+  if (locked()) return;
+  const box = form.querySelector(".review-text");
+  const body = chosenFindings(form);
+  const answer = await post(`${form.action}/preview`, body).catch(() => null);
+  // A later change has its own answer, and a finding that is sent has no preview.
+  const now = chosenFindings(form);
+  if (locked() || JSON.stringify(now) !== JSON.stringify(body)) return;
+  if (answer?.ok) {
+    box.replaceChildren(...inert((await answer.json()).html).body.childNodes);
+  } else {
+    box.textContent = answer?.status === 422 ? await errorText(answer) : "No preview.";
+  }
+}
+
+/**
+ * Waits until the post of `form` is on GitHub, and then shows the link to it. `button` sent it, and
+ * `n` is one of its findings. If the post fails, the user can send it again. The page loads again
+ * when the dialog closes.
+ */
+async function showPost(form, button, n) {
+  const dialog = form.closest("dialog");
+  if (!dialog.open) return location.reload();
+  const status = form.querySelector("[role=status]");
+  dialog.addEventListener("close", () => location.reload(), { once: true });
+  form.querySelector("[formmethod=dialog]").textContent = "Close";
+  status.textContent = "Posting…";
+  let error = "";
+  while (dialog.open && !error) {
+    await new Promise((resolve) => setTimeout(resolve, 2 * ACTIVITY_FAST));
+    let page = null;
+    try {
+      page = await load(location.href);
+    } catch (e) {
+      if (e.status === 429 || !(e.status < 500)) continue;
+    }
+    const list = page?.querySelector(`ul.findings[data-run="${form.dataset.run}"]`);
+    const state = list?.children[n]?.dataset;
+    if (state?.post === "posted") {
+      const link = form.querySelector("a[hidden]");
+      link.href = state.review;
+      link.hidden = false;
+      button.hidden = true;
+      status.textContent = "";
+      link.focus();
+      return;
+    }
+    if (state?.post === "failed") error = state.error;
+    else if (!state?.post) error = "The state of the post is not known. Load the page again.";
+  }
+  status.textContent = "";
+  form.querySelector(".act-error").textContent = error;
+  button.disabled = false;
+  lockForm(form, false);
 }
 
 /** Fetches the findings of a page with no live regions again until no post of them waits. */

@@ -465,10 +465,12 @@ Next: {% if r.next_dispatch is none %}none{% if r.paused %}, paused{% endif %}{%
 
 {# The findings of a run. The place of a finding links to `anchor`, its file in the input of the
 page, or to `href`, if it has one. `posts` has the `posting.posts` for a user that can post. #}
-{% macro finding_list(items, posts=[]) %}
-<ul class="findings">
+{% macro finding_list(items, posts=[], run_id=None) %}
+<ul class="findings"{% if posts %} data-run="{{ run_id }}"{% endif %}>
 {% for f in items %}
-<li>{% if f.title is defined %}<b>{{ f.title | code }}</b>{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}{{ sure(f.confidence) }}{% if f.comment_url %} <a class="github named" href="{{ f.comment_url }}" target="_blank" rel="noopener" aria-label="The comment on GitHub">GitHub</a>{% endif %}{{ post_state(posts[loop.index0]) }}<br>{% endif %}{% if f.path %}{% set place %}{{ f.path }}{% if f.line is not none %}:{% if f.start_line %}{{ f.start_line }}-{% endif %}{{ f.line }}{% endif %}{% endset %}{% set to = "#" ~ f.anchor if f.anchor else f.href %}{% if to %}<a href="{{ to }}"{% if not f.anchor %} target="_blank" rel="noopener"{% endif %}><code>{{ place }}</code></a>{% else %}<code>{{ place }}</code>{% endif %} {% endif %}{{ f.text | code }}{% if f.diff %}
+{% set post = posts[loop.index0] %}
+<li{% if post %} data-post="{{ post.status }}" data-review="{{ post.review_url or "" }}" data-error="{{ post.error or "" }}"{% endif %}>{% if f.title is defined %}<b>{{ f.title | code }}</b>{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}{{ sure(f.confidence) }}{% if f.comment_url %} <a class="github named" href="{{ f.comment_url }}" target="_blank" rel="noopener" aria-label="The comment on GitHub">GitHub</a>{% endif %}{{ post_state(post) }}<br>{% endif %}{% if f.path %}{% set place %}{{ f.path }}{% if f.line is not none %}:{% if f.start_line %}{{ f.start_line }}-{% endif %}{{ f.line }}{% endif %}{% endset %}{% set to = "#" ~ f.anchor if f.anchor else f.href %}{% if to %}<a href="{{ to }}"{% if not f.anchor %} target="_blank" rel="noopener"{% endif %}><code>{{ place }}</code></a>{% else %}<code>{{ place }}</code>{% endif %}{% endif %}
+{{ f.text | prose }}{% if f.diff %}
 {{ suggestion(f.diff) }}{% endif %}</li>
 {% endfor %}
 </ul>
@@ -481,13 +483,15 @@ page, or to `href`, if it has one. `posts` has the `posting.posts` for a user th
 {%- endif %}
 {%- endmacro %}
 
-{# The button and the dialog that post findings of `review`, those with the indexes `left`. Only a
-maintainer can change the texts. Import it `with context`. #}
+{# The button and the dialog that post findings of `review`, those with the indexes `left`. The script
+shows the text of the review in `.review-text`, and the link after the post. Only a maintainer can
+change the texts. Import it `with context`. #}
 {% macro post_form(review, left, url) %}
 <p><button type="button" class="btn small" data-open="post-findings">Post to GitHub…</button></p>
 <dialog class="dispatch post" id="post-findings" aria-label="Post to GitHub">
 <form action="{{ url }}" data-run="{{ review.run_id }}" autocomplete="off">
 <h2>Post to GitHub</h2>
+<div class="review-text" aria-live="polite" aria-label="Review text"></div>
 <ul>
 {% for n in left %}
 {% set f = review.findings[n] %}
@@ -495,7 +499,7 @@ maintainer can change the texts. Import it `with context`. #}
 {% if maintainer %}{% set text = comment_text(f) %}<textarea name="text-{{ n }}" rows="{{ text.count("\n") + 2 + text | length // 80 }}" aria-label="Comment">{{ text }}</textarea>{% endif %}</li>
 {% endfor %}
 </ul>
-<p class="actions"><button class="btn primary">Post</button> <button class="btn" formmethod="dialog">Cancel</button> <span class="act-error" role="alert"></span></p>
+<p class="actions"><button class="btn primary">Post</button> <a class="btn primary" target="_blank" rel="noopener" hidden>Go to posted review</a> <button class="btn" formmethod="dialog">Cancel</button> <span class="muted" role="status"></span> <span class="act-error" role="alert"></span></p>
 </form>
 </dialog>
 {% endmacro %}

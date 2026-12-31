@@ -40,12 +40,11 @@ the specs. After its first review, the PR can enter the **pool**: the PRs that w
 
 ### Findings on GitHub
 
-The bot can post findings as a review on the PR. This is off until a maintainer sets **Post reviews**
-to 1 under **Service**, then **Settings**.
+The bot can post findings as a review on the PR.
 
-- **Post to GitHub**, on the PR page, posts the findings that you select. A maintainer can do this
-  on each PR and edit the comments first. An author can do it on their own PRs, with no edits. The
-  review names who posted it.
+- **Post to GitHub**, on the PR page, posts the findings that you select, and shows the text of the
+  review first. A maintainer can do this on each PR and edit the comments. An author can do it on
+  their own PRs, with no edits. The review names who posted it.
 - **Automatic reviews on PRs**, on the page of a contributor, is the choice of each author: on,
   off or the default. With it, the bot posts the findings of each new review that are not on the PR
   yet, but not those of a review for the **Prompt backlog**. The default is **Automatic by default** in the settings of the tool: off at the start.
@@ -214,9 +213,9 @@ lists these PRs, and those that Claude failed to review.
 The tool writes to GitHub as a bot, never in your name. It shows the state of each PR as a check. It
 can also create labels and set their descriptions, add labels, assignees and review requests, and
 post findings as reviews. It removes only labels, assignees and requests that it added, and the
-assignees with **Inherit assignments** on who gave up the PR. All but the check is off until a
-maintainer turns it on. To stop the check, set **Show the state on each PR** to 0 under **Service**,
-then **Settings**. The checks that are there stay.
+assignees with **Inherit assignments** on who gave up the PR. The labels, the assignments and the
+automatic posts are off until a person turns them on. To stop the check, turn **Show the state on
+each PR** off under **Service**, then **Settings**. The checks that are there stay.
 
 ## What is public
 

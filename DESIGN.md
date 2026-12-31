@@ -49,8 +49,8 @@ A steered model can change only:
   fewest PRs. The maintainer category comes from the author, a fact.
 - The injection verdict, which hides the model's texts from the public and puts the PR on the "needs
   a human look" list.
-- The texts of its output, and the next run of the PR, through its findings. With `write_reviews` on,
-  its findings and suggested changes go on the PR as comments of the bot.
+- The texts of its output, and the next run of the PR, through its findings. Its
+  findings and suggested changes can go on the PR as comments of the bot.
 
 The MCP server is safe because the model picks only the arguments of fixed reads: objects of mirrors
 that the overseer fetched, files of the doc store, fixed GraphQL queries on the `readable`
@@ -264,21 +264,22 @@ runs.
 
 ### GitHub writes
 
-All writes are in `github.Writer` and need a GitHub App. All but `write_checks` are off at the start:
+All writes are in `github.Writer` and need a GitHub App. The first two and
+`apply_to_github` are off at the start:
 
 | Setting or switch               | Write                                                                                 |
 | ------------------------------- | ------------------------------------------------------------------------------------- |
 | `write_labels`                  | Sets the labels of a run on its PR, and creates the missing ones.                     |
 | `write_label_descriptions`      | Sets the description of each `[[repo.tag]]`, and creates the missing ones.            |
 | `write_checks`                  | Makes or changes the check run "wgpu triage" of a PR.                                 |
-| `write_reviews`                 | Posts findings as a review, and marks the comments of fixed ones as resolved.         |
+| none                            | Posts findings as a review, and marks the comments of fixed ones as resolved.         |
 | `apply_to_github` of a reviewer | Adds or removes the reviewer as an assignee, and makes or removes the review request. |
 
 The only labels that the bot removes are its own `type` and `impact` labels. There is no close,
-approval or request for changes. The `Writer` reads the setting just before each write, and asks for
-a token that can write only while it is on.
+approval or request for changes. The `Writer` reads the setting, if there is one, just before each
+write, and asks for a token that can write only for a write that is on.
 
-`write_checks` and `write_reviews` are usual settings, with no confirmation.
+`write_checks` is a usual setting, with no confirmation.
 `/settings/write_labels` and `/settings/write_label_descriptions` turn on the first two. Such a page
 shows each change that the write makes to the state of the last poll, selected by the functions that
 the daemon uses (`Repo.labels_to_send`, `Repo.description_changes`), and what no poll has read. A
@@ -314,7 +315,7 @@ The start or the end of a run wakes the push, so the lines of all PRs in the run
 ### Posts of findings
 
 A post is one review of the bot with some findings of a run. `posting` selects and stores it (`post`,
-`post_finding`), and `push.push_posts` sends it. `write_reviews` allows all posts.
+`post_finding`), and `push.push_posts` sends it. It needs a GitHub App.
 
 - **Automatic**: at the end of an `ok` run, all its findings with no earlier post. The author
   chooses at `/contributor/{login}`: on, off, or the default, which is `auto_reviews`. So this one
@@ -323,7 +324,9 @@ A post is one review of the bot with some findings of a run. `posting` selects a
   open PR. Its findings go out with the next other run that repeats them, or by the button.
 - **By a person**: "Post to GitHub" on the PR page. A maintainer selects the findings and can change
   their Markdown. The author of the PR selects only. The review names who posted it and tells if a
-  maintainer changed a text.
+  maintainer changed a text. The dialog shows the text of the review (`views.review_body`, which the
+  push also uses) and, after the post, a link to it. The preview takes the diff from the input of the
+  run, so a finding in a file that was cut there can show in the text and still become a comment.
 - The findings of the classification of an open PR that is not a draft can go out, and only while
   its texts are public.
 
@@ -335,9 +338,9 @@ Findings that do not fit in the text are left out: the review gives their count,
 have them. The severity and the confidence are the footer of each finding. The severity is "Major" there, not
 "Blocking": only a maintainer decides what blocks a PR.
 
-The text of the first review says what the author can do with the findings, and what comes after a
-push: `retriage_hours`, and whether the bot posts new findings by itself. A later review has only the
-counts and the last line.
+The text of the first review says what the author can do with the findings. Its small print says what
+comes after a push: `retriage_hours`, and whether the bot posts new findings by itself. A later review
+has only the counts and the last line of the small print.
 
 Just before it sends a post, the push reads the PR again. If the post does not fit any more, an
 automatic one is deleted, so that the next run can post its findings, and one of a person fails. The
@@ -517,7 +520,8 @@ The prompt must keep these decisions:
   goal that it does not reach. A problem that a maintainer rejected is not one. There is no limit on
   the count.
 - The text of a finding is a casual, terse review comment that its author can act on: when it fails,
-  the fact from outside the diff that shows it, and the fix with each place that needs it.
+  the fact from outside the diff that shows it, and the fix with each place that needs it. Each has
+  its own paragraph, and code that is longer than a name has a code block.
 - The place of a finding is the smallest range that holds the change, on lines of the diff if that is
   possible: only these can have a comment.
 - A suggestion is the complete, exact new code of that range, else there is none.
@@ -528,7 +532,7 @@ The prompt must keep these decisions:
   `ai_assisted` from `ai_written`, not the share of the code that AI wrote.
 
 Validation, after the schema: each text becomes one line with no control or format characters, cut
-at a cap that stops only runaway text. `trivial` becomes false if there is a finding, an injection
+at a cap that stops only runaway text. The text of a finding keeps its line breaks. `trivial` becomes false if there is a finding, an injection
 verdict or an incomplete diff, and `serious_fix` with an injection verdict. A `related` item stays
 only if a tool or the input gave it. A suggestion keeps its line breaks and tabs, and goes if it has
 no place, changes nothing or is over its cap: a cut would be wrong code.
@@ -771,17 +775,21 @@ push the others out.
 - Each POST but `/webhook` needs the CSRF token in a header and a JSON body. No other site can send
   that header: the CORS preflight does not allow it. A POST to `/api/` with a valid token needs no
   CSRF token, as a browser never adds the `Authorization` header by itself.
-- Model text on a page is escaped plain text, never markdown, but text in backticks is `<code>`. It
+- Model text on a page is escaped plain text, never markdown, but text in backticks is `<code>`,
+  and the text of a finding has the paragraphs, lists and code blocks of `posting.blocks`. It
   makes a link only in two cases, from checked parts: an issue or PR of a config repository, and the
-  place of a finding.
+  place of a finding. The one exception is the preview of a review: `web.markdown` renders it, with a
+  fixed list of HTML tags.
 - Scripts come only from `static/app.js`, which uses `textContent`. The CSP allows no inline script.
-  The one HTML that it adds is a live region or the activity panel of the same server.
+  The one HTML that it adds comes from the same server: a live region, the activity panel or the
+  preview of a review.
 - Each response has `X-Robots-Tag: noindex`. There is no `robots.txt`, as a crawler must read a page
   to find its `noindex`.
 - An API token, which a reviewer makes at `/me`, opens the `/api/` routes only. It does not expire,
   and only its SHA-256 is stored.
 - Rate limits are by client IP, for the login and for visitors, not for maintainers. The POSTs of
-  the accounts that are not maintainers also have limits by account ID (`app.USER_LIMITS`).
+  the accounts that are not maintainers also have limits by account ID (`app.USER_LIMITS`), but not
+  the preview of a review, which writes nothing.
 - The server has one slow CPU, so a page must stay cheap. It reads the open PRs, their runs and their
   assignments with one query each, never one query a PR; only a queue makes queries for each of its
   assignments. It does no work that grows with `var/`: the daemon stores the sizes of the folders.

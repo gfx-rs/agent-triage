@@ -367,7 +367,7 @@ def test_the_end_of_a_run_queues_the_automatic_post(cfg, db, setup):
     answers.append(([], result(output_value(findings=[lost]))))
     first = run(db, cfg)
     assert posts() == []
-    assigner.set_settings(db, {"write_reviews": 1, "auto_reviews": 1}, "eve")
+    assigner.set_settings(db, {"auto_reviews": 1}, "eve")
     # The setting changes nothing for the runs before it: only the end of a run queues a post.
     answers.append(([], result(output_value(findings=[lost]))))
     second = run(db, cfg)

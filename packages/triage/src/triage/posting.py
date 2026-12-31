@@ -33,9 +33,25 @@ SPECIAL = re.compile(
     """,
     re.X,
 )
-# A quote, a heading, a list or a rule at the start of a line.
-START = re.compile(r"(?=>|[-+](?:[ -]|$)|\#{1,6}(?: |$))|(?<=\d)(?=[.)](?: |$))")
+# A quote, a heading, a list or a rule at the start of a line, or the line under a heading.
+START = re.compile(r"(?=>|[-+](?:[ -]|$)|=+$|\#{1,6}(?: |$))|(?<=\d)(?=[.)](?: |$))")
 CODE = re.compile(r"(`[^`]+`)")
+FENCE = re.compile(r"\s*(`{3,})\s*([\w+#-]*)\s*")
+# The languages of a code block that GitHub only colors. `suggestion` and `mermaid` do more.
+LANGUAGES = {
+    "c",
+    "cpp",
+    "diff",
+    "glsl",
+    "hlsl",
+    "js",
+    "json",
+    "metal",
+    "rust",
+    "sh",
+    "toml",
+    "wgsl",
+}
 SEPARATOR = "\n\n---\n\n"
 # The most characters of a review and of a text of a maintainer. GitHub takes 65,536.
 REVIEW_CAP = 65_000
@@ -71,6 +87,53 @@ def escape(text: str, repos: Collection[str] = ()) -> str:
     return line
 
 
+def blocks(text: str) -> list[tuple[str, list[str], str]]:
+    """Return the blocks of the text of a finding, each with its kind, its lines and its language.
+
+    The kinds are `code`, `list`, with one line for each item, and `text`. Only `code` has a
+    language, one of `LANGUAGES` or "".
+    """
+    out, fence = [], None
+    for line in text.split("\n"):
+        m = FENCE.fullmatch(line)
+        if fence:
+            if m and len(m[1]) >= len(fence) and not m[2]:
+                fence = None
+                out.append(("", [], ""))
+            else:
+                out[-1][1].append(line)
+        elif m:
+            fence = m[1]
+            out.append(("code", [], m[2].lower() if m[2].lower() in LANGUAGES else ""))
+        else:
+            line = line.strip()
+            item = line.startswith(("- ", "* "))
+            kind = "list" if item else "text" if line else ""
+            if not out or out[-1][0] != kind:
+                out.append((kind, [], ""))
+            out[-1][1].append(line[2:].strip() if item else line)
+    return [b for b in out if b[0]]
+
+
+def fenced(lines: list[str], language: str) -> str:
+    """Return lines of code as a code block."""
+    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", "\n".join(lines))), default=0))
+    return "\n".join([fence + language, *lines, fence])
+
+
+def prose(text: str, repos: Collection[str] = ()) -> str:
+    """Return the text of a finding as Markdown in which only its `blocks`, and what `escape` keeps
+    in a line, have an effect."""
+    parts = []
+    for kind, lines, language in blocks(text):
+        if kind == "code":
+            parts.append(fenced(lines, language))
+        else:
+            mark = "- " if kind == "list" else ""
+            parts.append("\n".join(mark + escape(line, repos) for line in lines))
+    return "\n\n".join(parts)
+
+
 def code_span(text: str) -> str:
     """Return a text on one line as a code span."""
     text = " ".join(text.split())
@@ -84,10 +147,9 @@ def markdown(finding: dict, repos: Collection[str] = ()) -> str:
     can edit. `repos` is that of `escape`."""
     parts = [f"**{escape(finding['title'], repos)}**"] if finding["title"] else []
     if finding["text"]:
-        parts.append(escape(finding["text"], repos))
+        parts.append(prose(finding["text"], repos))
     if (new := finding.get("suggestion")) is not None:
-        fence = "`" * max(3, 1 + max(map(len, re.findall("`+", new)), default=0))
-        parts.append("\n".join([f"{fence}suggestion", *patch.new_lines(new), fence]))
+        parts.append(fenced(patch.new_lines(new), "suggestion"))
     return "\n\n".join(parts)
 
 
@@ -131,8 +193,8 @@ def next_look(hours: int, automatic: bool, page: str, choice: str) -> str:
     if automatic:
         return f"{look} and post anything new I find here."
     return (
-        f"{look}. Anything new I find goes on [the triage page]({page}), and a person decides if it"
-        " gets posted here. If you'd rather have me post it right away, you can"
+        f"{look}. Anything new I find goes on [the triage page]({page}), and a maintainer decides"
+        " if it gets posted here. If you'd rather have me post it right away, you can"
         f" [turn on automatic reviews]({choice})."
     )
 
@@ -149,8 +211,8 @@ def review_text(
     """Return the text of a review, and the indexes of the findings that do not fit in it.
 
     `blocking` has each finding of the review, by its index, and `texts` those with no place in the
-    diff. `after` is the `next_look`, and `who` says who posted the review. The text is shorter if
-    the PR has a review of the bot already (`again`).
+    diff. `after` is the `next_look`, and `who` says who posted the review: they go in the small
+    print. The text is shorter if the PR has a review of the bot already (`again`).
     """
     # The room for the text around the findings.
     size = 1000 + len(base_url) + len(who) + len(after)
@@ -178,12 +240,13 @@ def review_text(
         )
         first += (
             f"\n\n{what} or not worth it, just say so and move on. A maintainer will still review"
-            f" this and has the final say.\n\n{after}"
+            " this and has the final say."
         )
     last = f"AI review of {run['head_sha'][:10]}, {who} · [Full review]({base_url}/run/{run['id']})"
     if left:
         last += f" with {len(left)} more"
-    return SEPARATOR.join([first, *parts]) + f"\n\n<sub>{last}</sub>", left
+    small = "\n\n".join(f"<sub>{x}</sub>" for x in ([last] if again else [after, last]))
+    return SEPARATOR.join([first, *parts, small]), left
 
 
 def is_public(run: sqlite3.Row | None) -> bool:
@@ -211,17 +274,20 @@ def obstacle(pr: sqlite3.Row, run: sqlite3.Row | None, run_id: int) -> str | Non
 
 
 def posts(db: sqlite3.Connection, run: sqlite3.Row) -> list[dict | None]:
-    """Return the newest post of each finding of a run, `{status, error, url}`, or None.
+    """Return the newest post of each finding of a run, `{status, error, url, review_url}`, or None.
 
-    The post of an earlier finding that a finding repeats is its post too.
+    `url` is the comment if it is known, else the review. The post of an earlier finding that a
+    finding repeats is its post too.
     """
     rows = db.execute(
-        "SELECT origin, status, error, coalesce(f.url, post.url) AS url"
+        "SELECT origin, status, error, coalesce(f.url, post.url) AS url,"
+        " post.url AS review_url"
         " FROM post JOIN post_finding f ON post_id = post.id"
         " WHERE repo = ? AND number = ? ORDER BY post.id",
         (run["repo"], run["number"]),
     )
-    found = {r["origin"]: {k: r[k] for k in ("status", "error", "url")} for r in rows}
+    keys = ("status", "error", "url", "review_url")
+    found = {r["origin"]: {k: r[k] for k in keys} for r in rows}
     return [found.get(origin) for origin in store.origins(run)]
 
 
@@ -238,6 +304,49 @@ def _insert(db, run, actor: str | None, at: str, texts: dict[int, str | None]) -
     )
 
 
+def check(
+    db: sqlite3.Connection,
+    pr: sqlite3.Row,
+    run_id: int,
+    texts: dict[int, str | None],
+    *,
+    user_id: int | None,
+    maintainer: bool,
+    repos: Collection[str],
+) -> tuple[sqlite3.Row, dict[int, str | None]]:
+    """Return the run, and `texts` as `queue` stores them. `texts` has the index of each finding to
+    post, with its Markdown or None for the one of the finding.
+
+    Raise `PermissionError` if the account `user_id` is neither a `maintainer` nor the author of the
+    PR. Raise `ValueError` if the text of an author is not None, or if a finding cannot be posted.
+    `repos` is that of `escape`.
+    """
+    if not can_post(pr, user_id, maintainer):
+        raise PermissionError
+    run = store.classification(db, pr["repo"], pr["number"])
+    if error := obstacle(pr, run, run_id):
+        raise ValueError(f"{error} Load the page again.")
+    if not maintainer and any(text is not None for text in texts.values()):
+        raise ValueError("Only a maintainer can change a text.")
+    findings, old = store.loads(run["output"])["findings"], posts(db, run)
+    if not texts or not set(texts) <= set(range(len(findings))):
+        raise ValueError("Select a finding.")
+    if any(old[n] and old[n]["status"] != "failed" for n in texts):
+        raise ValueError("A finding is posted already. Load the page again.")
+    for n, text in texts.items():
+        if text is None:
+            continue
+        # A form sends each line break as CR LF.
+        text = text.replace("\r\n", "\n").strip()
+        if not text:
+            raise ValueError("A comment needs a text.")
+        if len(text) > TEXT_CAP:
+            raise ValueError("A comment is too long.")
+        same = text == markdown(findings[n], repos)
+        texts = texts | {n: None if same else store.clean(text)}
+    return run, texts
+
+
 def queue(
     db: sqlite3.Connection,
     pr: sqlite3.Row,
@@ -250,39 +359,11 @@ def queue(
     maintainer: bool,
     repos: Collection[str],
 ) -> None:
-    """Store a post of the findings `texts` of a run: each index, with its Markdown or None for the
-    one of the finding.
-
-    `actor` has the account `user_id`: raise `PermissionError` if it is neither a `maintainer` nor
-    the author of the PR. Raise `ValueError` if the text of an author is not None, or if a finding
-    cannot be posted. `repos` is that of `escape`.
-    """
+    """Store a post of findings by `actor`, who has the account `user_id`. For the others, and what
+    it raises, see `check`."""
     with store.write(db):
-        if not can_post(pr, user_id, maintainer):
-            raise PermissionError
-        if assigner.settings(db)["write_reviews"] != 1:
-            raise ValueError("The posts are off.")
-        run = store.classification(db, pr["repo"], pr["number"])
-        if error := obstacle(pr, run, run_id):
-            raise ValueError(f"{error} Load the page again.")
-        if not maintainer and any(text is not None for text in texts.values()):
-            raise ValueError("Only a maintainer can change a text.")
-        findings, old = store.loads(run["output"])["findings"], posts(db, run)
-        if not texts or not set(texts) <= set(range(len(findings))):
-            raise ValueError("Select a finding.")
-        if any(old[n] and old[n]["status"] != "failed" for n in texts):
-            raise ValueError("A finding is posted already. Load the page again.")
-        for n, text in texts.items():
-            if text is None:
-                continue
-            # A form sends each line break as CR LF.
-            text = text.replace("\r\n", "\n").strip()
-            if not text:
-                raise ValueError("A comment needs a text.")
-            if len(text) > TEXT_CAP:
-                raise ValueError("A comment is too long.")
-            same = text == markdown(findings[n], repos)
-            texts = texts | {n: None if same else store.clean(text)}
+        who = {"user_id": user_id, "maintainer": maintainer, "repos": repos}
+        run, texts = check(db, pr, run_id, texts, **who)
         at = store.ts(now)
         _insert(db, run, actor, at, texts)
         new = {"run": run_id, "findings": sorted(texts)}
@@ -313,7 +394,7 @@ def run_ended(db: sqlite3.Connection, run_id: int, earlier: dict[str, bool], wri
     transaction in which the run ends.
 
     `earlier` has whether each earlier finding is gone (fixed, or withdrawn as wrong), by its
-    origin. `write` is whether `write_reviews` is on. The post has the findings with no post of the
+    origin. `write` is whether there is a GitHub App. The post has the findings with no post of the
     same problem. A `prompt` run queues none: else each change of the prompt posts on all open PRs.
     """
     run = db.execute(f"SELECT *, {store.PUBLIC} FROM run WHERE id = ?", (run_id,)).fetchone()

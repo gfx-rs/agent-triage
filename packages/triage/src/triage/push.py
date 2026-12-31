@@ -7,7 +7,6 @@ import logging
 import sqlite3
 import threading
 from datetime import timedelta
-from urllib.parse import quote
 
 import httpx
 
@@ -75,14 +74,14 @@ def push_posts(
     comment of each fixed finding as resolved.
 
     A post is `sending` before its request. One that is still `sending` at the start of a push has
-    no answer: it fails, and is not sent again. While `write_reviews` is off, no post waits.
+    no answer: it fails, and is not sent again. With no GitHub App, no post waits.
     """
     db.execute("UPDATE post SET status = 'failed', error = ? WHERE status = 'sending'", (LOST,))
     query = "SELECT * FROM post WHERE status = 'waiting' ORDER BY id"
     waiting = db.execute(query).fetchall()
-    if not writer.on(db, "write_reviews"):
+    if writer.token is None:
         for post in waiting:
-            _drop(db, post, "The posts are off.")
+            _drop(db, post, "There is no GitHub App.")
         return
     activity.step("Post the reviews", len(waiting))
     for post in waiting:
@@ -133,17 +132,6 @@ def _post(db, cfg: Config, client: github.Client, writer: github.Writer, post: s
     query = "SELECT n, text FROM post_finding WHERE post_id = ? ORDER BY n"
     texts = dict(tuple(r) for r in db.execute(query, (post["id"],)))
     findings, repos = store.loads(run["output"])["findings"], [r.slug for r in cfg.repos]
-    base_url = cfg.web.base_url.rstrip("/")
-    choice = f"{base_url}/contributor/{quote(pr['author'])}"
-    if post["actor"] is None:
-        who = f"posted automatically ([turn it off]({choice}))"
-    else:
-        edited = any(text is not None for text in texts.values())
-        who = f"{'edited and posted' if edited else 'posted'} by {post['actor']}"
-    hours, on = assigner.settings(db)["retriage_hours"], posting.automatic(db, pr)
-    after = posting.next_look(hours, on, f"{base_url}/pr/{repo}/{number}", choice)
-    query = "SELECT 1 FROM post WHERE repo = ? AND number = ? AND status = 'posted'"
-    again = db.execute(query, (repo, number)).fetchone() is not None
     patches = _patches(cfg, repo, run["id"], db)
 
     def send(inline: dict[int, tuple[int, int]], head: str | None) -> tuple[dict | None, list[int]]:
@@ -153,13 +141,7 @@ def _post(db, cfg: Config, client: github.Client, writer: github.Writer, post: s
             if start != last:
                 place |= {"start_line": start, "start_side": "RIGHT"}
             comments.append(place | {"body": posting.comment(findings[n], texts[n], repos)})
-        others = {
-            n: posting.in_body(f := findings[n], text, views.code_href(cfg, pr, run, f), repos)
-            for n, text in texts.items()
-            if n not in inline
-        }
-        blocking = {n: findings[n]["blocking"] for n in texts}
-        body, left = posting.review_text(run, blocking, others, who, after, base_url, again)
+        body, left = views.review_body(db, cfg, pr, run, texts, inline, post["actor"])
         return writer.post_review(db, repo, number, head, body, comments), left
 
     def end(status: str, error: str | None = None) -> None:
@@ -181,7 +163,7 @@ def _post(db, cfg: Config, client: github.Client, writer: github.Writer, post: s
             inline = {}
             answer, left = send(inline, None)
     except (httpx.ConnectError, httpx.ConnectTimeout, RuntimeError):
-        # No request came to GitHub: no connection, no token, or the setting went off.
+        # No request came to GitHub: no connection, or no token.
         end("waiting")
         raise
     except httpx.HTTPStatusError as e:

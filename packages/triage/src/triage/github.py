@@ -460,8 +460,8 @@ class Writer:
     ) -> dict | None:
         """Post one review of the commit `head`, or of the head of the PR if it is None. It
         approves and refuses nothing. Return its answer, or None if GitHub refused it with a 422.
-        The setting is `write_reviews`."""
-        self._need(db, "write_reviews")
+        It has no setting."""
+        self._need(db, None)
         review = {"event": "COMMENT", "body": body, "comments": comments}
         if head:
             review["commit_id"] = head
@@ -477,22 +477,25 @@ class Writer:
         return resp.json()
 
     def resolve_comment(self, db: sqlite3.Connection, comment_id: str) -> None:
-        """Hide a comment of the bot as resolved. The setting is `write_reviews`."""
+        """Hide a comment of the bot as resolved. It has no setting."""
         # `resolveReviewThread` needs the permission to write the code of the repository.
         self._run(
             db,
-            "write_reviews",
+            None,
             "mutation($id: ID!) {"
             " minimizeComment(input: { subjectId: $id, classifier: RESOLVED }) {"
             " clientMutationId } }",
             id=comment_id,
         )
 
-    def _need(self, db: sqlite3.Connection, setting: str) -> None:
-        if not self.on(db, setting):
+    def _need(self, db: sqlite3.Connection, setting: str | None) -> None:
+        """Raise `RuntimeError` if there is no GitHub App, or if `setting` is off."""
+        if setting and not self.on(db, setting):
             raise RuntimeError(f"{setting} is off")
+        if self.token is None:
+            raise RuntimeError("there is no GitHub App")
 
-    def _run(self, db: sqlite3.Connection, setting: str, mutation: str, **variables) -> None:
+    def _run(self, db: sqlite3.Connection, setting: str | None, mutation: str, **variables) -> None:
         self._need(db, setting)
         body = {"query": mutation, "variables": variables}
         # Do not try a mutation again: it can be done on GitHub.

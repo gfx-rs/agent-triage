@@ -176,7 +176,7 @@ FINDING = shape(
         "line": null(INT),
         "href": note(null(STR), "The place on GitHub."),
         "title": STR,
-        "text": STR,
+        "text": note(STR, "Paragraphs, lists with `- ` and code blocks in ``` lines."),
         "suggestion": note(
             null(STR),
             "The code that replaces the lines. An empty text deletes them. The `sections` of the"
@@ -351,6 +351,7 @@ POST = shape(
                         null(one_of("waiting", "posted", "failed")), "Null for one with no post."
                     ),
                     "error": note(null(STR), "Why the post failed."),
+                    "review_url": note(null(STR), "The posted review on GitHub."),
                     "text": note(
                         null(STR),
                         "The Markdown of the comment with no footer, for a maintainer to edit. Null"
@@ -489,6 +490,7 @@ def _posts(page, found: dict) -> list[dict]:
                 "can_post": may,
                 "status": "waiting" if status == "sending" else status,
                 "error": post and post["error"],
+                "review_url": post and post["review_url"],
                 "text": posting.markdown(finding, repos) if may and page.maintainer else None,
             }
         )
@@ -1295,6 +1297,17 @@ SAVED = {
     "timezone": ZONE,
     "schedule": REVIEWER_FIELDS["schedule"],
 } | dict.fromkeys(app.SWITCHES, SWITCH)
+CHOSEN = note(
+    obj(
+        {
+            "run": note(STR, "`post.run_id` of the PR."),
+            "findings": note(STR, "The index of each finding, from 0, with spaces."),
+        }
+    )
+    | {"patternProperties": {"^text-[0-9]+$": STR}},
+    "A maintainer can also give `text-<index>`: the Markdown that replaces the text of that"
+    " finding.",
+)
 PR_PATH = "/pr/{owner}/{name}/{number:int}"
 ORDER_PATH = "/contributor/{login}/{owner}/{name}"
 
@@ -1328,17 +1341,14 @@ TABLE = {
         post(
             f"{PR_PATH}/post",
             "Post findings of the AI review on GitHub. Read the PR again for the result.",
-            note(
-                obj(
-                    {
-                        "run": note(STR, "`post.run_id` of the PR."),
-                        "findings": note(STR, "The index of each finding, from 0, with spaces."),
-                    }
-                )
-                | {"patternProperties": {"^text-[0-9]+$": STR}},
-                "A maintainer can also give `text-<index>`: the Markdown that replaces the text of"
-                " that finding.",
-            ),
+            CHOSEN,
+        ),
+        post(
+            f"{PR_PATH}/post/preview",
+            "Get the text of the review that the same body posts. This writes nothing.",
+            CHOSEN,
+            text=note(STR, "Markdown, with the findings that cannot be a comment on a line."),
+            html=note(STR, "The same as HTML."),
         ),
         post("/refresh", "Read the PRs from GitHub. The answer comes after the read."),
         get("/security", "The PRs with a security verdict.", security, SECURITY),
@@ -1434,6 +1444,7 @@ ENDPOINTS = [e for group in TABLE.values() for e in group]
 ACCESS = {
     app.ALL: "Public",
     app.USER: "The author of the PRs, or a maintainer",
+    app.USER_READ: "The author of the PRs, or a maintainer",
     app.MAINTAINER: "Maintainers",
 }
 ERROR = shape("Error", {"error": STR})

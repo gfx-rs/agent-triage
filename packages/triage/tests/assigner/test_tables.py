@@ -112,7 +112,7 @@ def test_an_old_database_gets_the_github_writes_off(db, cfg):
     assigner.init(db, cfg)
     s = assigner.settings(db)
     assert (s["write_labels"], s["write_label_descriptions"]) == (0, 0)
-    assert (s["write_reviews"], s["auto_reviews"]) == (0, 0)
+    assert s["auto_reviews"] == 0
     db.execute("ALTER TABLE reviewer DROP COLUMN apply_to_github")
     db.execute("DROP TABLE on_github")
     db.execute("PRAGMA user_version = 0")

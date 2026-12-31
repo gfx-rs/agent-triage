@@ -79,7 +79,7 @@
 <summary>Automated review <span class="muted">{{ plural(items | length, "finding") }}</span></summary>
 <p>{% if review %}{{ verdict_line(review) }}{% endif %} {{ run_link((review or said).run_id) }}</p>
 {{ review_note(review or said) }}
-{% if items %}{{ finding_list(items, posts) }}{% endif %}
+{% if items %}{{ finding_list(items, posts, (review or said).run_id) }}{% endif %}
 {% if left %}{{ post_form(review, left, "/pr/" ~ pr.repo ~ "/" ~ pr.number ~ "/post") }}{% endif %}
 </details>
 {% endif %}

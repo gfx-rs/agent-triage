@@ -535,6 +535,6 @@ def _run(db, cfg, client, read_token, writer, pr_row, trigger, state) -> int:
             "labels": store.json_text(found),
             "origins": store.json_text(origins(run_id, value, doc["earlier_findings"])),
         },
-        lambda: posting.run_ended(db, run_id, gone, writer.on(db, "write_reviews")),
+        lambda: posting.run_ended(db, run_id, gone, writer.token is not None),
     )
     return run_id

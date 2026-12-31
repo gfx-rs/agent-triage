@@ -19,7 +19,7 @@ import threading
 import time
 import unicodedata
 import zoneinfo
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,9 +44,9 @@ from starlette.responses import (
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from .. import activity, assigner, config, posting, run_queue, store
+from .. import activity, assigner, config, patch, posting, run_queue, store
 from ..config import Config
-from . import auth, views
+from . import auth, markdown, views
 from .limits import Window
 
 HERE = Path(__file__).parent
@@ -137,6 +137,8 @@ LINKS = (
 ALL = "all"
 # Each account that is logged in. The handler checks that it is the author.
 USER = "user"
+# The same, for a POST that writes nothing: `USER_LIMITS` does not count it.
+USER_READ = "user read"
 MAINTAINER = "maintainer"
 
 
@@ -269,6 +271,20 @@ def plain(value):
 def code(value) -> Markup:
     """Model text with each part in `backticks` as `<code>`. All else of it is escaped text."""
     return Markup(re.sub(r"`([^`]+)`", r"<code>\1</code>", str(escape(plain(value)))))
+
+
+def prose(value) -> Markup:
+    """The text of a finding as HTML: its `posting.blocks`, each line as in `code`."""
+    out = []
+    for kind, lines, _ in posting.blocks(str(value)):
+        if kind == "code":
+            out.append(Markup('<pre class="code">{}</pre>').format(plain("\n".join(lines))))
+        elif kind == "list":
+            items = Markup("").join(Markup("<li>{}</li>").format(code(x)) for x in lines)
+            out.append(Markup("<ul>{}</ul>").format(items))
+        else:
+            out.append(Markup("<p>{}</p>").format(Markup("<br>").join(map(code, lines))))
+    return Markup("").join(out)
 
 
 def as_json(value, **options) -> str:
@@ -405,6 +421,7 @@ def templates(cfg: Config) -> jinja2.Environment:
     env.filters["pretty"] = lambda value: as_json(value, indent=2)
     env.filters["compact"] = lambda value: as_json(value, separators=(", ", ": "))
     env.filters["code"] = code
+    env.filters["prose"] = prose
     env.filters["fields"] = fields
     env.filters["num"] = number
     env.filters["short"] = short
@@ -503,8 +520,8 @@ def identify_token(state, header: str) -> str | None:
 def guard(handler, who: str):
     """The endpoint of a route: rate limits, the access `who`, the CSRF check, the database.
 
-    A user that is not a maintainer gets 404 for a maintainer route, and a visitor for a `USER`
-    route. `USER_LIMITS` holds the other users on such a route. An `API` route with an
+    A user that is not a maintainer gets 404 for a maintainer route, and a visitor for a `USER` or
+    `USER_READ` route. `USER_LIMITS` holds the other users on a `USER` route. An `API` route with an
     `Authorization` header takes the user from it only: a token that is not valid gets 401. Such a
     request needs no CSRF token, as a browser never adds this header by itself.
     """
@@ -528,7 +545,9 @@ def guard(handler, who: str):
             return error(request, 429, "Too many requests.", login, maintainer)
         if by_token and maintainer is None:
             return error(request, 401, "The token is not valid.")
-        if (who == MAINTAINER and maintainer is None) or (who == USER and login is None):
+        if (who == MAINTAINER and maintainer is None) or (
+            who in (USER, USER_READ) and login is None
+        ):
             return error(request, 404, "Not found.", login, maintainer)
         if who == USER and maintainer is None:
             account = str(request.session["id"])
@@ -591,13 +610,18 @@ def pr_row(page: Page) -> sqlite3.Row | None:
     return row if row and row["repo"] in {r.slug for r in page.cfg.repos} else None
 
 
+def with_input(page: Page, run: sqlite3.Row) -> dict:
+    """A `store.classification` with the input of the run, which has the patches."""
+    text = page.db.execute("SELECT input FROM run WHERE id = ?", (run["id"],)).fetchone()
+    return dict(run) | dict(text)
+
+
 def pr_views(page: Page, row, run, now: datetime) -> tuple[dict, dict | None]:
     """The public view of a PR, and the private one for a maintainer. `run` is its
     classification."""
     if run is not None:
         # The diff of a suggestion comes from the patches that the run read.
-        text = page.db.execute("SELECT input FROM run WHERE id = ?", (run["id"],)).fetchone()
-        run = dict(run) | dict(text)
+        run = with_input(page, run)
     settings = assigner.settings(page.db)
     entry = views.weigh(page.db, page.cfg, row, run, settings, now)
     held = assigner.open_assignments(page.db, row["repo"], row["number"])
@@ -631,8 +655,7 @@ def pr_data(page: Page) -> dict | None:
     posts, left = [], []
     if posting.is_public(run) and posting.can_post(row, page.user_id, page.maintainer is not None):
         posts = posting.posts(page.db, run)
-        on = page.request.app.state.can_write and assigner.settings(page.db)["write_reviews"] == 1
-        if on and not posting.obstacle(row, run, run["id"]):
+        if page.request.app.state.can_write and not posting.obstacle(row, run, run["id"]):
             left = [n for n, p in enumerate(posts) if p is None or p["status"] == "failed"]
     fresh = next(f for f in views.freshness(page.db, page.cfg, now) if f["repo"] == row["repo"])
     return {
@@ -654,25 +677,42 @@ def pr(page: Page) -> Response:
     return page.render("pr.html.jinja", settings=settings, reviewers=reviewers, **data)
 
 
-def post_findings(page: Page) -> Response:
+def post_findings(preview: bool) -> Callable[[Page], Response]:
     """Queue a post of the findings of the body: `run`, the indexes `findings` and, for each text
-    that a maintainer changed, `text-<index>`."""
-    row, body = pr_row(page), page.body
-    maintainer = page.maintainer is not None
-    if row is None or not posting.can_post(row, page.user_id, maintainer):
-        return page.error(404, "Not found.")
-    run, chosen = body.get("run", ""), body.get("findings", "")
-    if not NUMBERS.fullmatch(run) or not NUMBERS.fullmatch(chosen):
-        return answer({"findings": "Select a finding."})
-    texts = {int(n): body.get(f"text-{n}") for n in chosen.split()}
-    user = page.maintainer or page.login
-    who = {"user_id": page.user_id, "maintainer": maintainer}
-    who["repos"] = [r.slug for r in page.cfg.repos]
-    try:
-        posting.queue(page.db, row, int(run.split()[0]), texts, user, store.now(), **who)
-    except ValueError as e:
-        return answer({"findings": str(e)})
-    return answer({})
+    that a maintainer changed, `text-<index>`. A `preview` writes nothing, and answers with the text
+    of the review as Markdown and as HTML."""
+
+    def handler(page: Page) -> Response:
+        row, body = pr_row(page), page.body
+        maintainer = page.maintainer is not None
+        if row is None or not posting.can_post(row, page.user_id, maintainer):
+            return page.error(404, "Not found.")
+        run, chosen = body.get("run", ""), body.get("findings", "")
+        if not NUMBERS.fullmatch(run) or not NUMBERS.fullmatch(chosen):
+            return answer({"findings": "Select a finding."})
+        run_id, texts = int(run.split()[0]), {int(n): body.get(f"text-{n}") for n in chosen.split()}
+        user = page.maintainer or page.login
+        who = {"user_id": page.user_id, "maintainer": maintainer}
+        who["repos"] = [r.slug for r in page.cfg.repos]
+        try:
+            if not preview:
+                posting.queue(page.db, row, run_id, texts, user, store.now(), **who)
+                return answer({})
+            found, texts = posting.check(page.db, row, run_id, texts, **who)
+        except ValueError as e:
+            return answer({"findings": str(e)})
+        # The push reads the diff again, so it can put a finding of a cut file on its lines.
+        files, findings = (
+            views.input_patches(with_input(page, found)),
+            json.loads(found["output"])["findings"],
+        )
+        inline = [
+            n for n in texts if patch.comment_lines(files.get(findings[n]["path"], ""), findings[n])
+        ]
+        text, _ = views.review_body(page.db, page.cfg, row, found, texts, inline, user)
+        return answer({}, text=text, html=markdown.html(text))
+
+    return handler
 
 
 def run(page: Page) -> Response:
@@ -738,10 +778,9 @@ def contributor_data(page: Page) -> dict | None:
     choice = None
     if own is not None:
         choice = next(name for name, value in CHOICES.items() if value is on)
-    current = assigner.settings(page.db)
-    default = current["write_reviews"] == current["auto_reviews"] == 1
+    default = assigner.settings(page.db)["auto_reviews"] == 1
     automatic = author["author_class"] != "bot" and account is not None
-    automatic = automatic and (default if on is None else on and current["write_reviews"] == 1)
+    automatic = automatic and (default if on is None else on)
     repos = {r["repo"] for r in author["repos"]}
     fresh = [f for f in views.freshness(page.db, page.cfg, store.now()) if f["repo"] in repos]
     return {
@@ -1384,7 +1423,13 @@ def redirect_uri(base_url: str) -> str:
 ROUTES = [
     ("GET", "/", index, ALL),
     ("GET", "/pr/{owner}/{name}/{number:int}", pr, ALL),
-    ("POST", "/pr/{owner}/{name}/{number:int}/post", post_findings, USER),
+    ("POST", "/pr/{owner}/{name}/{number:int}/post", post_findings(preview=False), USER),
+    (
+        "POST",
+        "/pr/{owner}/{name}/{number:int}/post/preview",
+        post_findings(preview=True),
+        USER_READ,
+    ),
     ("GET", "/contributor/{login}", contributor, ALL),
     ("POST", "/contributor/{login}/reviews", author_choice, USER),
     ("POST", "/contributor/{login}/{owner}/{name}/order", order(reset=False), USER),

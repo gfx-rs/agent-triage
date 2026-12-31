@@ -114,6 +114,15 @@ def test_step_10_keeps_each_run_and_what_refers_to_it(db):
     assert {"run_pr", "run_started"} <= names
 
 
+def test_step_15_deletes_the_setting_of_the_posts(cfg, db):
+    assigner.init(db, cfg)
+    before = assigner.settings(db)
+    db.execute("INSERT INTO setting (key, value) VALUES ('write_reviews', '0')")
+    db.execute("PRAGMA user_version = 14")
+    store.init(db)
+    assert assigner.settings(db) == before
+
+
 def test_step_14_keeps_the_audit_rows_and_adds_the_origins(cfg, db):
     assigner.init(db, cfg)
     new = db.execute("SELECT sql FROM sqlite_master WHERE name = 'audit'").fetchone()[0]

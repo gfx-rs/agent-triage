@@ -42,7 +42,6 @@ SETTINGS = (
     "write_labels",
     "write_label_descriptions",
     "write_checks",
-    "write_reviews",
     "auto_reviews",
 )
 # The settings of the model runs. A change of one starts a poll.

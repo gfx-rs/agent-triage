@@ -464,6 +464,13 @@ def _step_14(db: sqlite3.Connection) -> None:
     db.execute("DROP TABLE old_audit")
 
 
+def _step_15(db: sqlite3.Connection) -> None:
+    """Delete the setting `write_reviews`."""
+    # A new database has no assigner table here.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'setting'").fetchone():
+        db.execute("DELETE FROM setting WHERE key = 'write_reviews'")
+
+
 # Step n brings an old database from schema version n - 1 to n (`PRAGMA user_version`). `init` runs
 # the steps on a new database too, so a step must accept a table that is missing or new.
 STEPS = [
@@ -481,6 +488,7 @@ STEPS = [
     _step_12,
     _step_13,
     _step_14,
+    _step_15,
 ]
 
 

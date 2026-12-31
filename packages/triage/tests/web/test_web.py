@@ -64,7 +64,6 @@ DEFAULTS = {
     "write_labels": 0,
     "write_label_descriptions": 0,
     "write_checks": 0,
-    "write_reviews": 0,
     "auto_reviews": 0,
 }
 
@@ -447,6 +446,9 @@ def test_the_routes_for_each_account():
         ("POST", "/contributor/{login}/reviews"),
         ("POST", "/pr/{owner}/{name}/{number:int}/post"),
     }
+    assert {(m, p) for m, p, _, who in web.ROUTES if who == web.USER_READ} == {
+        ("POST", "/pr/{owner}/{name}/{number:int}/post/preview"),
+    }
 
 
 def paths():
@@ -684,7 +686,7 @@ def test_public_review(client, db):
     assert "<p><code>h</code></p>" in client.get(f"/pr/{REPO}/1").text and "<code>h<" not in review
     assert ">2 findings<" in review and review.count(">Blocking<") == 1
     assert "Small &lt;b&gt;" in review
-    assert "<code>src/a.rs:1</code></a> Finding text." in review
+    assert "<code>src/a.rs:1</code></a>\n<p>Finding text.</p>" in review
     review = shown(2, [minor])
     assert '<span class="badge warn">Minor problems</span>' in review and "Blocking" not in review
     assert "found no problems" not in review
@@ -764,6 +766,7 @@ def test_a_finding_shows_its_range_its_code_and_its_suggestion(client, github, d
         finding(start_line=1, line=2_000_000_000, suggestion=""),
         finding(line=9, suggestion="new\n"),
         finding(text="Not `closed <u>"),
+        finding(text="A `b`\n- c\n- <i>\n\n```rust\nx < `y`\n  z\n```\n1\n2"),
     ]
     add_pr(db, 1, files=["src/a.rs"])
     add_run(db, 1, out=output(findings=findings))
@@ -774,7 +777,9 @@ def test_a_finding_shows_its_range_its_code_and_its_suggestion(client, github, d
         for path in (f"/pr/{REPO}/1", "/run/1"):
             page = client.get(path).text
             assert "<b><code>&lt;a&gt;</code> fails</b>" in page
-            assert "<code>src/a.rs:1-3</code></a> Finding text." in page
+            assert "<code>src/a.rs:1-3</code></a>\n<p>Finding text.</p>" in page
+            assert "<p>A <code>b</code></p><ul><li>c</li><li>&lt;i&gt;</li></ul>" in page
+            assert '<pre class="code">x &lt; `y`\n  z</pre><p>1<br>2</p>' in page
             assert "Not `closed &lt;u&gt;" in page
             diffs = re.findall(r'<pre class="code suggestion">(.*?)</pre>', page, re.S)
             lines = [re.findall(r'<span class="(\w*)">(.*?)</span>\n', x) for x in diffs]
@@ -1418,6 +1423,12 @@ def test_settings_validation(client, github, db):
     assert 'name="wait_cap" type="number" value="2.5" min="0" step="any"' in page
     assert 'name="author_floor" type="number" value="0.5" min="0" max="1" step="any"' in page
     assert 'name="max_weekly_percent" type="number" value="90" min="1" max="100" step="1"' in page
+    # A setting that is on or off is a switch.
+    assert 'name="auto_reviews" type="checkbox" value="1">' in page
+    assert post(client, "/settings", {"auto_reviews": "1"}).json()["changed"] == ["auto_reviews"]
+    page = client.get("/settings").text
+    assert 'name="auto_reviews" type="checkbox" value="1" checked>' in page
+    assert post(client, "/settings", {"auto_reviews": "0"}).status_code == 200
     assert '<label for="s-share_native_enhancement">Native enhancement</label>' in page
 
 
@@ -2511,7 +2522,7 @@ def seed_service(db, cfg):
     db.execute("INSERT INTO github_limit VALUES ('core', 5000, 4000, '2026-12-17T13:00:00Z')")
     add_daemon(db, "2026-12-17T11:59:00Z", due="2026-12-17T12:10:00Z")
     assigner.dispatch(db, cfg, "alice", "one_more", "alice", store.now())
-    assigner.set_settings(db, {"size_half": 300, "write_reviews": 1}, "alice")
+    assigner.set_settings(db, {"size_half": 300, "auto_reviews": 1}, "alice")
     db.execute("UPDATE pr SET author_id = 99")
     # On PR 6: a post that failed, one that is on GitHub, and a finding with none.
     pr = db.execute("SELECT * FROM pr WHERE number = 6").fetchone()
@@ -3387,9 +3398,6 @@ def test_all_see_if_the_bot_posts_on_the_prs_of_an_author(client, github, db):
 
     assert state() == ("Off", False)
     posting.set_choice(db, 99, "carol", True, "carol", own=True)
-    # No post goes out before a maintainer turns them on.
-    assert state() == ("Off", False)
-    assigner.set_settings(db, {"write_reviews": 1}, "alice")
     assert state() == ("On", True)
     posting.set_choice(db, 99, "carol", None, "carol", own=True)
     assert state() == ("Off", False)
@@ -3433,10 +3441,7 @@ def test_the_choice_of_a_contributor(client, github, db):
     assert chosen(client) == "On"
     assert post(client, CHOICE, {"auto_reviews": "default"}).status_code == 200
     assert posting.choice(db, 99) is None
-    # A default that posts nothing is off.
     assigner.set_settings(db, {"auto_reviews": 1}, "alice")
-    assert chosen(client) == "Default (off)"
-    assigner.set_settings(db, {"write_reviews": 1}, "alice")
     assert chosen(client) == "Default (on)"
     refused(404, "/contributor/nobody/reviews")
     add_pr(db, 9, author="renovate", author_class="bot", author_id=5)
@@ -3455,9 +3460,8 @@ POST = f"/pr/{REPO}/1/post"
 
 @pytest.fixture
 def can_post(client, db) -> int:
-    """`write_reviews` with a GitHub App, and a run with 2 findings on the PR 1 of `carol`."""
+    """A GitHub App, and a run with 2 findings on the PR 1 of `carol`."""
     client.app.app.state.can_write = True
-    assigner.set_settings(db, {"write_reviews": 1}, "alice")
     owned(db, [1])
     return add_run(db, 1, out=output(findings=[finding(), finding(title="<i> `x`")]))
 
@@ -3506,8 +3510,9 @@ def test_a_front_end_can_post_findings_with_the_api(client, github, db, cfg, can
     def state(**headers) -> dict | None:
         return client.get(url, headers=headers).json()["post"]
 
-    def row(may, text=None, status=None, error=None) -> dict:
-        return {"can_post": may, "status": status, "error": error, "text": text}
+    def row(may, text=None, status=None, error=None, url=None) -> dict:
+        found = {"can_post": may, "status": status, "error": error, "text": text}
+        return found | {"review_url": url}
 
     texts = ["**Finding title**\n\nFinding text.", "**\\<i> `x`**\n\nFinding text."]
     assert state() is None
@@ -3531,6 +3536,12 @@ def test_a_front_end_can_post_findings_with_the_api(client, github, db, cfg, can
     body = {"run": str(can_post), "findings": "0 1", "text-1": "Mine"}
     assert client.post(f"/api{POST}", json=body, headers=token).json() == {"ok": True}
     assert posts_in(db)[1:] == [("alice", 0, None), ("alice", 1, "Mine")]
+    # The comment of a finding has a URL of its own.
+    db.execute("UPDATE post SET status = 'posted', url = 'https://github.com/x#review'")
+    db.execute("UPDATE post_finding SET url = 'https://github.com/x#comment'")
+    assert state(**token)["findings"][1] == row(
+        False, status="posted", url="https://github.com/x#review"
+    )
     assert client.post(f"/api{CHOICE}", json={"auto_reviews": "on"}, headers=token).is_success
     own = "/api/contributor/alice"
     found = client.get(own, headers=token).json()["auto_reviews"]
@@ -3562,7 +3573,37 @@ def test_a_maintainer_edits_the_findings_before_the_post(client, github, db, can
     assert 'data-open="post-findings"' not in client.get(f"/pr/{REPO}/1").text
 
 
-def test_the_post_button_needs_the_setting_the_app_and_a_review(client, github, db, can_post):
+def test_the_preview_is_the_text_of_the_review(client, github, db, can_post, monkeypatch):
+    url, body = f"{POST}/preview", {"run": str(can_post), "findings": "0 1"}
+    assert client.post(url, json=body).status_code == 404
+    github.ids |= {"dora": 8}
+    log_in(client, github, "dora")
+    assert post(client, url, body).status_code == 404
+    log_in(client, github, "carol")
+    # It writes nothing, so it does not count as a write.
+    monkeypatch.setattr(client.app.app.state, "user_limits", [Window(0, 60)])
+    assert client.post(url, json=body).status_code == 403
+    found = post(client, url, body).json()
+    assert "I found 2 " in found["text"] and "posted by carol" in found["text"]
+    assert "<strong>" in found["html"] and "<sub>AI review of" in found["html"]
+    link = f'<a href="https://triage.test/run/{can_post}" target="_blank" rel="noopener">'
+    assert link in found["html"]
+    # A finding with no place in the diff is in the text.
+    assert "&lt;i&gt; <code>x</code>" in found["html"]
+    assert "I found 1 " in post(client, url, body | {"findings": "1"}).json()["text"]
+    assert post(client, url, body | {"findings": ""}).status_code == 422
+    assert post(client, url, body | {"text-0": "Mine"}).status_code == 422
+    log_in(client, github)
+    text = "Mine <script>x</script> [a](javascript:x)\n\n<div onclick=x>"
+    found = post(client, url, body | {"text-0": text}).json()
+    assert "edited and posted by alice" in found["text"] and text in found["text"]
+    for bad in ("<script", "<div", 'href="javascript'):
+        assert bad not in found["html"]
+    assert posts_in(db) == []
+    assert db.execute("SELECT count(*) FROM audit WHERE kind = 'post'").fetchone()[0] == 0
+
+
+def test_the_post_button_needs_the_app_and_a_review(client, github, db, can_post):
     log_in(client, github)
 
     def button() -> bool:
@@ -3576,9 +3617,6 @@ def test_the_post_button_needs_the_setting_the_app_and_a_review(client, github, 
         db.execute(f"UPDATE pr SET {change}")
         assert not button()
         db.execute("UPDATE pr SET state = 'open', draft = 0")
-    assigner.set_settings(db, {"write_reviews": 0}, "alice")
-    assert not button()
-    assigner.set_settings(db, {"write_reviews": 1}, "alice")
     injection = {"verdict": True, "quote": "q"}
     add_run(db, 1, out=output(injection=injection))
     assert not button()

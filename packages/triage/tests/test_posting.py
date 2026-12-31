@@ -37,9 +37,8 @@ def review(db, *findings, number=1, head=HEAD, **over) -> int:
 
 @pytest.fixture
 def on(cfg, db):
-    """The tables, a PR of `alice`, and `write_reviews` on."""
+    """The tables, and a PR of `alice`."""
     assigner.init(db, cfg)
-    assigner.set_settings(db, {"write_reviews": 1}, "eve")
     add_pr(db, author_id=ALICE)
 
 
@@ -85,6 +84,7 @@ def posted(db) -> list[tuple]:
         ("1. a", r"1\. a"),
         ("a\n\n# b", "a # b"),
         ("---", r"\---"),
+        ("==", r"\=="),
         ("> a", r"\> a"),
         ("* * *", r"\* * \*"),
         # Another issue than one of this repository or of the config, and a commit.
@@ -106,6 +106,19 @@ def posted(db) -> list[tuple]:
 )
 def test_model_text_has_no_effect_on_github_but_code(text, markdown):
     assert posting.escape(text, [SLUG]) == markdown
+
+
+def test_the_text_of_a_finding_has_paragraphs_lists_and_code_blocks():
+    text = "It *fails*:\n\n\n```WGSL\nfn f() {\n\n  @x `y`\n}\n```\nIn"
+    text += "\n  - `a` and @b\n* # c\n1. d\n==="
+    assert posting.prose(text) == (
+        "It \\*fails\\*:\n\n```wgsl\nfn f() {\n\n  @x `y`\n}\n```\n\nIn\n\n- `a` and @&#8203;b\n"
+        "- \\# c\n\n1\\. d\n\\==="
+    )
+    # A block that GitHub does more with than color it, one in another, and one with no end.
+    assert posting.prose("```suggestion\nx\n```") == "```\nx\n```"
+    assert posting.prose("````\n```\n````") == "````\n```\n````"
+    assert posting.prose("```c\nx") == "```c\nx\n```"
 
 
 def test_the_comment_of_a_finding():
@@ -207,8 +220,6 @@ def test_only_findings_of_the_public_review_of_an_open_pr_can_be_posted(db, on):
     hidden = json.dumps(output_value(findings=[finding()], injection=injection))
     refused(review(db, output=hidden), "another review")
     refused(review(db, finding(), schema="{}"), "another review")
-    assigner.set_settings(db, {"write_reviews": 0}, "eve")
-    refused(review(db, finding()), "off")
     assert posts(db) == []
 
 
@@ -410,6 +421,11 @@ def test_a_post_is_one_review_with_a_comment_for_each_finding_in_the_diff(db, hu
         f"[`a.rs:10`]({blob}/a.rs?plain=1#L10)",
         f"[`b.rs:2`]({blob}/b.rs?plain=1#L2)",
         "**no place**",
+        "<sub>After you push, I'll take another look, at most once every 24 hours. I'll hide the"
+        " comments you've fixed. Anything new I find goes on [the triage page]"
+        f"(https://triage.test/pr/{SLUG}/1), and a maintainer decides if it gets posted here. If"
+        " you'd rather have me post it right away, you can [turn on automatic reviews]"
+        "(https://triage.test/contributor/alice).</sub>",
     ]
     assert "```suggestion" not in sent["body"]
     assert posts(db) == [("eve", "posted", None)]
@@ -442,18 +458,18 @@ def test_the_text_of_a_review():
     assert text(True, False, False) == (
         "**🤖 Beep boop, I'm the wgpu review bot! I found 3 things: 1 major, 2 minor.**\n\n"
         "Fix the ones that make sense to you. If one's wrong or not worth it, just say so and move"
-        " on. A maintainer will still review this and has the final say.\n\n"
-        "After you push, I'll take another look, at most once every 1 hour. I'll hide the comments"
-        " you've fixed. Anything new I find goes on [the triage page](https://e.x/pr), and a person"
-        " decides if it gets posted here. If you'd rather have me post it right away, you can"
-        " [turn on automatic reviews](https://e.x/me).\n\n"
+        " on. A maintainer will still review this and has the final say.\n\n---\n\n"
+        "<sub>After you push, I'll take another look, at most once every 1 hour. I'll hide the"
+        " comments you've fixed. Anything new I find goes on [the triage page](https://e.x/pr), and"
+        " a maintainer decides if it gets posted here. If you'd rather have me post it right away,"
+        " you can [turn on automatic reviews](https://e.x/me).</sub>\n\n"
         f"{last}"
     )
     one = text(True, automatic=True)
     assert "I found 1 major thing.**\n\nFix it if it makes sense to you. If it's wrong or" in one
     assert "turn on" not in one
     hello = "**🤖 Beep boop, it's the wgpu review bot again! I found"
-    assert text(False, False, again=True) == f"{hello} 2 more minor things.**\n\n{last}"
+    assert text(False, False, again=True) == f"{hello} 2 more minor things.**\n\n---\n\n{last}"
     assert text(False, True, again=True).startswith(f"{hello} 2 more things: 1 major, 1 minor.**")
 
 
@@ -650,24 +666,23 @@ def test_a_post_looks_at_the_pr_again_before_it_goes_out(db, hub, monkeypatch):
     assert len(hub.sent) == 2
 
 
-def test_no_post_goes_out_while_the_setting_is_off(db, hub, cfg):
+def test_no_post_goes_out_with_no_github_app(db, hub, cfg):
     assigner.set_settings(db, {"auto_reviews": 1}, "eve")
     run = review(db, finding("a"), finding("b"), **hub.commits)
     press(db, run, {0: None})
     ended(db, run)
     db.execute("UPDATE post_finding SET state = 'fixed' WHERE n = 0")
-    assigner.set_settings(db, {"write_reviews": 0}, "eve")
-    hub.push()
+    writer = github.Writer(None)
+    push.push_posts(db, cfg, None, writer)
     # Also not later: nobody expects it then.
-    assigner.set_settings(db, {"write_reviews": 1}, "eve")
+    db.execute("UPDATE post_finding SET state = 'open'")
     hub.push()
-    assert hub.sent == hub.resolved == [] and posts(db) == [("eve", "failed", "The posts are off.")]
-    for writer in (github.Writer(None), hub.writer):
-        assigner.set_settings(db, {"write_reviews": int(writer.token is None)}, "eve")
-        with pytest.raises(RuntimeError, match="write_reviews is off"):
-            writer.post_review(db, SLUG, 1, HEAD, "", [])
-        with pytest.raises(RuntimeError, match="write_reviews is off"):
-            writer.resolve_comment(db, "C")
+    failed = ("eve", "failed", "There is no GitHub App.")
+    assert hub.sent == hub.resolved == [] and posts(db) == [failed]
+    with pytest.raises(RuntimeError, match="no GitHub App"):
+        writer.post_review(db, SLUG, 1, HEAD, "", [])
+    with pytest.raises(RuntimeError, match="no GitHub App"):
+        writer.resolve_comment(db, "C")
 
 
 def test_the_comment_of_a_fixed_finding_is_resolved_once(db, hub, caplog):

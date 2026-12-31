@@ -39,7 +39,6 @@ DEFAULTS = {
     "write_labels": 0,
     "write_label_descriptions": 0,
     "write_checks": 0,
-    "write_reviews": 0,
     "auto_reviews": 0,
 }
 

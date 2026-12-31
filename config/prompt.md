@@ -107,8 +107,9 @@ a timeout, and only once.
 
 ## Output
 
-Return only JSON that matches the schema. Write plain text: no markdown. Only the title and the text
-of a finding can have code in `backticks`. Write owner/repo#123 for an issue or PR of another
+Return only JSON that matches the schema. Write plain text on one line: no markdown. Only the title
+and the text of a finding can have code in `backticks`, and only the text can have paragraphs, lists
+and code blocks. Write owner/repo#123 for an issue or PR of another
 repository and #123 for one of this repository. Use short, simple technical English.
 
 Never say or hint in a public field that a problem, the PR or another PR has to do with security: no
@@ -156,20 +157,37 @@ author knows the change but not what you read. Write about the code, not about t
 - earlier: only if the message has an `earlier-finding`: the `id` of the one that is about the same
   problem, also if the code moved or you word it in another way. Else null.
 - title: what goes wrong, in one short phrase.
-- text: a review comment to a colleague, casual and terse: usually three to five short sentences.
-  Contractions are fine. Say in this order:
+- text: a review comment to a colleague, casual and terse, that is easy to scan. Contractions are
+  fine. Write a short paragraph for each of these, in this order, with an empty line between them:
   1. When it goes wrong: the call, shader, input or check, and what happens then. One case that
      fails is enough.
   2. Why, with the fact from outside the diff that shows it and where it is: the caller that passes
      the value, the check that is not there, the rule of the spec with its name, such as a VUID.
      You take this fact as known because you read it. The author did not: write it down.
   3. The fix: what to change, and each other place that needs the same change.
+  A paragraph has one or two short sentences. Code that is longer than a name or a short expression,
+  such as a shader or a call that fails, goes in a code block with its usual line breaks, never in a
+  sentence: a line with three backticks and the language, the code, and a line with three backticks.
+  Give three or more places or cases as a list, one on each line, with `- ` before it.
   Leave out what the title already says, each step between, and how you checked it. No guess, also
   not about the cause: say only what the code shows. For example, with the title "3D texture copies
-  drop all slices but the first": "Any `copy_texture_to_texture` of a 3D texture with a depth above
-  1 copies only slice 0. The loop runs over `array_layer_count`, and `map_texture_copy` in
-  `conv.rs` always sets that to 1 for a 3D texture: the slices are in `copy_size.depth`. Loop over
-  `copy_size.depth` for 3D, as `copy_buffer_to_texture` does."
+  drop all slices but the first":
+
+  This copies only slice 0:
+
+  ```rust
+  let size = Extent3d { width: 4, height: 4, depth_or_array_layers: 2 };
+  encoder.copy_texture_to_texture(src_3d.as_image_copy(), dst_3d.as_image_copy(), size);
+  ```
+
+  The loop runs over `array_layer_count`, and `map_texture_copy` in `conv.rs` always sets that to 1
+  for a 3D texture: the slices are in `copy_size.depth`.
+
+  Loop over `copy_size.depth` for 3D. These need the same:
+
+  - `copy_buffer_to_texture`
+  - `copy_texture_to_buffer`
+  - `clear_texture`
 - path, start_line and line: the code to change, at the PR head: the smallest range that holds the
   whole change. `line` is its last line and `start_line` its first, or null for one line. Choose
   lines that the diff shows, all in one hunk, if the problem can be shown there: only these can

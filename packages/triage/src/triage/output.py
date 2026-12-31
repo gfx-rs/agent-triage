@@ -133,10 +133,13 @@ def _clean(text: str, keep: str = "") -> str:
     return "".join(c for c in kept if unicodedata.category(c) not in DROPPED)
 
 
-def _cut(text: str, cap: int, name: str, cuts: list[str]) -> str:
-    """Return `text` after `_clean` on one line, cut at `cap` characters with `…`. Record a cut in
-    `cuts`."""
-    text = " ".join(_clean(text).split())
+def _cut(text: str, cap: int, name: str, cuts: list[str], lines: bool = False) -> str:
+    """Return `text` after `_clean`, cut at `cap` characters with `…`. It is on one line, or keeps
+    its line breaks and tabs with `lines`. Record a cut in `cuts`."""
+    if lines:
+        text = _clean(text.replace("\r\n", "\n"), keep="\n\t").strip()
+    else:
+        text = " ".join(_clean(text).split())
     if len(text) <= cap:
         return text
     cuts.append(name)
@@ -193,7 +196,7 @@ def validate(
         if f.get("earlier") and v["earlier"][str(f["earlier"])]["status"] != "still_there":
             f["earlier"] = None
         f["title"] = _cut(f["title"], TEXT_CAP, "finding.title", cuts)
-        f["text"] = _cut(f["text"], TEXT_CAP, "finding.text", cuts)
+        f["text"] = _cut(f["text"], TEXT_CAP, "finding.text", cuts, lines=True)
     v["findings"].sort(key=lambda f: not f["blocking"])
     v["injection"]["quote"] = _cut(v["injection"]["quote"], TEXT_CAP, "quote", cuts)
     v["security"]["reason"] = _cut(v["security"]["reason"], TEXT_CAP, "security", cuts)

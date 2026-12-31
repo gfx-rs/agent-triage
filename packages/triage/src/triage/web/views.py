@@ -19,7 +19,7 @@ from datetime import datetime, time, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from .. import assigner, patch, run_queue, store
+from .. import assigner, patch, posting, run_queue, store
 from ..config import DOCS_RETRY, RUN_SETTINGS, WRITE_SETTINGS, Config, Repo, label_key
 
 TYPES = ("bug", "enhancement")
@@ -63,7 +63,7 @@ SETTING_GROUPS = {
     "Model runs": RUN_SETTINGS,
     "Labels on GitHub": ("relabel_hours",),
     "Check run on GitHub": ("write_checks",),
-    "AI reviews on GitHub": ("write_reviews", "auto_reviews"),
+    "AI reviews on GitHub": ("auto_reviews",),
 }
 
 
@@ -95,9 +95,8 @@ LABELS = {
     "relabel_hours": "Hours before a removed label comes back",
     "write_labels": "Labels of PRs",
     "write_label_descriptions": "Descriptions of labels",
-    "write_checks": "Show the state on each PR (1: on)",
-    "write_reviews": "Post reviews (1: on)",
-    "auto_reviews": "Automatic by default (1: on)",
+    "write_checks": "Show the state on each PR",
+    "auto_reviews": "Automatic by default",
     "timezone": "Time zone",
     "paused": "Paused",
     "theme": "Theme",
@@ -451,6 +450,43 @@ def code_href(cfg: Config, pr, run, finding: dict) -> str | None:
     return f"https://github.com/{slug}/blob/{run['head_sha']}/{quote(path)}{line}"
 
 
+def input_patches(run) -> dict[str, str]:
+    """The patch of each file in the input of a run, by path."""
+    return {s["path"]: s["text"] for s in input_sections(run["input"] or "") if s["path"]}
+
+
+def review_body(
+    db: sqlite3.Connection,
+    cfg: Config,
+    pr,
+    run,
+    texts: dict[int, str | None],
+    inline: Container[int],
+    actor: str | None,
+) -> tuple[str, list[int]]:
+    """The `posting.review_text` of the findings `texts` that `actor` posts, or the bot by itself if
+    that is None. The findings `inline` are comments on lines."""
+    base_url, findings = cfg.web.base_url.rstrip("/"), store.loads(run["output"])["findings"]
+    choice = f"{base_url}/contributor/{quote(pr['author'])}"
+    if actor is None:
+        who = f"posted automatically ([turn it off]({choice}))"
+    else:
+        edited = any(text is not None for text in texts.values())
+        who = f"{'edited and posted' if edited else 'posted'} by {actor}"
+    hours, on = assigner.settings(db)["retriage_hours"], posting.automatic(db, pr)
+    after = posting.next_look(hours, on, f"{base_url}/pr/{pr['repo']}/{pr['number']}", choice)
+    query = "SELECT 1 FROM post WHERE repo = ? AND number = ? AND status = 'posted'"
+    again = db.execute(query, (pr["repo"], pr["number"])).fetchone() is not None
+    repos = [r.slug for r in cfg.repos]
+    others = {
+        n: posting.in_body(f := findings[n], text, code_href(cfg, pr, run, f), repos)
+        for n, text in texts.items()
+        if n not in inline
+    }
+    blocking = {n: findings[n]["blocking"] for n in texts}
+    return posting.review_text(run, blocking, others, who, after, base_url, again)
+
+
 # The most characters of the lines that a suggestion replaces, on a page.
 OLD_CAP = 20_000
 
@@ -463,7 +499,7 @@ def suggested(run, findings: list[dict]) -> list[list[str] | None]:
     """
     if not any(f.get("suggestion") is not None for f in findings):
         return [None] * len(findings)
-    files = {s["path"]: s["text"] for s in input_sections(run["input"] or "") if s["path"]}
+    files = input_patches(run)
 
     def lines(f: dict) -> list[str] | None:
         if f.get("suggestion") is None:

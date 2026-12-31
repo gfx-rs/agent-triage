@@ -27,9 +27,13 @@ def test_scripts_come_only_from_the_static_file():
         "document.write",
     ):
         assert word not in script, word
-    # The one HTML parse is in `load`, which gets the same page or the activity. Each other fetch
-    # is a POST of `post` to a URL of the page.
+    # The one HTML parse is for `load`, which gets the same page or the activity, and for the
+    # preview of a review. Each other fetch is a POST of `post` to a URL of the page.
     assert script.count("new DOMParser(") == 1
+    assert re.findall(r"(?<!function )\binert\((.*)\)", script) == [
+        "await answer.text()",
+        "(await answer.json()).html).body.childNodes",
+    ]
     assert re.findall(r"\bfetch\(([^,)]*)", script) == ["url", "url"]
     loads = set(re.findall(r"\bload\(([^)]*)\)", script))
     assert loads == {"url", "location.href", "`/activity?after=${after}`"}
@@ -38,6 +42,7 @@ def test_scripts_come_only_from_the_static_file():
     assert posts == {
         "url",
         "form.action",
+        "`${form.action}/preview`",
         "button.dataset.dispatch",
         '"/logout"',
     }

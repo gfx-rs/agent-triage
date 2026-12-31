@@ -559,6 +559,29 @@ dialog.post {
   width: min(48rem, calc(100vw - 2rem));
 }
 
+/* The text of the review, as GitHub shows it. */
+dialog.post .review-text {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+
+dialog.post .review-text > :first-child {
+  margin-top: 0;
+}
+
+dialog.post .review-text > :last-child {
+  margin-bottom: 0;
+}
+
+dialog.post .review-text sub {
+  color: var(--muted);
+  vertical-align: baseline;
+}
+
 dialog.post li {
   margin-top: 0.75rem;
 }
@@ -1098,13 +1121,13 @@ button:disabled {
   cursor: default;
 }
 
-button.primary {
+.btn.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--surface);
 }
 
-button.primary:hover {
+.btn.primary:hover {
   filter: brightness(1.08);
 }
 
@@ -1316,6 +1339,44 @@ form.settings legend {
   width: 9rem;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* A switch. */
+form.settings input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 2.25rem;
+  height: 1.25rem;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--muted);
+  border-radius: 1rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+form.settings input[type="checkbox"]::before {
+  content: "";
+  display: block;
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+form.settings input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+form.settings input[type="checkbox"]:checked::before {
+  margin-left: auto;
+  background: var(--bg);
+}
+
+form.settings input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .field .control {
@@ -2315,6 +2376,14 @@ ul.findings {
 
 ul.findings li + li {
   margin-top: 0.3rem;
+}
+
+ul.findings > li + li:has(> p) {
+  margin-top: 1rem;
+}
+
+ul.findings li > :is(p, ul, pre) {
+  margin: 0.3rem 0;
 }
 
 pre.suggestion {

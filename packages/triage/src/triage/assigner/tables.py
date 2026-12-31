@@ -131,6 +131,11 @@ class Limit:
     above: bool = False
     """True if the value must be above `low`; else it must be at least `low`."""
 
+    @property
+    def switch(self) -> bool:
+        """Whether the setting is only on (1) or off (0)."""
+        return self.integer and (self.low, self.high) == (0, 1)
+
 
 # The limit of each setting that `limit` does not find by prefix.
 LIMITS = {
@@ -151,7 +156,6 @@ LIMITS = {
     "write_labels": Limit(0, 1, integer=True),
     "write_label_descriptions": Limit(0, 1, integer=True),
     "write_checks": Limit(0, 1, integer=True),
-    "write_reviews": Limit(0, 1, integer=True),
     "auto_reviews": Limit(0, 1, integer=True),
 }
 
