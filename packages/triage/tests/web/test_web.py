@@ -15,6 +15,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
+import agent_docs.config
+import agent_docs.fetch
 import httpx
 import jsonschema
 import pytest
@@ -690,6 +692,8 @@ def test_public_review(client, db):
     review = shown(2, [minor])
     assert '<span class="badge warn">Minor problems</span>' in review and "Blocking" not in review
     assert "found no problems" not in review
+    review = shown(40, [finding(confidence="low")])
+    assert f'<span class="badge bad">Possible problems</span> {bars("low")}' in review
     review = shown(3, [], head="old")
     assert '<span class="badge">No findings</span>' in review and "Outdated" not in review
     assert "The review finished and found no problems." in review
@@ -3410,6 +3414,23 @@ def test_all_see_if_the_bot_posts_on_the_prs_of_an_author(client, github, db):
     assert state() == ("Off", False) and "to change</a>" not in page_of(client, "carol")
 
 
+def test_a_reviewer_has_the_settings_of_an_author_on_the_own_page(client, github, db):
+    def me() -> str:
+        return re.sub(r"\s+", " ", client.get("/me").text)
+
+    # Also with no PR.
+    log_in(client, github)
+    assert '<form action="/contributor/alice/reviews" class="settings">' in me()
+    assert "Default (off)" in me() and '<a class="btn small" href="/contributor/alice">See' in me()
+    assert post(client, "/contributor/alice/reviews", {"auto_reviews": "on"}).is_success
+    assert '<option value="on" selected>On</option>' in me()
+    for number in (1, 2):
+        add_pr(db, number, author="alice", author_id=1)
+    assert ">Reorder your PRs</a>" in me()
+    db.execute("UPDATE pr SET author_class = 'maintainer'")
+    assert ">See your PRs</a>" in me()
+
+
 def test_the_choice_of_a_contributor(client, github, db):
     owned(db)
 
@@ -3483,6 +3504,7 @@ def test_an_author_posts_the_findings_of_an_own_pr(client, github, db, can_post)
     log_in(client, github, "carol")
     text = client.get(page).text
     assert button in text and "<textarea" not in text and text.count('name="finding"') == 2
+    assert "data-undo" not in text
     assert client.post(POST, json=body).status_code == 403
     r = post(client, POST, body | {"text-0": "Mine"})
     assert r.status_code == 422 and "Only a maintainer" in r.text
@@ -4792,6 +4814,19 @@ def test_the_label_write_warns_of_reviews_from_an_older_prompt(client, github, d
     cfg.prompt_version = 2
     assert f"{warning} 2 PRs</p>" in client.get("/settings/write_labels").text
     assert warning not in client.get("/settings/write_label_descriptions").text
+
+
+def test_status_warns_of_old_mac_docs(client, github, db, cfg):
+    assert set(views.MAC_DOCS) == {d.name for d in agent_docs.config.load() if d.needs_mac}
+    log_in(client, github)
+    assert "Mac headers missing" in client.get("/status").text
+    for name in views.MAC_DOCS:
+        (cfg.var / "docs" / name).mkdir(parents=True)
+        (cfg.var / "docs" / name / agent_docs.fetch.STATE).touch()
+    assert "Mac headers" not in client.get("/status").text
+    old = (store.now() - timedelta(days=91)).timestamp()
+    os.utime(cfg.var / "docs" / views.MAC_DOCS[0] / agent_docs.fetch.STATE, (old, old))
+    assert "Mac headers old" in client.get("/status").text
 
 
 def test_status_shows_the_storage(client, github, db, cfg):

@@ -476,6 +476,18 @@ page, or to `href`, if it has one. `posts` has the `posting.posts` for a user th
 </ul>
 {% endmacro %}
 
+{# The field for the choice of an author, a key of `CHOICES`. `default` is whether the default posts. #}
+{% macro auto_reviews(choice, default) %}
+<div class="field">
+<label for="auto-reviews">Automatic reviews on PRs</label>
+<span class="control"><select id="auto-reviews" name="auto_reviews">
+{% for value, text in [("default", "Default (" ~ ("on" if default else "off") ~ ")"), ("on", "On"), ("off", "Off")] %}
+<option value="{{ value }}"{% if value == choice %} selected{% endif %}>{{ text }}</option>
+{% endfor %}
+</select></span>
+</div>
+{% endmacro %}
+
 {# The state of a post that is not on GitHub. #}
 {% macro post_state(post) -%}
 {% if post and post.status == "failed" %} <span class="badge bad">Not posted</span> <span class="muted">{{ post.error }}</span>
@@ -495,7 +507,7 @@ change the texts. Import it `with context`. #}
 <ul>
 {% for n in left %}
 {% set f = review.findings[n] %}
-<li><label><input type="checkbox" name="finding" value="{{ n }}" checked> <span>{{ f.title | code }}{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}</span></label>
+<li><div class="title"><label><input type="checkbox" name="finding" value="{{ n }}" checked> <span>{{ f.title | code }}{% if f.blocking %} <span class="badge bad">Blocking</span>{% endif %}</span></label>{% if maintainer %} <button type="button" class="btn small" data-undo="text-{{ n }}" hidden>Undo changes</button>{% endif %}</div>
 {% if maintainer %}{% set text = comment_text(f) %}<textarea name="text-{{ n }}" rows="{{ text.count("\n") + 2 + text | length // 80 }}" aria-label="Comment">{{ text }}</textarea>{% endif %}</li>
 {% endfor %}
 </ul>

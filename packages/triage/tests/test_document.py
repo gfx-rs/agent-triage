@@ -218,6 +218,62 @@ def test_conversation_classes_limits_and_threads(cfg):
     assert conv["omitted"] == {"minimized_comments": 2, "older_comments": 1}
 
 
+@pytest.mark.parametrize("hidden", [False, True])
+def test_an_answer_to_a_bot_stays_in_view(cfg, hidden):
+    def thread(first: dict, *others: dict, resolved=True, outdated=False) -> dict:
+        return {"isResolved": resolved, "isOutdated": outdated, "path": "a.rs", "line": 1,
+                "originalLine": 1, "comments": connection([first, *others])}  # fmt: skip
+
+    ours = comment("1", login="x[bot]", typename="Bot", minimized=hidden)
+    answer = comment("2", login="eve", body="Not a bug.")
+    threads = [
+        thread(ours, answer),
+        thread(ours, answer, resolved=False, outdated=True),
+        thread(ours),
+        thread(comment("1"), answer),
+    ]
+    pr = pr_node(reviewThreads=connection(threads))
+    conv = document.conversation(cfg, make_repo(), pr)
+    shown = [[c["body"] for c in t.get("comments", [])] for t in conv["threads"]]
+    assert shown == [["b", "Not a bug."]] * 2 + ([[]] if hidden else [[], []])
+    text = document.message(message_doc(cfg, pr=pr))
+    assert text.count("===== triage:resolved-thread") == len(shown)
+    assert text.count("\nNot a bug.\n") == 2
+
+
+def test_only_the_visible_answer_of_a_person_opens_a_closed_thread(cfg):
+    def thread(*comments: dict, resolved=True) -> dict:
+        return {"isResolved": resolved, "isOutdated": False, "path": "a.rs", "line": 1,
+                "originalLine": 1, "comments": connection(list(comments))}  # fmt: skip
+
+    ours = comment("1", login="x[bot]", typename="Bot")
+    spam = comment("2", login="eve", body="Spam.", minimized=True)
+    other = comment("3", login="y[bot]", typename="Bot")
+    threads = [thread(ours, other), thread(ours, spam), thread(ours, spam, resolved=False)]
+    pr = pr_node(reviewThreads=connection(threads))
+    conv = document.conversation(cfg, make_repo(), pr)
+    assert [len(t.get("comments", [])) for t in conv["threads"]] == [0, 0, 1]
+    assert conv["omitted"] == {"minimized_comments": 2}
+
+
+def test_conversation_cut_drops_closed_threads_first(cfg, monkeypatch):
+    def thread(at: str) -> dict:
+        ours = comment(at, login="x[bot]", typename="Bot", body="f" * 300)
+        answer = comment(at, login="eve", body="Fixed.")
+        return {"isResolved": True, "isOutdated": False, "path": "a.rs", "line": 1,
+                "originalLine": 1, "comments": connection([ours, answer])}  # fmt: skip
+
+    pr = pr_node(
+        comments=connection([comment("0", body="Not a bug.")]),
+        reviewThreads=connection([thread("2"), thread("1")]),
+    )
+    monkeypatch.setattr(document, "CONVERSATION_LIMIT", 1000)
+    conv = document.conversation(cfg, make_repo(), pr)
+    assert ["comments" in t for t in conv["threads"]] == [True, False]
+    assert len(conv["timeline"]) == 1
+    assert conv["omitted"] == {"dropped_thread_comments": 2}
+
+
 def test_conversation_cut_drops_the_oldest_first(cfg, monkeypatch):
     pr = pr_node(
         comments=connection([comment(str(i), body=str(i) * 200) for i in range(1, 4)]),

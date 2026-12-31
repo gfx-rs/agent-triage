@@ -127,8 +127,7 @@ def test_validate_schema_errors():
         validate(output_value(type={"value": "fix", "confidence": "high", "reason": ""}))[0] is None
     )
     assert validate(output_value(webgpu={"verdict": True, "reason": ""}))[0] is None
-    # A finding of which the model is not sure is left out, not marked.
-    assert validate(output_value(findings=[finding(confidence="low")]))[0] is None
+    assert validate(output_value(findings=[finding(confidence="no")]))[0] is None
     assert validate(output_value(summary=""))[0] is None
     # A summary of only control and format characters is empty after the clean.
     assert validate(output_value(summary=" ‮\n")) == (None, ["summary: empty"], [])

@@ -28,7 +28,7 @@ localTimes(document);
 labelColors(document);
 const updateLive = live();
 const updateActivity = activity();
-autosave(document.querySelector("form.settings"));
+document.querySelectorAll("form.settings").forEach(autosave);
 browserZone();
 document.querySelector("select[name=theme]")?.addEventListener("change", showTheme);
 dispatchButtons();
@@ -612,7 +612,6 @@ function inUse(region) {
 
 /** Makes each field of `form` save by itself. */
 function autosave(form) {
-  if (!form) return;
   // Enter on a checkbox must not submit the form.
   form.addEventListener("submit", (event) => event.preventDefault());
   for (const field of form.querySelectorAll("[name]")) watch(form, field);
@@ -832,7 +831,8 @@ async function change(button, error, url, body) {
 /**
  * Makes each `[data-open]` button open the dialog with that id. The form of a `dialog.post` shows the
  * text of the review for the findings that are checked, and sends them, with each text that is not
- * the one of the page. The listeners are on the document, as in `changeButtons`.
+ * the one of the page. The `[data-undo]` button of such a text puts back the one of the page. The
+ * listeners are on the document, as in `changeButtons`.
  */
 function postForm() {
   let timer = 0;
@@ -846,12 +846,24 @@ function postForm() {
   document.addEventListener("input", (event) => {
     const form = event.target.closest("dialog.post form");
     if (!form) return;
+    for (const undo of form.querySelectorAll("[data-undo]")) {
+      const text = form.elements[undo.dataset.undo];
+      undo.hidden = text.value === text.defaultValue;
+    }
     clearTimeout(timer);
     timer = setTimeout(showReview, 300, form);
   });
+  document.addEventListener("click", (event) => {
+    const undo = event.target.closest?.("[data-undo]");
+    if (!undo) return;
+    const text = undo.form.elements[undo.dataset.undo];
+    text.value = text.defaultValue;
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+    text.focus();
+  });
   document.addEventListener("submit", async (event) => {
     const form = event.target;
-    const button = event.submitter ?? form.querySelector("button");
+    const button = event.submitter ?? form.querySelector("button.primary");
     if (!form.matches("dialog.post form") || button.formMethod === "dialog") return;
     event.preventDefault();
     const body = chosenFindings(form);
@@ -878,7 +890,7 @@ function chosenFindings(form) {
 
 /** Lets the user change nothing in `form` while its post is on the way. */
 function lockForm(form, on) {
-  for (const x of form.querySelectorAll("input, textarea")) x.disabled = on;
+  for (const x of form.querySelectorAll("input, textarea, [data-undo]")) x.disabled = on;
   if (!on) showReview(form);
 }
 

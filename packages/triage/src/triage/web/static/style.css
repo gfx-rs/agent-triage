@@ -586,6 +586,17 @@ dialog.post li {
   margin-top: 0.75rem;
 }
 
+dialog.post .title {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+dialog.post .title .btn {
+  flex: none;
+}
+
 dialog.post label {
   display: flex;
   gap: 0.5rem;

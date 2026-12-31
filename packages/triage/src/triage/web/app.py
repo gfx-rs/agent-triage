@@ -746,15 +746,20 @@ def queue(page: Page) -> Response:
     return page.render("queue.html.jinja", reviewers=reviewers, **data)
 
 
+def author_login(page: Page) -> str:
+    """The author of the path, or the user."""
+    return page.request.path_params.get("login", page.login)
+
+
 def own_account(page: Page) -> int | None:
-    """The `views.account` of the path for the user."""
-    login = page.request.path_params["login"]
+    """The `views.account` of `author_login` for the user."""
+    login = author_login(page)
     who = (page.login, page.user_id, page.maintainer is not None)
     return views.account(page.db, login, *who)
 
 
 def contributor_data(page: Page) -> dict | None:
-    """The data of an author for the page and the API, or None if there is no such author.
+    """The data of `author_login` for its page, `/me` and the API, or None if there is none.
 
     `choice` is the key of `CHOICES`, or None for a user who cannot change it, and `default` is
     whether the choice "default" posts. `automatic` is whether the bot posts, for all users.
@@ -762,7 +767,7 @@ def contributor_data(page: Page) -> dict | None:
     author = views.contributor(
         page.db,
         page.cfg,
-        page.request.path_params["login"],
+        author_login(page),
         assigner.settings(page.db),
         store.now(),
         page.login,
@@ -1096,6 +1101,7 @@ def status(page: Page) -> Response:
         jobs=views.daemon_jobs(page.db, page.cfg, daemon, system, boards, now),
         backlog=views.prompt_backlog(page.db, system, now),
         storage=views.storage(page.db, page.cfg),
+        mac_docs=views.mac_docs(page.cfg, store.now()),
     )
 
 
@@ -1218,6 +1224,7 @@ def me(page: Page) -> Response:
         schedules=views.SCHEDULE_NAMES,
         can_write=page.request.app.state.can_write,
         api_token=auth.has_api_token(page.db, page.cfg.reviewer(page.maintainer)),
+        **contributor_data(page),
     )
 
 

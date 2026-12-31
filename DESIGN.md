@@ -318,9 +318,9 @@ A post is one review of the bot with some findings of a run. `posting` selects a
 `post_finding`), and `push.push_posts` sends it. It needs a GitHub App.
 
 - **Automatic**: at the end of an `ok` run, all its findings with no earlier post. The author
-  chooses at `/contributor/{login}`: on, off, or the default, which is `auto_reviews`. So this one
-  setting changes the default from opt-in to opt-out. The run must be of the current head, and bots
-  get no automatic post. A `prompt` run queues none: else each new `prompt_version` posts on each
+  chooses at `/contributor/{login}`, or a reviewer at `/me`: on, off, or the default, which is
+  `auto_reviews`. So this one setting changes the default from opt-in to opt-out. The run must be of
+  the current head, and bots get no automatic post. A `prompt` run queues none: else each new `prompt_version` posts on each
   open PR. Its findings go out with the next other run that repeats them, or by the button.
 - **By a person**: "Post to GitHub" on the PR page. A maintainer selects the findings and can change
   their Markdown. The author of the PR selects only. The review names who posted it and tells if a
@@ -444,8 +444,10 @@ with a header line, `===== triage:<kind> {metadata} =====`:
 - `facts`: the PR, its path labels, its CI state, `overlapping_prs` (other open PRs that change the
   same files), `referenced` issues and PRs, the names of the trees and docs, and the omitted files.
 - `body`, `comment`, `review`, `thread`, `thread-comment`, `resolved-thread`: the conversation, with
-  no hidden comment and no thread whose first comment is hidden, such as one on a fixed finding.
-  When it is too long, the oldest items are left out.
+  no hidden comment and no thread whose first comment is hidden, such as one on a fixed finding. A
+  `resolved-thread` has comments only if a bot started it and a person answered, and then it is also
+  there if the first comment is hidden: else a later run repeats a finding that a person rejected.
+  When the conversation is too long, these comments are left out first, then the oldest items.
 - `file`: a patch. The patches share a budget, in the order source, test, generated, and in each the
   smallest first. A patch that does not fit is in `diff.omitted`, never cut; the model reads it with
   `diff_file`.
@@ -494,7 +496,7 @@ step, as cleanup steps follow it.
 
 `var/docs/` has a directory of text files for each doc. The daemon refreshes it each `docs_hours`,
 and `triage docs` at once. A doc whose fetch fails keeps its old files. A run stores the versions of
-its docs.
+its docs. Only a Mac can fetch the headers of macOS: `deploy/push-mac-docs.sh` sends them to a server.
 
 ## Output
 

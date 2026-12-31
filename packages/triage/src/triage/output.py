@@ -42,12 +42,12 @@ _VERDICT = _object(verdict={"type": "boolean"}, confidence=_CONFIDENCE, reason={
 def schema(repo: Repo, readable: list[str], path_labels: list[str], earlier: int = 0) -> dict:
     """Return the output schema for a PR of `repo`. It has no length caps; `validate` cuts.
 
-    The evidence (`findings`, `injection`, `security`, `related`) comes before the verdicts, so
-    the model writes it first. `tags` holds free tags only, and `drop` only `path_labels`, the
-    path labels of the PR. A finding has no `low` confidence. A repository with `impact` gets no
-    `webgpu` field. `earlier` is the count of the earlier findings in the input: the field `earlier`
-    requires an answer for each, by its `id`, and each finding has `earlier`, the `id` of the one
-    that it repeats or null. The schema has neither if there are none.
+    The evidence (`findings`, `injection`, `security`, `related`) comes before the verdicts, so the
+    model writes it first. `tags` holds free tags only, and `drop` only `path_labels`, the path
+    labels of the PR. A repository with `impact` gets no `webgpu` field. `earlier` is the count of
+    the earlier findings in the input: the field `earlier` requires an answer for each, by its `id`,
+    and each finding has `earlier`, the `id` of the one that it repeats or null. The schema has
+    neither if there are none.
     """
     labels = [t.label for t in repo.free_tags]
     tag_label = {"enum": labels} if labels else {"type": "string"}
@@ -64,7 +64,7 @@ def schema(repo: Repo, readable: list[str], path_labels: list[str], earlier: int
                 text=text,
                 suggestion={"type": ["string", "null"]},
                 blocking={"type": "boolean"},
-                confidence={"enum": CONFIDENCE[1:]},
+                confidence=_CONFIDENCE,
             ),
         },
         injection=_object(verdict={"type": "boolean"}, quote=text),

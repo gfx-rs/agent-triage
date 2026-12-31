@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import zone_options %}
+{% from "macros.html.jinja" import auto_reviews, zone_options %}
 {% block title %}Me{% endblock %}
 {% block main %}
 <h1>{{ user(me.login) }}</h1>
@@ -31,6 +31,16 @@
 <label><input type="checkbox" name="inherit_assignments" value="1"{% if me.inherit_assignments %} checked{% endif %}> Inherit assignments</label>
 </div>
 </fieldset>
+</form>
+{% set page = "/contributor/" ~ author.login | urlencode %}
+<form action="{{ page }}/reviews" class="settings">
+<fieldset class="card">
+<legend>Your PRs</legend>
+{{ auto_reviews(choice, default) }}
+<p><a class="btn small" href="{{ page }}">{{ "Reorder your PRs" if author.repos | selectattr("can_order") | list else "See your PRs" }}</a></p>
+</fieldset>
+</form>
+<form action="/me" class="settings">
 <fieldset class="card">
 <legend>GitHub writes{% if not can_write %} <span class="badge warn">No GitHub App</span>{% endif %}</legend>
 <div class="field check">

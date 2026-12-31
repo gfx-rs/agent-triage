@@ -193,7 +193,7 @@ REVIEW = shape(
     {
         "run_id": INT,
         "verdict": one_of("Possible problems", "Minor problems", "No findings"),
-        "confidence": null(one_of("medium", "high")),
+        "confidence": null(one_of("low", "medium", "high")),
         "model": STR,
         "at": TIME,
         "head": note(STR, "The commit that the model read."),

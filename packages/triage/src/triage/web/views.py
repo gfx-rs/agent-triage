@@ -529,7 +529,7 @@ def public_review(cfg: Config, pr, run, findings: list[dict]) -> dict | None:
     return {
         "run_id": int(run["id"]),
         "verdict": verdict,
-        "confidence": next((x for x in ("high", "medium") if x in levels), None),
+        "confidence": next((x for x in ("high", "medium", "low") if x in levels), None),
         "model": str(run["model"]),
         "at": str(run["started_at"]),
         "head": str(run["head_sha"]),
@@ -1895,6 +1895,21 @@ def backup_late(cfg: Config, now: datetime) -> bool:
     except FileNotFoundError:
         return False
     return now.timestamp() - at > BACKUP_LATE.total_seconds()
+
+
+# The docs that only a Mac can fetch. `deploy/push-mac-docs.sh` sends them to a server.
+MAC_DOCS = ("metal-api", "metal-stdlib")
+MAC_DOCS_OLD = timedelta(days=90)
+
+
+def mac_docs(cfg: Config, now: datetime) -> str | None:
+    """The problem of the `MAC_DOCS` in the doc store: "missing", "old" or None."""
+    try:
+        # The time of the state file is the time of the last check of the doc.
+        at = min((cfg.var / "docs" / d / ".state.json").stat().st_mtime for d in MAC_DOCS)
+    except FileNotFoundError:
+        return "missing"
+    return "old" if now.timestamp() - at > MAC_DOCS_OLD.total_seconds() else None
 
 
 def daemon_jobs(db, cfg: Config, status: dict, system: dict, boards: list[dict], now) -> list[dict]:

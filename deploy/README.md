@@ -148,6 +148,17 @@ After some days, read `systemctl show -p MemoryPeak triage-work`. It shows if `m
 
 ## Deploy
 
+First send the headers of macOS, which the server cannot fetch. Run this on a Mac, in a checkout:
+
+```sh
+deploy/push-mac-docs.sh ssh root@<server>
+```
+
+Apple's license does not permit a public copy of them: keep the doc store private. `/status` warns if
+they are missing or more than 90 days old.
+
+Then run this on the server:
+
 ```sh
 /opt/triage/app/deploy/deploy.sh <tag, branch or commit>
 ```

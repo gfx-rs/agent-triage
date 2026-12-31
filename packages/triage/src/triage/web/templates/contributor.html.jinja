@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "macros.html.jinja" import ago, diff, freshness, phase_badge, review_avatars, rounded with context %}
+{% from "macros.html.jinja" import ago, auto_reviews, diff, freshness, phase_badge, review_avatars, rounded with context %}
 {% block title %}{{ author.login }}{% endblock %}
 {% block fresh %}<p class="fresh">{% for f in fresh %}{{ freshness(f) }}{% endfor %}</p>{% endblock %}
 {% block width %} narrow{% endblock %}
@@ -29,14 +29,7 @@
 <p class="meta">{% if contributor and author.repos and not author.merged %}first-time contributor{% else %}{{ author.author_class }}{% endif %}{% if author.author_class != "bot" %} · <a class="github named" href="https://github.com/{{ author.login | urlencode }}" target="_blank" rel="noopener" aria-label="{{ author.login }} on GitHub">GitHub</a>{% endif %}</p>
 {% if choice %}
 <form action="/contributor/{{ author.login | urlencode }}/reviews" class="settings">
-<div class="field">
-<label for="auto-reviews">Automatic reviews on PRs</label>
-<span class="control"><select id="auto-reviews" name="auto_reviews">
-{% for value, text in [("default", "Default (" ~ ("on" if default else "off") ~ ")"), ("on", "On"), ("off", "Off")] %}
-<option value="{{ value }}"{% if value == choice %} selected{% endif %}>{{ text }}</option>
-{% endfor %}
-</select></span>
-</div>
+{{ auto_reviews(choice, default) }}
 </form>
 {% elif author.author_class != "bot" %}
 <p>Automatic reviews on PRs: <b>{{ "On" if automatic else "Off" }}</b>{% if not login and not public %}<br><a class="btn small" href="/login?next={{ path | urlencode }}">Log in with GitHub to change</a>{% endif %}</p>

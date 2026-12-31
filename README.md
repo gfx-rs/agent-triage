@@ -45,9 +45,10 @@ The bot can post findings as a review on the PR.
 - **Post to GitHub**, on the PR page, posts the findings that you select, and shows the text of the
   review first. A maintainer can do this on each PR and edit the comments. An author can do it on
   their own PRs, with no edits. The review names who posted it.
-- **Automatic reviews on PRs**, on the page of a contributor, is the choice of each author: on,
-  off or the default. With it, the bot posts the findings of each new review that are not on the PR
-  yet, but not those of a review for the **Prompt backlog**. The default is **Automatic by default** in the settings of the tool: off at the start.
+- **Automatic reviews on PRs**, on the page of a contributor and on the settings page of a reviewer,
+  is the choice of each author: on, off or the default. With it, the bot posts the findings of each
+  new review that are not on the PR yet, but not those of a review for the **Prompt backlog**. The
+  default is **Automatic by default** in the settings of the tool: off at the start.
 - A comment is on the lines of the finding, with a suggested change if Claude has one. The end of it
   says **Major** or **Minor**, and the confidence. Major is **Blocking** on this site: on GitHub, no
   finding of the bot blocks a PR.

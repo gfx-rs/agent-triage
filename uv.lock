@@ -24,7 +24,7 @@ dev = [
 [[package]]
 name = "agent-docs"
 version = "0.1.0"
-source = { git = "https://github.com/cwfitzgerald/wgpu?subdirectory=agent-docs&rev=dff84b36604177f02337e75edd4bbf76e069ef21#dff84b36604177f02337e75edd4bbf76e069ef21" }
+source = { git = "https://github.com/cwfitzgerald/wgpu?subdirectory=agent-docs&rev=6df661ece6640cc8b08ff180092b85eabff4d15d#6df661ece6640cc8b08ff180092b85eabff4d15d" }
 dependencies = [
     { name = "filelock" },
     { name = "httpx" },
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agent-docs", git = "https://github.com/cwfitzgerald/wgpu?subdirectory=agent-docs&rev=dff84b36604177f02337e75edd4bbf76e069ef21" },
+    { name = "agent-docs", git = "https://github.com/cwfitzgerald/wgpu?subdirectory=agent-docs&rev=6df661ece6640cc8b08ff180092b85eabff4d15d" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "itsdangerous", specifier = ">=2.2" },
     { name = "jinja2", specifier = ">=3.1" },

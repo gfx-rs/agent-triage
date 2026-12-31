@@ -52,8 +52,12 @@ the output for DXC does not have it.
 
 `naga` (front ends, back ends, validation), `wgpu-core`, `wgpu-hal` back ends (Vulkan, Metal, DX12,
 GLES), `wgpu` API, `deno_webgpu` and CTS, tests and CI. A `naga` back-end change often has a large
-diff under `naga/tests/out/`; these are generated snapshots. Read them only to confirm that the
-output changed as the PR says.
+diff under `naga/tests/out/`; these are generated snapshots. Read them to confirm that the output
+changed as the PR says, and to see what a compiler accepts: CI gives each snapshot to the real tool,
+which is spirv-val, DXC, FXC, the Metal compiler or glslang. FXC gets an HLSL snapshot only if the
+`.ron` file beside it has a profile below 6, such as `cs_5_1`. So code that is in a snapshot of the
+`base` tree compiles. Search there before you say that a compiler refuses some output of `naga`. It
+does not show that a driver runs the code correctly.
 
 Issues of `wgpu-native` often come from bugs in `wgpu`. Search both repositories for a related
 issue.

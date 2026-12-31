@@ -134,35 +134,40 @@ def conversation(cfg: Config, repo: Repo, pr: dict) -> dict:
     items.sort(key=lambda i: i["at"] or "")
     threads = []
     for t in pr["reviewThreads"]["nodes"]:
-        comments = t["comments"]["nodes"]
-        if comments and comments[0]["isMinimized"]:
+        nodes = t["comments"]["nodes"]
+        hidden = bool(nodes) and nodes[0]["isMinimized"]
+        comments = [c for i, c in enumerate(nodes) if i == 0 or not c["isMinimized"]]
+        texts = [
+            {
+                "at": c["createdAt"],
+                **who(cfg, repo, c["author"]),
+                "body": clip(c["body"], OPEN_THREAD_LIMIT),
+            }
+            for c in comments
+        ]
+        # With no answer in view, a later run repeats a finding that a person rejected.
+        classes = [c["author_class"] for c in texts]
+        answered = classes[:1] == ["bot"] and set(classes) != {"bot"}
+        if hidden and not answered:
             minimized += 1
             continue
-        if t["isResolved"] or t["isOutdated"]:
-            last = comments[-1] if comments else None
-            threads.append(
-                {
-                    "path": t["path"][:PATH_CHARS],
-                    "resolved": t["isResolved"],
-                    "outdated": t["isOutdated"],
-                    "comment_count": t["comments"]["totalCount"],
-                    "last_author": mcp_github.login(last["author"]) if last else None,
-                }
-            )
+        minimized += len(nodes) - len(comments)
+        if hidden or t["isResolved"] or t["isOutdated"]:
+            closed = {
+                "path": t["path"][:PATH_CHARS],
+                "resolved": hidden or t["isResolved"],
+                "outdated": t["isOutdated"],
+                "comment_count": t["comments"]["totalCount"],
+                "last_author": texts[-1]["author"] if texts else None,
+            }
+            threads.append(closed | ({"comments": texts} if answered else {}))
             continue
         threads.append(
             {
                 "path": t["path"][:PATH_CHARS],
                 "line": t["line"] or t["originalLine"],
-                "comments": [
-                    {
-                        "at": c["createdAt"],
-                        **who(cfg, repo, c["author"]),
-                        "body": clip(c["body"], OPEN_THREAD_LIMIT),
-                    }
-                    for c in comments
-                ],
-                "more_comments": t["comments"]["totalCount"] - len(comments),
+                "comments": texts,
+                "more_comments": t["comments"]["totalCount"] - len(nodes),
             }
         )
     omitted = {
@@ -180,18 +185,23 @@ def conversation(cfg: Config, repo: Repo, pr: dict) -> dict:
 
 
 def _drop_oldest(conv: dict) -> dict:
-    """Over `CONVERSATION_LIMIT`, drop the oldest timeline items, then the oldest comments of open
-    threads, and count them in `omitted`.
+    """Over `CONVERSATION_LIMIT`, drop the comments of the closed threads, then the timeline items,
+    then the comments of the open threads, each the oldest first, and count them in `omitted`.
     """
     omitted = conv["omitted"]
+    closed = [t for t in conv["threads"] if "resolved" in t and "comments" in t]
+    closed.sort(key=lambda t: t["comments"][0]["at"], reverse=True)
+    while len(json.dumps(conv, ensure_ascii=False)) > CONVERSATION_LIMIT and closed:
+        dropped = len(closed.pop().pop("comments"))
+        omitted["dropped_thread_comments"] = omitted.get("dropped_thread_comments", 0) + dropped
     while len(json.dumps(conv, ensure_ascii=False)) > CONVERSATION_LIMIT and conv["timeline"]:
         conv["timeline"].pop(0)
         omitted["dropped_timeline_items"] = omitted.get("dropped_timeline_items", 0) + 1
     while len(json.dumps(conv, ensure_ascii=False)) > CONVERSATION_LIMIT:
-        open_threads = [t for t in conv["threads"] if t.get("comments")]
-        if not open_threads:
+        threads = [t for t in conv["threads"] if t.get("comments")]
+        if not threads:
             break
-        min(open_threads, key=lambda t: t["comments"][0]["at"])["comments"].pop(0)
+        min(threads, key=lambda t: t["comments"][0]["at"])["comments"].pop(0)
         omitted["dropped_thread_comments"] = omitted.get("dropped_thread_comments", 0) + 1
     return conv
 
@@ -474,11 +484,9 @@ def message(doc: dict) -> str:
         meta = {k: v for k, v in item.items() if k not in ("kind", "body")}
         parts.append(_section(item["kind"], meta, item["body"]))
     for t in conv["threads"]:
-        if "comments" not in t:
-            parts.append(_section("resolved-thread", t))
-            continue
-        parts.append(_section("thread", {k: v for k, v in t.items() if k != "comments"}))
-        for c in t["comments"]:
+        kind = "resolved-thread" if "resolved" in t else "thread"
+        parts.append(_section(kind, {k: v for k, v in t.items() if k != "comments"}))
+        for c in t.get("comments", []):
             meta = {k: v for k, v in c.items() if k != "body"}
             parts.append(_section("thread-comment", meta, c["body"]))
     for f in diff["files"]:

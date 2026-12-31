@@ -24,7 +24,7 @@
 <tbody role="rowgroup">
 {% for j in jobs %}
 <tr role="row">
-<td role="cell" class="head">{{ JOB[j.step] }}{% if j.step in daemon.failed %} <span class="badge bad">failed</span>{% endif %}</td>
+<td role="cell" class="head">{{ JOB[j.step] }}{% if j.step in daemon.failed %} <span class="badge bad">failed</span>{% endif %}{% if j.step == "docs" and mac_docs %} <span class="badge warn">Mac headers {{ mac_docs }}</span>{% endif %}</td>
 <td role="cell" data-label="Last">{% if j.last %}{{ ago(j.last) }}{% else %}–{% endif %}</td>
 <td role="cell" data-label="Next">{% if daemon.status == "Working" and daemon.step == j.step %}<span class="badge info">now</span>{% elif j.next %}{{ soon(j.next) }}{% else %}–{% endif %}{% if j.due %} <span class="muted">{{ j.due }} due</span>{% if j.held %} <span class="badge bad">held</span>{% endif %}{% endif %}</td>
 </tr>
