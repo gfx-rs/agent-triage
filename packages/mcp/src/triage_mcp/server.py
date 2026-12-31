@@ -31,7 +31,8 @@ from . import docs as doc_store
 from . import git, github
 
 READ_LINES = 400
-LINE_CHARS = 300
+# agent-docs wraps the lines of the docs at 480 characters.
+LINE_CHARS = 500
 LIST_LIMIT = 500
 GREP_LIMIT = 200
 # The most lines of context on each side of a match: one match, its path and its heading then fit in
@@ -44,7 +45,8 @@ COMMIT_CHARS = 8000
 BODY_CHARS = 4000
 COMMENT_CHARS = 1000
 SEARCH_RESULTS = 10
-# The most characters of all snippets of one search. One snippet has at most `LINE_CHARS`.
+SNIPPET_CHARS = 300
+# The most characters of all snippets of one search.
 SNIPPETS_CHARS = 2000
 COMMITS_LIMIT = 100
 # The lines that `read_ci_log` shows before the failure, and the CI logs that the server keeps.
@@ -528,7 +530,7 @@ def server(context: Context, client: github.ReadClient, trace: Path, limit: int)
                 if (repo, n["number"]) == (context.slug, context.number):
                     total -= 1
                     continue
-                text = snippet(e.get("textMatches") or [])[: min(LINE_CHARS, left)]
+                text = snippet(e.get("textMatches") or [])[: min(SNIPPET_CHARS, left)]
                 left -= len(text)
                 item_kind, state = _kind_state(n)
                 results.append(
