@@ -32,7 +32,7 @@
 {% if login and not dev_login %}
 <button class="btn small" type="button" data-logout>Log out</button>
 {% elif not login and not public %}
-<a class="btn small" href="/login">Log in with GitHub</a>
+<a class="btn small" href="/login?next={{ path | urlencode }}">Log in with GitHub</a>
 {% endif %}
 </div>
 <nav aria-label="Pages">

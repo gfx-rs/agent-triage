@@ -752,6 +752,8 @@ push the others out.
   token is dropped after one read. A user whose account ID is in `[[reviewer]]` is a maintainer: a
   login can change hands after a rename. Each request checks it. All others get the public view, and
   404 on a maintainer route.
+- After the login, the user is on the page with the button again (`next` in the session, only a path
+  of this site), but from `/` on their queue or their own page.
 - `/contributor/{login}` shows the PRs of an author. Each user who is logged in has one, also with
   no PR. Two of its POSTs save and reset the order of the PRs in one repository. They need a
   maintainer, or the account that opened each of these PRs (`pr.author_id`): one PR with no known

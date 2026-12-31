@@ -63,6 +63,8 @@ HEADERS = [
 ]
 IMMUTABLE = b"max-age=31536000, immutable"
 OAUTH_PATHS = ("/login", "/auth/callback")
+# A path of this site. A browser reads `//` and `/\` at the start as another site.
+LOCAL_PATH = re.compile(r"/(?!/)[!-\[\]-~]{1,300}")
 # The routes that answer JSON, also for an error, and that take an API token.
 API = "/api/"
 # Each origin can read the answers of the API, but only without cookies. See `Headers`.
@@ -715,7 +717,7 @@ def contributor_data(page: Page) -> dict | None:
     """The data of an author for the page and the API, or None if there is no such author.
 
     `choice` is the key of `CHOICES`, or None for a user who cannot change it, and `default` is
-    whether the choice "default" posts.
+    whether the choice "default" posts. `automatic` is whether the bot posts, for all users.
     """
     author = views.contributor(
         page.db,
@@ -729,15 +731,26 @@ def contributor_data(page: Page) -> dict | None:
     )
     if author is None:
         return None
+    own = account = own_account(page)
+    if own is None:
+        account = views.account(page.db, author["login"], None, None, maintainer=True)
+    on = None if account is None else posting.choice(page.db, account)
     choice = None
-    if (account := own_account(page)) is not None:
-        on = posting.choice(page.db, account)
+    if own is not None:
         choice = next(name for name, value in CHOICES.items() if value is on)
     current = assigner.settings(page.db)
     default = current["write_reviews"] == current["auto_reviews"] == 1
+    automatic = author["author_class"] != "bot" and account is not None
+    automatic = automatic and (default if on is None else on and current["write_reviews"] == 1)
     repos = {r["repo"] for r in author["repos"]}
     fresh = [f for f in views.freshness(page.db, page.cfg, store.now()) if f["repo"] in repos]
-    return {"author": author, "fresh": fresh, "choice": choice, "default": default}
+    return {
+        "author": author,
+        "fresh": fresh,
+        "choice": choice,
+        "default": default,
+        "automatic": automatic,
+    }
 
 
 def contributor(page: Page) -> Response:
@@ -1311,12 +1324,18 @@ def needs_look(page: Page) -> Response:
 
 def login(page: Page) -> Response:
     state = page.request.app.state
+    # The page to show after the login.
+    page.request.session.pop("next", None)
+    after = page.request.query_params.get("next", "")
+    if LOCAL_PATH.fullmatch(after) and not after.startswith(OAUTH_PATHS):
+        page.request.session["next"] = after
     url = auth.start(page.request.session, state.client_id, redirect_uri(state.base_url))
     return RedirectResponse(url, status_code=303)
 
 
 def callback(page: Page) -> Response:
     state = page.request.app.state
+    after = page.request.session.pop("next", None)
     try:
         auth.finish(
             page.request.session,
@@ -1328,6 +1347,8 @@ def callback(page: Page) -> Response:
         )
     except auth.LoginError as e:
         return page.error(400, str(e))
+    if after:
+        return RedirectResponse(after, status_code=303)
     page.login, maintainer = identify(page.request)
     own = contributor_url(views.own_author(page.db, page.cfg, page.user_id))
     return RedirectResponse("/queue" if maintainer else own or "/", status_code=303)

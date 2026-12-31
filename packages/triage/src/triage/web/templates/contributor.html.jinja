@@ -27,22 +27,19 @@
 {% endmacro %}
 <h1>{{ user(author.login, author.author_class) }}</h1>
 <p class="meta">{% if contributor and author.repos and not author.merged %}first-time contributor{% else %}{{ author.author_class }}{% endif %}{% if author.author_class != "bot" %} · <a class="github named" href="https://github.com/{{ author.login | urlencode }}" target="_blank" rel="noopener" aria-label="{{ author.login }} on GitHub">GitHub</a>{% endif %}</p>
-{% if choice or not login and not public and author.author_class != "bot" %}
+{% if choice %}
 <form action="/contributor/{{ author.login | urlencode }}/reviews" class="settings">
 <div class="field">
-{% if choice %}
-<label for="auto-reviews">Automatic AI reviews on GitHub</label>
+<label for="auto-reviews">Automatic reviews on PRs</label>
 <span class="control"><select id="auto-reviews" name="auto_reviews">
 {% for value, text in [("default", "Default (" ~ ("on" if default else "off") ~ ")"), ("on", "On"), ("off", "Off")] %}
 <option value="{{ value }}"{% if value == choice %} selected{% endif %}>{{ text }}</option>
 {% endfor %}
 </select></span>
-{% else %}
-<span>Automatic AI reviews on GitHub</span>
-<span class="control"><a class="btn small" href="/login">Log in with GitHub</a></span>
-{% endif %}
 </div>
 </form>
+{% elif author.author_class != "bot" %}
+<p>Automatic reviews on PRs: <b>{{ "On" if automatic else "Off" }}</b>{% if not login and not public %}<br><a class="btn small" href="/login?next={{ path | urlencode }}">Log in with GitHub to change</a>{% endif %}</p>
 {% endif %}
 {% for r in author.repos %}
 <h2>{{ r.repo | short_repos }} <span class="count">{{ r.prs | length + r.drafts | length }} open{% if r.merged is not none %} · {{ r.merged }} merged{% endif %}</span></h2>

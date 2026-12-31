@@ -46,7 +46,7 @@ to 1 under **Service**, then **Settings**.
 - **Post to GitHub**, on the PR page, posts the findings that you select. A maintainer can do this
   on each PR and edit the comments first. An author can do it on their own PRs, with no edits. The
   review names who posted it.
-- **Automatic AI reviews on GitHub**, on the page of a contributor, is the choice of each author: on,
+- **Automatic reviews on PRs**, on the page of a contributor, is the choice of each author: on,
   off or the default. With it, the bot posts the findings of each new review that are not on the PR
   yet, but not those of a review for the **Prompt backlog**. The default is **Automatic by default** in the settings of the tool: off at the start.
 - A comment is on the lines of the finding, with a suggested change if Claude has one. The end of it

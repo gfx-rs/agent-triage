@@ -510,6 +510,7 @@ CONTRIBUTOR = obj(
                 "can_order": note(BOOL, "The user of this request can set the order."),
             }
         ),
+        "automatic": note(BOOL, "The bot posts the findings on the PRs of the author by itself."),
         "auto_reviews": note(
             null(
                 obj(
@@ -519,8 +520,7 @@ CONTRIBUTOR = obj(
                     }
                 )
             ),
-            "Whether the bot posts the findings on the PRs of the author by itself. Null if the"
-            " user of this request cannot change it.",
+            "The choice for `automatic`. Null if the user of this request cannot change it.",
         ),
         "freshness": many(FRESHNESS),
     }
@@ -531,7 +531,11 @@ def contributor(page) -> dict | None:
     if (found := app.contributor_data(page)) is None:
         return None
     choice = found["choice"] and {"choice": found["choice"], "default": found["default"]}
-    return found["author"] | {"auto_reviews": choice, "freshness": found["fresh"]}
+    return found["author"] | {
+        "automatic": found["automatic"],
+        "auto_reviews": choice,
+        "freshness": found["fresh"],
+    }
 
 
 LISTED = REF | {"title": STR, "run_id": INT}

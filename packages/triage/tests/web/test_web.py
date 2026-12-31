@@ -1294,6 +1294,36 @@ def test_the_first_page_after_the_login(client, github, db, login, page):
     assert r.status_code == 303 and r.headers["location"] == page
 
 
+@pytest.mark.parametrize(
+    ("after", "page"),
+    [
+        ("/contributor/carol", "/contributor/carol"),
+        ("/pr/a/b/1?x=%2F#y", "/pr/a/b/1?x=%2F#y"),
+        # The first page of the user.
+        ("/", "/queue"),
+        ("", "/queue"),
+        # No page of this site.
+        ("https://e.x", "/queue"),
+        ("//e.x", "/queue"),
+        ("/\\e.x", "/queue"),
+        ("/\t/e.x", "/queue"),
+        ("/a\r\nSet-Cookie: b=c", "/queue"),
+        ("/" + "a" * 5000, "/queue"),
+        # These start or end a login.
+        ("/login", "/queue"),
+        ("/auth/callback?code=c", "/queue"),
+    ],
+)
+def test_the_login_goes_back_to_its_page(client, github, after, page):
+    # The page of an earlier login that did not end.
+    client.get("/login", params={"next": "/runs"}, follow_redirects=False)
+    r = client.get("/login", params={"next": after}, follow_redirects=False)
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    r = client.get("/auth/callback", params={"code": "c", "state": state}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == page
+    assert "next" not in session(client)
+
+
 def test_login_page_keeps_the_login(client, github):
     log_in(client, github)
     assert client.get("/login", follow_redirects=False).status_code == 303
@@ -3347,6 +3377,31 @@ def chosen(client, login="carol") -> str | None:
     return form and re.search(r"selected>(.*?)<", form[0])[1]
 
 
+def test_all_see_if_the_bot_posts_on_the_prs_of_an_author(client, github, db):
+    owned(db)
+    add_pr(db, 9, author="renovate", author_class="bot", author_id=5)
+
+    def state(login="carol") -> tuple[str | None, bool]:
+        found = re.search(r"Automatic reviews on PRs: <b>(\w+)</b>", page_of(client, login))
+        return found and found[1], client.get(f"/api/contributor/{login}").json()["automatic"]
+
+    assert state() == ("Off", False)
+    posting.set_choice(db, 99, "carol", True, "carol", own=True)
+    # No post goes out before a maintainer turns them on.
+    assert state() == ("Off", False)
+    assigner.set_settings(db, {"write_reviews": 1}, "alice")
+    assert state() == ("On", True)
+    posting.set_choice(db, 99, "carol", None, "carol", own=True)
+    assert state() == ("Off", False)
+    assigner.set_settings(db, {"auto_reviews": 1}, "alice")
+    assert state() == ("On", True) and state("renovate") == (None, False)
+    posting.set_choice(db, 99, "carol", False, "carol", own=True)
+    github.ids |= {"dora": 8}
+    log_in(client, github, "dora")
+    # There is no button for a user who cannot change it.
+    assert state() == ("Off", False) and "to change</a>" not in page_of(client, "carol")
+
+
 def test_the_choice_of_a_contributor(client, github, db):
     owned(db)
 
@@ -3355,7 +3410,7 @@ def test_the_choice_of_a_contributor(client, github, db):
 
     assert chosen(client) is None
     # For the reader of an automatic post.
-    login = '<span class="control"><a class="btn small" href="/login">Log in with GitHub</a></span>'
+    login = 'href="/login?next=/contributor/carol">Log in with GitHub to change</a>'
     assert login in page_of(client, "carol")
     log_in(client, github, "carol")
     assert chosen(client) == "Default (off)" and login not in page_of(client, "carol")
@@ -4291,7 +4346,9 @@ def test_a_run_that_is_not_public_looks_like_an_unknown_one(client, github, db, 
         assert unknown.status_code == 404
         for run_id in hidden:
             r = client.get(f"{path}/{run_id}")
-            assert (r.status_code, r.text) == (404, unknown.text), (path, run_id)
+            # The login button has the path of the request.
+            text = r.text.replace(f'next={path}/{run_id}"', f'next={path}/99"')
+            assert (r.status_code, text) == (404, unknown.text), (path, run_id)
     found = [client.get(f"/api/run/{x}").json() for x in (first, last)]
     assert [(x["before"], x["after"]) for x in found] == [(None, last), (first, None)]
     pages = [client.get(f"/run/{x}").text for x in (first, last)]
