@@ -526,6 +526,14 @@ def test_a_check_run_follows_the_state_of_the_pr(cfg, db, clock, checks):
     assert checks() == []
 
 
+def test_a_check_run_counts_a_finding_with_a_suggestion(db, checks):
+    add_pr(db)
+    place = {"path": "a.rs", "start_line": None, "line": 1, "suggestion": "x"}
+    said = {"title": "T", "text": "T", "blocking": True, "confidence": "low"}
+    add_review(db, findings=[place | said])
+    assert checks() == [(None, HEAD, "Waiting for a reviewer · AI review: 1 possible problem")]
+
+
 def test_the_check_runs_follow_the_run_queue(db, checks):
     assigner.set_settings(db, {"max_concurrent_runs": 1}, "eve")
     for n in (1, 2, 3):

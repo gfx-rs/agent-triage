@@ -495,9 +495,12 @@ def suggested(run, findings: list[dict]) -> list[list[str] | None]:
     """The suggestion of each finding of a run as the lines of a diff, or None if it has none.
 
     The old lines come from the patches of the input. One empty `-` line stands for lines that are
-    not there or that are over `OLD_CAP`.
+    not there or that are over `OLD_CAP`. A row of `store.classifications` has no input, so its
+    findings get None.
     """
-    if not any(f.get("suggestion") is not None for f in findings):
+    # `in` of a row looks at its values.
+    has_input = "input" in run.keys()  # noqa: SIM118
+    if not has_input or not any(f.get("suggestion") is not None for f in findings):
         return [None] * len(findings)
     files = input_patches(run)
 
