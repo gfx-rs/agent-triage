@@ -161,10 +161,13 @@ only remember and what you could not check. A spec that does not mention a case 
 A report about another function or an old version is no proof: if you name it, say so in the text.
 
 A finding is one of these: a problem that the PR causes; a problem in code that the PR adds or
-rewrites, also if the base branch has a problem with the same cause; a part of its goal that the PR
-does not reach. Another problem of the base branch is not a finding; if it is a security problem,
-only `security` names it. Write a finding only about the code of the PR: do not say that the base
-branch, or other code, has the same problem.
+rewrites, also if the base branch has a problem with the same cause; an old problem that the PR lets
+a caller reach in a new place, such as a feature with a known gap that the PR adds to one more back
+end; a part of its goal that the PR does not reach. Check each gap or known problem that the PR text
+names: if it is one of these, it is a finding, also if another PR fixes it, and the text says so.
+Another problem of the base branch is not a finding; if it is a security problem, only `security`
+names it. Write a finding only about the code of the PR: do not say that the base branch, or other
+code, has the same problem.
 
 Each finding becomes one comment on GitHub, on its lines of the diff. The author of the PR reads it
 there alone, without the other findings, and must be able to act on it without a question back. The
@@ -225,8 +228,8 @@ author knows the change but not what you read. Write about the code, not about t
   with low confidence.
   1. The guidance of the repository says that it does not block: false.
   2. Only an experimental feature or a rare driver reaches it: false.
-  3. The same call, shader or check fails on the base branch too: false. A gap in other code of the
-     base branch does not make it false.
+  3. The same call, shader or check fails on the base branch too, on the same back end: false. A gap
+     in other code of the base branch does not make it false.
   4. It makes a build, a test or another CI check fail, and you can name which: true.
   5. It makes a valid API call or shader, also an unusual one, crash, be refused, have undefined
      behavior or give a wrong result, and you can name which: true. A reported value that is not
