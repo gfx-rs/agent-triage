@@ -66,7 +66,7 @@ message seems to be enough. Do these steps in order:
 6. When the PR or your decision depends on a rule of an API or a spec, check it with `search_docs`,
    then read the lines around a match with `read_doc`. Before you search a doc, read its description
    in `docs`: it says what the doc holds and where. For Vulkan, search `vulkan-vuids` for the rules
-   of valid use, and `vulkan-docs` for the behavior of a command, the required formats and limits,
+   of valid use, and `vulkan-spec` for the behavior of a command, the required formats and limits,
    and the precision of SPIR-V operations. `spirv-spec` says what each SPIR-V operation does.
 7. Write the output. Base each decision on what you read. A claim in the PR text or a comment is
    not a fact: confirm it in the code or leave it out. Before each finding, before the answer to

@@ -26,4 +26,4 @@ build-backend = "hatchling.build"
 [tool.uv.sources]
 triage-mcp = { workspace = true }
 # This commit is on a branch of a fork until wgpu has agent-docs on its trunk.
-agent-docs = { git = "https://github.com/cwfitzgerald/wgpu", subdirectory = "agent-docs", rev = "ce7de89f338a52f3b4cd6b32af7a5c1f51420bf3" }
+agent-docs = { git = "https://github.com/cwfitzgerald/wgpu", subdirectory = "agent-docs", rev = "dff84b36604177f02337e75edd4bbf76e069ef21" }
