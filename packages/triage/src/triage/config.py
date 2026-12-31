@@ -253,7 +253,7 @@ class Config:
     """The start value of each setting, by key of `SETTINGS`."""
     web: Web
     reviewers: list[Reviewer] = field(default_factory=list)
-    model: str = "claude-sonnet-5-6"
+    model: str = "claude-opus-5-6"
     effort: str = "medium"
     max_output_tokens: int = 64000
     """`CLAUDE_CODE_MAX_OUTPUT_TOKENS` of the CLI."""
